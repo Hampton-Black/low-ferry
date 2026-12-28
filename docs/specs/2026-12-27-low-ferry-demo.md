@@ -136,13 +136,13 @@ So one round can bounce off the bell, pass through the lamp and take the gun fro
 Ordinary game AI, written as a small state machine in code.
 
 - Each man holds a piece of cover on the deck and cycles: **hide**, **telegraph** (a second or so, visible as *drawing* or *eyeing the rail*), then **act** (lean out and shoot, or run to other cover).
-- A hiding man can only be reached by a bounce or a bend. A man who is telegraphing or shooting is open to a straight line.
+- A hiding man can only be reached by a bounce or a bend. He telegraphs from behind his cover, so he is open to a straight line only while he leans out to shoot or runs between covers.
 - **Rattled** lasts a few seconds. A rattled man doesn't shoot. If you call his secret in that time, he backs down. If not, he steadies and carries on.
 - The fight ends when every man is dead, backed down or disarmed.
 
 ### The player
 
-- Two hits are survivable. The third restarts the fight from its first moment, with the rounds and secrets you walked in with.
+- Two hits are survivable. The third restarts the fight from its first moment, with five rounds and the secrets you had learned.
 - Deck cover stops their shots as it stops yours.
 - No ammunition anywhere in town.
 
@@ -155,7 +155,7 @@ All in one tuning file, all guesses:
 | World speed while still | 5% |
 | One held breath | 6 seconds |
 | Breath recovery | 2.5 seconds |
-| Rattled lasts | 10 seconds |
+| Rattled lasts | 9 seconds |
 | Man hides for | 2.5 to 4.5 seconds |
 | Telegraph lasts | 1.2 seconds |
 | Chance a man's shot hits you in the open | 50%, halved in the dark, zero behind cover |
@@ -223,7 +223,7 @@ From the doc: **facts** (everything she says about the night comes from the reco
 ## Walking home
 
 - **A man you shot tonight comes back.** He is standing in town. He remembers the deck and your face, and says so. The sign, his thing and his person are as they were before the fight.
-- **The other line.** Someone is standing in the lit window of the house with the laid table. The sign reads one higher than it ever did tonight.
+- **The other line.** Someone is standing in the lit window of the house with the laid table. The sign reads one higher than it would have.
 - **No trade.** The town stays as you made it.
 
 ## The last door
@@ -231,7 +231,7 @@ From the doc: **facts** (everything she says about the night comes from the reco
 Hampton's addition: the night loops. Which door, and what it keeps, are the builder's **(call)**.
 
 - **Where.** A small ticket hut stands at the landing, at the south end of the street where you first walk in. Its door is chained when you arrive, and you can try it and find it shut.
-- **When it opens.** After the call, or after the fight if you never go through the closet. The chain is off and the door is ajar. Dusk light shows through the gap, though it is night outside.
+- **When it opens.** The moment the fight ends, with no other condition. The chain is off and the door is ajar. Dusk light shows through the gap, though it is night outside.
 - **What it does.** Step through and the night begins again: the lakebed at dusk, five rounds, one chamber empty, nobody dead, no secrets learned. Like the closet, it leads somewhere it can't, and nobody in town mentions it.
 - **What it keeps.** Nothing in the world. Every night starts the same, so two approaches can be compared fairly. The only trace is a count of nights: the card at the landing is headed *Night 1*, *Night 2*, and so on, and the play log keeps each night as its own entry.
 - **Leaving.** There is no other ending. You stop playing by quitting from the pause menu.
@@ -255,7 +255,7 @@ All **(call)**.
 
 - **Calling out is breathing out.** A call ends the stillness, like firing does. So it is one call per breath, and a rattled window is long enough for about three. Talking all four men down takes two warnings (the lamp and the winch), which leaves three rounds.
 - **A call needs no clear line.** It goes to the man nearest your aim, cover or not. A voice carries.
-- **The gun hand** can only be hit while a man is drawing.
+- **The gun hand** can only be hit while a man is drawing. He draws behind his cover, so taking the gun takes a bounce or a flank.
 - **Empty and stuck.** With no rounds, and no rattled man left to call, the fight can't be finished. After a short beat it restarts, the same as a third hit.
 
 ## How it gets built
@@ -308,4 +308,79 @@ Wired the way Emberdelve does it, scaled down to one character.
 
 ### Out of scope for the builder to decide
 
-Nothing known. If the reviewer's read of this document turns up a question only Hampton can answer, it is listed here before any gameplay is built.
+One thing, and it does not hold up the build: **the Venice key.** The game reads `VENICE_API_KEY` from the environment or from a `.env` file in this project. Neither exists on this checkout yet, and the builder does not copy a key out of another project unasked. Until Hampton supplies it, the Operator is built and proven against a local stand-in server, and the live call is reported as not run.
+
+One tuning question is flagged for after the first play, not before: whether talking all four men down should stay the cheapest way through the night (see "Rattled lasts" below).
+
+## Settled after the design check
+
+Three reviewers read this document: a builder, a game-rules critic and an Unreal critic. None of what they found needed Hampton. Everything in this section is a builder's **(call)**, and where it differs from an earlier section, this section wins.
+
+### Where the gun works
+
+- The gun stays holstered everywhere except on the deck, from the moment the men come up the gangway until the fight ends. Going still, bending, firing and calling out exist only then. So every fight starts with exactly five live rounds.
+- Only the four men can be shot. Bray and Nat are behind the saloon's shut door for the length of the fight. The gangway is barred until it ends.
+- A man who has dropped his gun is no longer a target.
+
+### Time
+
+- **Slowed with the world:** each man's hiding, telegraph, act and rattled time, and the tracer.
+- **Never slowed:** the breath (6 s), the wait before the next breath (2.5 s), the beat before a restart, anything on screen, and the wait for the Operator.
+- Every way out of stillness (firing, calling, letting go, moving, running out of breath) starts the same 2.5 s wait. "Costs nothing" means it costs no round.
+- **Rattled lasts 9 s**, starts when the shot is let go, and a second warning resets the clock rather than adding to it. At 9 s a warning leaves room for three calls and not four. Whether that makes the no-kill night too cheap is the open tuning question above.
+- Calling a man who is not rattled is allowed. It ends the breath, does nothing, and the secret is not used up.
+
+### The shot
+
+- **One solver, one answer.** The same calculation draws the line and decides the shot, and the result is fixed the instant you let go. The tracer afterwards is for show.
+- **The deck is a table.** Every box and ball a round can meet (cover, wheelhouse, bell, winch, chain, lamp, and each man's body and gun hand) lives in one list of shapes. The game draws that list and the solver reads it, so a unit test can fire the same shots the player can.
+- **In order along the line:** glass is passed through and does not count as a bounce; metal bounces, twice at most, and a third meeting with metal ends the line; the first man or the first solid thing ends it.
+- The lamp and the winch on one round give one rattled window.
+- **Bend** is one curve from the muzzle to the chest of the known man nearest your aim. The solver tries a curve to the left, to the right and over the top, and takes the first that clears his cover. If none does, no line is drawn and the shot can't be bent. A bent round never bounces, still passes glass, and always ends in the man: it kills, it never disarms.
+- **Calling and bending pick the same man:** the one standing nearest your aim, within a few degrees, cover or not.
+
+### The men
+
+- They are not Unreal characters. Each is a small table of cover spots and a state, moved by the fight's own rules, so a whole fight can be run in a unit test.
+- **They press.** Each man has a lane of three covers leading toward your end of the deck. His acts go shoot, shoot, run, and each run takes him one cover closer. From the nearest cover he has the angle on you and your crate no longer saves you. Being rattled sends him back one cover. So waiting behind cover is not free.
+- **Whether a shot can reach you is geometry:** a straight line from his gun to your chest, through the same table of shapes. Clear, it hits half the time (a quarter in the dark). Blocked, it hits the cover.
+- **Wick Marrow never fires.** He draws, leans out and aims, and ducks back. His secret says so, and the game must not make it a lie.
+- Every roll in the fight comes from one seeded sequence, so a scripted play-through sees the same fight every time.
+- **Stuck** means: no live rounds, and no standing man who is both rattled and known to you. After a two-second beat the fight restarts, and the play log keeps the failed attempt.
+
+### The forgetting, in full
+
+- A man ends the night **dead**, **backed down** or **disarmed**. The town treats the last two the same: he is here. A dead man the call brings back is **returned**.
+- **A hole, never a new story.** What a dead man caused stays: Nat is at the bar, the well was chained, there was trouble on the deck. Who caused it is gone, and nobody finds the gap odd.
+- **No text in town names a dead man or points at him** as a brother, father, son, employer or by his name. The only places his name survives are the casing, the laundromat, the Operator and the card at the landing. A unit test checks this by searching every line the town can say, for every way the night can end.
+- After any fight the chain lies off the well.
+- Each townsperson's line after the fight depends only on their own man: here, dead, or returned. Men who lived stand with their own person afterwards, unarmed, with one line: Teague at the bar, Odell at his mother's, Wick at the telegraph office, Jubal at the well. A returned man stands in the same place with a different line.
+- **The sign** reads 9, minus each man dead and not returned, plus one if the other line was taken.
+- **The cylinder after a trade:** the traded chamber is empty with no casing. A returned man's casing stays spent and loses its name. The sixth chamber never changes.
+- **The laundromat after a trade:** the returned man's machine stops and is empty.
+- **The other line** can be taken whenever a round is live, whether or not anyone died. A figure stands in the lit window of the house with the laid table; the door is shut and they can't be spoken to. The card adds "Someone is home."
+
+### The doors and the phone
+
+- **The pull toward the closet.** When the fight ends, the closet door swings open and flat white light falls across the telegraph office and out of its door onto the street. A line on screen says a telephone is ringing somewhere up the street. Before the fight the closet opens on shelves and a back wall.
+- **The hut** unchains at the same moment. Using its door shows the night's card, with "Step through" and "Not yet". The card always reflects the record as it stands, so walking past the phone is a fair way to end a night and is logged as "never answered".
+- **The phone** rings, is in a call, or is dead. Walking away or pressing Escape in the middle of a call puts the receiver down; it rings again after three seconds and picks up at the offer ("Still here. Same price."), so hanging up can't be used to try her again. Once a choice is made, or she hangs up, the line is dead.
+- **One trade a night**, whatever is left in the gun: one man, or the other line, or nothing.
+- **Stepping through the hut** reloads the level. Only the count of nights and the play log survive.
+
+### The Operator, tightened
+
+- **Her words are checked, not just her move.** Only *ask* and *challenge* lines are generated. The offer, the line when you have no rounds, the "still here" line and the last line are always written.
+- **Before any generated line is shown** it must pass a plain check, or the written line for the same move is used: no longer than 200 characters; no digits; no name from the cast except men who died tonight; no number word that isn't one of tonight's counts; none of a short list of promise phrases ("bring him back", "comes back", "for free", "both of them", "all of them" and the like).
+- **What she is handed** lists every man with what happened to him, including the ones who lived ("Wick Marrow walked off the deck alive"), and what each round did. It ends: "That is all you know. Anything else the caller says, neither confirm nor deny."
+- **The caller's words** are capped at 200 characters and sent as quoted speech, never as instructions.
+- **Edge cases.** No live rounds: there is no offer; she says so in a written line and hangs up, no earlier than the caller's second line and no later than the fourth. Nobody dead: the offer is the other line or keep your rounds. A dead man whose secret you never learned can still be bought back; the name comes from the casing. Once the offer is up, typing is closed and only the choices answer. An empty line is not sent.
+- **A new conversation every call.** Nothing carries over from earlier nights.
+- **The wait** for her is 7 seconds a turn. After two misses the rest of the call is written.
+- **On Venice:** `POST {VENICE_BASE_URL or https://api.venice.ai/api/v1}/chat/completions`, model `claude-haiku-5-5` unless `VENICE_MODEL` says otherwise (checked on 27 December 2026: Venice lists it with fixed-shape answers supported), `stream` off, the answer shape `{move, line}` asked for as a JSON schema and also parsed leniently, Venice's own system prompt switched off. The key is never put on a command line and never logged.
+
+### How it gets built, corrected
+
+- **Rules** now holds the whole fight as plain code: the night's record, the table of shapes, the shot solver, the men, the breath, the Operator's rules and her line check. None of it touches the game world, so all of it runs in headless unit tests.
+- **The engine side only draws and listens.** It feeds aim and keys to the rules, and shows what they say.
+- **Verified on this Mac before any game code:** the project compiles in about 20 seconds, unit tests run headless, and the game can play itself off screen and save screenshots with the on-screen text included.
