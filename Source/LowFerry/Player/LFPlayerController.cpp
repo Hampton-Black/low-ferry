@@ -1,29 +1,688 @@
 #include "Player/LFPlayerController.h"
 
 #include "Dev/LFAutoPlaySubsystem.h"
+#include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Game/LFGameMode.h"
+#include "Game/LFSessionSubsystem.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformTime.h"
+#include "InputAction.h"
+#include "InputCoreTypes.h"
+#include "InputMappingContext.h"
+#include "Player/LFPlayerCharacter.h"
+#include "Rules/LFTuning.h"
+#include "UI/LFHudModel.h"
+#include "UI/SLFHud.h"
+#include "World/LFTown.h"
+
+namespace LFPlayerControllerPrivate
+{
+	/** A scripted run plays the game by itself: the real keyboard and mouse are left alone. */
+	bool IsScripted()
+	{
+		static const bool bScripted = ULFAutoPlaySubsystem::IsRequested();
+		return bScripted;
+	}
+
+	/** The E key reaches things within about 70 degrees either side of where the camera looks. */
+	inline constexpr double FocusMinDot = 0.342;
+	/** Things more than this far above or below the chest are on another floor. */
+	inline constexpr double FocusMaxHeightGap = 150.0;
+	/** Standing this close (cm, along the ground) counts as facing it whichever way the camera points. */
+	inline constexpr double FocusAlwaysWithin = 40.0;
+
+	inline constexpr double HurtFlashSeconds = 0.5;
+	/** After the call panel closes, the pause key is deaf for this long (real seconds), so the Escape that hung up does not also pause. */
+	inline constexpr double PauseQuietSeconds = 1.0;
+	/** The longest step a fade takes in one frame, so a hitch cannot swallow it whole. */
+	inline constexpr float FadeMaxStep = 0.1f;
+	/** The shortest fade, to keep the arithmetic away from zero. */
+	inline constexpr float FadeMinSeconds = 0.01f;
+
+	/** The character's own mapping context sits at 0; the screen's keys go above it. */
+	inline constexpr int32 ScreenKeysPriority = 1;
+
+	/** Puts the screen's keys in front of the local player. Safe to repeat. */
+	void AddScreenKeys(const APlayerController& Controller, const UInputMappingContext* Context)
+	{
+		const ULocalPlayer* LocalPlayer = Controller.GetLocalPlayer();
+		if (!Context || !LocalPlayer)
+		{
+			return;
+		}
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer))
+		{
+			Subsystem->AddMappingContext(Context, ScreenKeysPriority);
+		}
+	}
+
+	/** A later night opens on the colour the last door closed on, and clears from it over this long. */
+	inline constexpr float NightFadeInSeconds = 1.2f;
+	FLinearColor LastDoorDusk()
+	{
+		return FLinearColor(0.85f, 0.55f, 0.3f);
+	}
+}
 
 ALFPlayerController::ALFPlayerController()
 {
 	// Config/DefaultInput.ini says the same; this makes a missing ini line harmless.
 	OverridePlayerInputClass = UEnhancedPlayerInput::StaticClass();
+
+	// The screen's data exists from the first moment, so the game mode can write the cylinder
+	// into it before play begins. Only the widget waits for BeginPlay.
+	HudModel = MakeShared<FLFHudModel>();
 }
 
 void ALFPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (ULFAutoPlaySubsystem::IsRequested())
+	namespace Local = LFPlayerControllerPrivate;
+
+	if (!HudModel.IsValid())
+	{
+		HudModel = MakeShared<FLFHudModel>();
+	}
+
+	TWeakObjectPtr<ALFPlayerController> WeakThis(this);
+	HudModel->OnCardChoice = [WeakThis](int32 Index)
+	{
+		if (ALFPlayerController* Self = WeakThis.Get())
+		{
+			Self->PickCardChoice(Index);
+		}
+	};
+
+	// There is no viewport to draw on in a headless run.
+	if (IsLocalController() && FSlateApplication::IsInitialized() && !HudWidget.IsValid())
+	{
+		UWorld* World = GetWorld();
+		if (UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr)
+		{
+			SAssignNew(HudWidget, SLFHud).Model(HudModel);
+			Viewport->AddViewportWidgetContent(HudWidget.ToSharedRef(), 10);
+		}
+	}
+
+	// Stepping through the last door left the screen covered in dusk. The next night clears from it.
+	const UGameInstance* GameInstance = GetGameInstance();
+	const ULFSessionSubsystem* Session = GameInstance ? GameInstance->GetSubsystem<ULFSessionSubsystem>() : nullptr;
+	if (Session && Session->GetNight() > 1)
+	{
+		HudModel->FadeColor = Local::LastDoorDusk();
+		HudModel->FadeAlpha = 1.0f;
+		FadeSeconds = Local::NightFadeInSeconds;
+		bFadeBack = true;
+		FadeAction = nullptr;
+		FadePhase = 3;
+	}
+
+	if (Local::IsScripted())
 	{
 		// A scripted run drives the game itself. Leave the real mouse and keyboard alone,
 		// and do not capture the cursor of whoever is using the computer.
 		SetIgnoreLookInput(true);
 		SetIgnoreMoveInput(true);
 		SetInputMode(FInputModeUIOnly());
-		bShowMouseCursor = true;
+		SetShowMouseCursor(true);
+		return;
+	}
+
+	Local::AddScreenKeys(*this, UiContext);
+
+	SetInputMode(FInputModeGameOnly());
+	SetShowMouseCursor(false);
+}
+
+void ALFPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Slate added to the viewport outlives the level. Left behind, it would sit under the next night's screen.
+	if (HudWidget.IsValid())
+	{
+		UWorld* World = GetWorld();
+		UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr;
+		if (!Viewport && GEngine)
+		{
+			Viewport = GEngine->GameViewport;
+		}
+		if (Viewport)
+		{
+			Viewport->RemoveViewportWidgetContent(HudWidget.ToSharedRef());
+		}
+		HudWidget.Reset();
+	}
+
+	// The model stays (other actors may still write to it while the level comes down), but nothing calls back through it any more.
+	if (HudModel.IsValid())
+	{
+		HudModel->OnCallerLine = nullptr;
+		HudModel->OnOfferChoice = nullptr;
+		HudModel->OnCallEscape = nullptr;
+		HudModel->OnCardChoice = nullptr;
+	}
+	SpeechDone = nullptr;
+	CardChoice = nullptr;
+	FadeAction = nullptr;
+	Focus = nullptr;
+	CallFocusTicks = 0;
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void ALFPlayerController::SetupInputComponent()
+{
+	// The engine would make this component from an ini setting. Making it here keeps a missing ini line harmless.
+	if (!InputComponent)
+	{
+		InputComponent = NewObject<UEnhancedInputComponent>(this, TEXT("PC_InputComponent0"));
+		InputComponent->RegisterComponent();
+	}
+
+	Super::SetupInputComponent();
+
+	// Made once; a scripted run has no keys at all.
+	if (UiContext || LFPlayerControllerPrivate::IsScripted())
+	{
+		return;
+	}
+
+	UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent);
+	if (!ensureMsgf(Input, TEXT("Enhanced Input is not active on the player controller: check Config/DefaultInput.ini")))
+	{
+		return;
+	}
+
+	UiContext = NewObject<UInputMappingContext>(this, TEXT("IMC_LowFerryScreen"));
+	UiActions.Reset();
+
+	auto MakeKeyAction = [this](const FString& Name) -> UInputAction*
+	{
+		UInputAction* Action = NewObject<UInputAction>(this, *Name);
+		Action->ValueType = EInputActionValueType::Boolean;
+		UiActions.Add(Action);
+		return Action;
+	};
+
+	// Enter and Space move speech on.
+	UInputAction* Advance = MakeKeyAction(TEXT("IA_Advance"));
+	UiContext->MapKey(Advance, EKeys::Enter);
+	UiContext->MapKey(Advance, EKeys::SpaceBar);
+	Input->BindAction(Advance, ETriggerEvent::Started, this, &ALFPlayerController::AdvanceSpeech);
+
+	// 1 to 4 answer a card.
+	const FKey ChoiceKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		UInputAction* Choice = MakeKeyAction(FString::Printf(TEXT("IA_Choice%d"), Index + 1));
+		UiContext->MapKey(Choice, ChoiceKeys[Index]);
+		Input->BindAction(Choice, ETriggerEvent::Started, this, &ALFPlayerController::OnChoiceKey, Index);
+	}
+
+	// Escape and P: out of speech, or the pause card.
+	UInputAction* Pause = MakeKeyAction(TEXT("IA_Pause"));
+	UiContext->MapKey(Pause, EKeys::Escape);
+	UiContext->MapKey(Pause, EKeys::P);
+	Input->BindAction(Pause, ETriggerEvent::Started, this, &ALFPlayerController::OnPauseKey);
+
+	// BeginPlay does this too. Whichever comes second changes nothing.
+	LFPlayerControllerPrivate::AddScreenKeys(*this, UiContext);
+}
+
+void ALFPlayerController::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	namespace Local = LFPlayerControllerPrivate;
+
+	if (!HudModel.IsValid())
+	{
+		return;
+	}
+
+	// --- The fade ---
+	const float Step = FMath::Clamp(DeltaSeconds, 0.0f, Local::FadeMaxStep) / FMath::Max(FadeSeconds, Local::FadeMinSeconds);
+	switch (FadePhase)
+	{
+	case 1:
+		HudModel->FadeAlpha = FMath::Min(HudModel->FadeAlpha + Step, 1.0f);
+		if (HudModel->FadeAlpha >= 1.0f)
+		{
+			FadePhase = 2;
+		}
+		break;
+
+	case 2:
+	{
+		// One covered frame has been drawn. Do the work now, where nobody can see it.
+		HudModel->FadeAlpha = 1.0f;
+		TFunction<void()> Action = MoveTemp(FadeAction);
+		FadeAction = nullptr;
+		FadePhase = bFadeBack ? 3 : 4;
+		if (Action)
+		{
+			// May start another fade; the state above is already settled for that.
+			Action();
+		}
+		break;
+	}
+
+	case 3:
+		HudModel->FadeAlpha = FMath::Max(HudModel->FadeAlpha - Step, 0.0f);
+		if (HudModel->FadeAlpha <= 0.0f)
+		{
+			FadePhase = 0;
+		}
+		break;
+
+	case 4:
+		HudModel->FadeAlpha = 1.0f;
+		break;
+
+	default:
+		break;
+	}
+
+	// --- The red flash ---
+	const double SinceHurt = FPlatformTime::Seconds() - HurtAt;
+	HudModel->HurtAlpha = static_cast<float>(FMath::Clamp(1.0 - SinceHurt / Local::HurtFlashSeconds, 0.0, 1.0));
+
+	UpdatePrompt();
+	UpdateMoveLock();
+
+	// --- The call's text box ---
+	// Opening the panel hands the keyboard to the whole screen layer at the end of that frame.
+	// Hand it on to the text box once that has happened.
+	if (CallFocusTicks > 0)
+	{
+		--CallFocusTicks;
+		if (CallFocusTicks == 0 && HudModel->bCallOpen && HudWidget.IsValid())
+		{
+			HudWidget->FocusCall();
+		}
+	}
+}
+
+// --- Speech -----------------------------------------------------------------
+
+void ALFPlayerController::ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<void()> OnDone)
+{
+	if (Lines.Num() == 0)
+	{
+		if (OnDone)
+		{
+			OnDone();
+		}
+		return;
+	}
+
+	// New speech replaces whatever was up. What the old speech would have done on closing is dropped with it.
+	SpeechLines = Lines;
+	SpeechIndex = 0;
+	SpeechDone = MoveTemp(OnDone);
+
+	HudModel->bSpeechOpen = true;
+	HudModel->Speaker = SpeechLines[0].Speaker;
+	HudModel->SpeechText = SpeechLines[0].Text;
+}
+
+void ALFPlayerController::AdvanceSpeech()
+{
+	if (!IsSpeechOpen())
+	{
+		return;
+	}
+
+	++SpeechIndex;
+	if (SpeechLines.IsValidIndex(SpeechIndex))
+	{
+		HudModel->Speaker = SpeechLines[SpeechIndex].Speaker;
+		HudModel->SpeechText = SpeechLines[SpeechIndex].Text;
+		return;
+	}
+
+	// Close first, then run what follows: it may open more speech or a card.
+	TFunction<void()> Done = MoveTemp(SpeechDone);
+	SpeechDone = nullptr;
+	SpeechLines.Reset();
+	SpeechIndex = 0;
+	HudModel->bSpeechOpen = false;
+	HudModel->Speaker.Reset();
+	HudModel->SpeechText.Reset();
+
+	if (Done)
+	{
+		Done();
+	}
+}
+
+bool ALFPlayerController::IsSpeechOpen() const
+{
+	return HudModel.IsValid() && HudModel->bSpeechOpen;
+}
+
+// --- Cards --------------------------------------------------------------------
+
+void ALFPlayerController::ShowCard(const FString& Title, const TArray<FString>& Lines, const TArray<FString>& Choices, TFunction<void(int32)> OnChoice)
+{
+	CardChoice = MoveTemp(OnChoice);
+
+	HudModel->CardTitle = Title;
+	HudModel->CardLines = Lines;
+	HudModel->CardChoices = Choices;
+	HudModel->bCardOpen = true;
+}
+
+void ALFPlayerController::PickCardChoice(int32 Index)
+{
+	if (!IsCardOpen() || !HudModel->CardChoices.IsValidIndex(Index))
+	{
+		return;
+	}
+
+	// Close first, then run the choice: it may open another card.
+	TFunction<void(int32)> Chosen = MoveTemp(CardChoice);
+	CardChoice = nullptr;
+	HudModel->bCardOpen = false;
+	HudModel->CardTitle.Reset();
+	HudModel->CardLines.Reset();
+	HudModel->CardChoices.Reset();
+
+	if (Chosen)
+	{
+		Chosen(Index);
+	}
+}
+
+bool ALFPlayerController::IsCardOpen() const
+{
+	return HudModel.IsValid() && HudModel->bCardOpen;
+}
+
+void ALFPlayerController::OnChoiceKey(int32 Index)
+{
+	PickCardChoice(Index);
+}
+
+void ALFPlayerController::OnPauseKey()
+{
+	if (IsSpeechOpen())
+	{
+		// Walk away from the talk. Whatever would have followed it does not happen.
+		SpeechDone = nullptr;
+		SpeechLines.Reset();
+		SpeechIndex = 0;
+		HudModel->bSpeechOpen = false;
+		HudModel->Speaker.Reset();
+		HudModel->SpeechText.Reset();
+		return;
+	}
+	if (IsCardOpen() || IsFading() || FPlatformTime::Seconds() < PauseQuietUntil)
+	{
+		return;
+	}
+
+	TArray<FString> Choices;
+	Choices.Add(TEXT("Resume"));
+	Choices.Add(TEXT("Quit"));
+
+	TWeakObjectPtr<ALFPlayerController> WeakThis(this);
+	ShowCard(TEXT("Paused"), TArray<FString>(), Choices, [WeakThis](int32 Choice)
+	{
+		if (Choice != 1)
+		{
+			return;
+		}
+
+		// The night so far goes into the play log before the game closes.
+		if (const ALFPlayerController* Self = WeakThis.Get())
+		{
+			const UWorld* World = Self->GetWorld();
+			if (const ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr)
+			{
+				if (ULFSessionSubsystem* Session = GameMode->GetSession())
+				{
+					Session->LogNightSummary(GameMode->GetRecord());
+				}
+			}
+		}
+		FPlatformMisc::RequestExit(false, TEXT("LowFerry.Quit"));
+	});
+}
+
+// --- Banner, hint, fades ----------------------------------------------------------
+
+void ALFPlayerController::Announce(const FString& Text, float Seconds)
+{
+	const double Now = FPlatformTime::Seconds();
+	HudModel->Banner = Text;
+	HudModel->BannerShownAt = Now;
+	HudModel->BannerUntil = Now + FMath::Max(Seconds, 0.0f);
+}
+
+void ALFPlayerController::SetHint(const FString& Text)
+{
+	HudModel->Hint = Text;
+}
+
+void ALFPlayerController::FadeThrough(const FLinearColor& Color, float Seconds, TFunction<void()> AtDark)
+{
+	// A fade already on its way out keeps its own work: both run at dark, the older first.
+	if ((FadePhase == 1 || FadePhase == 2) && FadeAction)
+	{
+		TFunction<void()> Earlier = MoveTemp(FadeAction);
+		TFunction<void()> Later = MoveTemp(AtDark);
+		FadeAction = [Earlier, Later]()
+		{
+			Earlier();
+			if (Later)
+			{
+				Later();
+			}
+		};
+	}
+	else
+	{
+		FadeAction = MoveTemp(AtDark);
+	}
+
+	HudModel->FadeColor = Color;
+	FadeSeconds = FMath::Max(Seconds, LFPlayerControllerPrivate::FadeMinSeconds);
+	bFadeBack = true;
+
+	if (FadePhase == 0 || FadePhase == 3)
+	{
+		// From clear, or turning round part-way through clearing: head for dark from wherever it is.
+		FadePhase = 1;
+	}
+	else if (FadePhase == 4)
+	{
+		// Already covered: do the work on the next frame, then clear.
+		FadePhase = 2;
+	}
+}
+
+void ALFPlayerController::FadeOut(const FLinearColor& Color, float Seconds, TFunction<void()> Then)
+{
+	FadeThrough(Color, Seconds, MoveTemp(Then));
+	bFadeBack = false;
+}
+
+void ALFPlayerController::FlashHurt()
+{
+	HurtAt = FPlatformTime::Seconds();
+	HudModel->HurtAlpha = 1.0f;
+}
+
+// --- The call panel -----------------------------------------------------------------
+
+void ALFPlayerController::OpenCallPanel()
+{
+	HudModel->bCallOpen = true;
+
+	// A scripted run has nobody to type; with no widget there is nothing to type into.
+	if (LFPlayerControllerPrivate::IsScripted() || !HudWidget.IsValid())
+	{
+		return;
+	}
+
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(HudWidget);
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(Mode);
+	SetShowMouseCursor(true);
+	FlushPressedKeys();
+
+	// Now, and again in two ticks: the input mode's own focus change lands in between.
+	HudWidget->FocusCall();
+	CallFocusTicks = 2;
+}
+
+void ALFPlayerController::CloseCallPanel()
+{
+	HudModel->bCallOpen = false;
+	CallFocusTicks = 0;
+	PauseQuietUntil = FPlatformTime::Seconds() + LFPlayerControllerPrivate::PauseQuietSeconds;
+
+	if (LFPlayerControllerPrivate::IsScripted())
+	{
 		return;
 	}
 
 	SetInputMode(FInputModeGameOnly());
-	bShowMouseCursor = false;
+	SetShowMouseCursor(false);
+	if (FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().SetAllUserFocusToGameViewport();
+	}
+}
+
+// --- The E key ------------------------------------------------------------------------
+
+const FLFInteractPoint* ALFPlayerController::GetFocus() const
+{
+	namespace Local = LFPlayerControllerPrivate;
+
+	if (IsScreenTaken())
+	{
+		return nullptr;
+	}
+
+	const UWorld* World = GetWorld();
+	const ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
+	const ALFPlayerCharacter* Player = Cast<ALFPlayerCharacter>(GetPawn());
+	const ALFTown* Town = GameMode ? GameMode->GetTown() : nullptr;
+	if (!GameMode || !Player || !Town || GameMode->GetRecord().Phase == ELFPhase::Fight)
+	{
+		return nullptr;
+	}
+
+	const FVector Chest = Player->GetChestLocation();
+	const FVector Forward = FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector();
+
+	const FLFInteractPoint* Best = nullptr;
+	double BestDistance = LFTuning::InteractRange;
+	for (const FLFInteractPoint& Point : Town->GetInteractPoints())
+	{
+		if (!Point.bEnabled)
+		{
+			continue;
+		}
+
+		const FVector To = Point.Location - Chest;
+		if (FMath::Abs(To.Z) > Local::FocusMaxHeightGap)
+		{
+			continue;
+		}
+
+		const double Distance = To.Size();
+		if (Distance > BestDistance)
+		{
+			continue;
+		}
+
+		const double FlatDistance = To.Size2D();
+		if (FlatDistance > Local::FocusAlwaysWithin)
+		{
+			const FVector FlatTo(To.X / FlatDistance, To.Y / FlatDistance, 0.0);
+			if (FVector::DotProduct(Forward, FlatTo) < Local::FocusMinDot)
+			{
+				continue;
+			}
+		}
+
+		Best = &Point;
+		BestDistance = Distance;
+	}
+	return Best;
+}
+
+void ALFPlayerController::PressInteract()
+{
+	if (IsSpeechOpen())
+	{
+		AdvanceSpeech();
+		return;
+	}
+	if (IsCardOpen())
+	{
+		return;
+	}
+
+	// Looked up afresh: the player may have been moved since the last tick.
+	Focus = GetFocus();
+	if (!Focus)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr)
+	{
+		GameMode->Interact(*Focus);
+	}
+}
+
+bool ALFPlayerController::IsScreenTaken() const
+{
+	return IsSpeechOpen() || IsCardOpen() || (HudModel.IsValid() && HudModel->bCallOpen) || IsFading();
+}
+
+void ALFPlayerController::UpdatePrompt()
+{
+	Focus = GetFocus();
+	if (Focus)
+	{
+		HudModel->Prompt = FString::Printf(TEXT("E   %s"), *Focus->Label);
+	}
+	else
+	{
+		HudModel->Prompt.Reset();
+	}
+}
+
+void ALFPlayerController::UpdateMoveLock()
+{
+	// A scripted run keeps its own lock on the real keys from BeginPlay. Leave it alone.
+	if (LFPlayerControllerPrivate::IsScripted())
+	{
+		return;
+	}
+
+	// These are counters in the engine, so each change is told to it exactly once.
+	const bool bWantLocked = IsScreenTaken();
+	if (bWantLocked != bMoveLocked)
+	{
+		bMoveLocked = bWantLocked;
+		SetIgnoreMoveInput(bWantLocked);
+		SetIgnoreLookInput(bWantLocked);
+	}
 }

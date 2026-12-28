@@ -11,7 +11,26 @@ class UInputMappingContext;
 class UStaticMeshComponent;
 struct FInputActionValue;
 
-/** Haldane. Walks, looks, and can be seen from behind or through his own eyes. */
+/** The fight keys as they stand this frame. */
+struct FLFFightKeys
+{
+	/** Right mouse button is down. */
+	bool bStillHeld = false;
+	/** Left Shift is down. */
+	bool bBendHeld = false;
+	/** A move key is down, or the player is still sliding faster than LFTuning::StillMaxSpeed. */
+	bool bMoving = false;
+	/** Left mouse button went down since the last read. */
+	bool bFirePressed = false;
+	/** F went down since the last read. */
+	bool bCallPressed = false;
+};
+
+/**
+ * Haldane. Walks, looks, and can be seen from behind (the default) or through his own
+ * eyes (V). Knows nothing about the rules of the fight: it only reports where he is
+ * looking and which fight keys are down.
+ */
 UCLASS()
 class ALFPlayerCharacter : public ACharacter
 {
@@ -26,43 +45,56 @@ public:
 	bool IsFirstPerson() const { return bFirstPerson; }
 	void SetFirstPerson(bool bInFirstPerson);
 
-	/** Where the player is looking from, and the direction of aim. */
+	/** The camera's position and the unit direction it looks along. */
 	void GetAim(FVector& OutOrigin, FVector& OutDirection) const;
-
-	/** Where a bullet leaves the gun. */
+	/** Where a round leaves the gun: at eye height (LFDeck::PlayerEye above the feet), a little ahead of the body. */
 	FVector GetMuzzleLocation() const;
+	/** Where the men aim: LFDeck::PlayerChest above the feet. */
+	FVector GetChestLocation() const;
+	/** The point on the ground under the middle of the capsule. */
+	FVector GetFeetLocation() const;
+
+	/** Reads the fight keys and clears the two "pressed since the last read" flags. */
+	FLFFightKeys ReadFightKeys();
+
+	/** Shows or hides the revolver in his hand. */
+	void SetGunDrawn(bool bDrawn);
+
+	/** Puts him somewhere at once, facing Yaw, standing still. Used for the fight's start, the laundromat and scripted runs. */
+	void PlaceAt(const FVector& Feet, double YawDegrees);
 
 private:
 	void OnMove(const FInputActionValue& Value);
+	void OnMoveStopped(const FInputActionValue& Value);
 	void OnLook(const FInputActionValue& Value);
 	void OnToggleCamera();
+	void OnInteract();
+	void OnStill(const FInputActionValue& Value);
+	void OnBend(const FInputActionValue& Value);
+	void OnFire();
+	void OnCall();
 	void BuildFigure();
+	UInputAction* MakeAction(const TCHAR* Name, bool bAxis2D, bool bAxisBool = true);
 
 	UPROPERTY()
 	TObjectPtr<USpringArmComponent> CameraBoom;
-
 	UPROPERTY()
 	TObjectPtr<UCameraComponent> ThirdPersonCamera;
-
 	UPROPERTY()
 	TObjectPtr<UCameraComponent> FirstPersonCamera;
-
 	UPROPERTY()
 	TObjectPtr<UInputMappingContext> MappingContext;
-
 	UPROPERTY()
-	TObjectPtr<UInputAction> MoveAction;
-
-	UPROPERTY()
-	TObjectPtr<UInputAction> LookAction;
-
-	UPROPERTY()
-	TObjectPtr<UInputAction> CameraAction;
+	TArray<TObjectPtr<UInputAction>> Actions;
 
 	/** The blocky body, hidden from the player's own first-person view. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> FigureParts;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> GunPart;
 
+	FLFFightKeys Keys;
+	bool bMoveKeyDown = false;
 	bool bFirstPerson = false;
 	float LookSensitivity = 1.0f;
 };

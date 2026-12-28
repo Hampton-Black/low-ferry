@@ -1,0 +1,96 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Rules/LFTuning.h"
+#include "Rules/LFTypes.h"
+
+/**
+ * Everything the screen shows, as plain data. The game writes it; the Slate widget
+ * (SLFHud) reads it every frame and never keeps state of its own beyond animation.
+ * One instance lives on the player controller.
+ *
+ * Times are real seconds on the FPlatformTime::Seconds() clock, so nothing here slows
+ * down with the game.
+ */
+struct FLFHudModel
+{
+	// --- The gun: six chambers, bottom right ---------------------------------
+	ELFChamber Chambers[LFChamberCount] = { ELFChamber::Live, ELFChamber::Live, ELFChamber::Live, ELFChamber::Live, ELFChamber::Live, ELFChamber::Empty };
+	/** A name under a spent chamber, or "". */
+	FString CasingNames[LFChamberCount];
+	/** True during the fight: the cylinder is drawn brighter. */
+	bool bGunDrawn = false;
+	int32 Night = 1;
+
+	// --- Prompt, bottom centre: "E   Talk to Captain Bray" -------------------
+	/** Empty for none. */
+	FString Prompt;
+
+	// --- Banner: one line that fades in near the top and out again -----------
+	FString Banner;
+	double BannerShownAt = 0.0;
+	double BannerUntil = 0.0;
+	/** A smaller standing line under the banner, e.g. how to go still. Empty for none. */
+	FString Hint;
+
+	// --- Speech box, lower third ----------------------------------------------
+	bool bSpeechOpen = false;
+	/** Empty for narration (shown in italics, no name). */
+	FString Speaker;
+	FString SpeechText;
+
+	// --- Card with choices, centre: "ready?", the night card, the pause card --
+	bool bCardOpen = false;
+	FString CardTitle;
+	TArray<FString> CardLines;
+	/** Shown as "1  Step through", "2  Not yet". */
+	TArray<FString> CardChoices;
+
+	// --- The fight --------------------------------------------------------------
+	bool bInFight = false;
+	bool bStill = false;
+	/** 1 = full breath, 0 = out. */
+	float Breath01 = 1.0f;
+	/** 1 = just breathed out, 0 = ready to go still again. */
+	float Recovery01 = 0.0f;
+	int32 Hits = 0;
+	/** While still: the name of the man in the aim if his secret is known, else "". */
+	FString AimedName;
+	bool bCanCall = false;
+	bool bCanBend = false;
+	bool bBending = false;
+	/** False when a bend was asked for and no curve is clear: the crosshair shows it. */
+	bool bLineValid = true;
+	bool bShowCrosshair = false;
+
+	// --- The call ----------------------------------------------------------------
+	bool bCallOpen = false;
+	TArray<FLFCallLine> CallLines;
+	/** She is "thinking": a waiting line is shown and typing is closed. */
+	bool bCallWaiting = false;
+	/** The caller may type. */
+	bool bCallCanType = false;
+	/** The offer is up: OfferChoices are shown as buttons, numbered from 1. */
+	bool bOfferUp = false;
+	TArray<FString> OfferChoices;
+	/** When this changes, the widget puts the text into the box (used by scripted runs so screenshots show the typed line). */
+	FString CallDraft;
+	int32 CallDraftSerial = 0;
+
+	// --- Overlays ------------------------------------------------------------------
+	/** 0 = clear, 1 = fully covered. */
+	float FadeAlpha = 0.0f;
+	FLinearColor FadeColor = FLinearColor::Black;
+	/** Red edge flash when hit. 0 to 1. */
+	float HurtAlpha = 0.0f;
+
+	// --- From the widget back to the game ------------------------------------------
+	/** The caller pressed Enter on a line. */
+	TFunction<void(const FString&)> OnCallerLine;
+	/** A numbered offer choice was clicked or its number pressed (0-based). */
+	TFunction<void(int32)> OnOfferChoice;
+	/** Escape was pressed in the call panel. */
+	TFunction<void()> OnCallEscape;
+	/** A numbered card choice was clicked (0-based). Number keys reach the game through the controller instead. */
+	TFunction<void(int32)> OnCardChoice;
+};

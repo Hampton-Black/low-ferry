@@ -1,34 +1,184 @@
 #include "Game/LFGameMode.h"
 
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
-#include "GameFramework/PlayerController.h"
+#include "Fight/LFFightDirector.h"
+#include "Game/LFSessionSubsystem.h"
+#include "HAL/PlatformTime.h"
+#include "Kismet/GameplayStatics.h"
 #include "LowFerry.h"
+#include "Operator/LFOperatorCall.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
+#include "Rules/LFDeckLayout.h"
+#include "Rules/LFTuning.h"
+#include "Story/LFStory.h"
+#include "UI/LFHudModel.h"
+#include "UObject/Package.h"
 #include "World/LFTown.h"
+
+namespace LFGameModePrivate
+{
+	// --- How long each line stays on screen, in real seconds ---------------------
+	inline constexpr float ArrivalBannerSeconds = 9.0f;
+	inline constexpr float SecretBannerSeconds = 5.0f;
+	inline constexpr float PhoneRingingBannerSeconds = 10.0f;
+	inline constexpr float LaundromatBannerSeconds = 6.0f;
+	inline constexpr float GangwayBannerSeconds = 4.0f;
+
+	// --- The fades between places ---------------------------------------------------
+	inline constexpr float NightfallFadeSeconds = 1.0f;
+	inline constexpr float ClosetFadeSeconds = 0.6f;
+	inline constexpr float LastDoorFadeSeconds = 1.2f;
+	/** The dusk behind the ticket hut's door. */
+	FLinearColor LastDoorDusk()
+	{
+		return FLinearColor(0.85f, 0.55f, 0.3f);
+	}
+
+	/** Below this the player has fallen out of the world, which the town is built never to allow. */
+	inline constexpr double FallDepth = -2000.0;
+
+	/** How near the top of the gangway (cm, along the deck) counts as trying to leave, and how far back counts as having given up. */
+	inline constexpr double GangwayNear = 220.0;
+	inline constexpr double GangwayFar = 420.0;
+
+	// --- Words for the play log ----------------------------------------------------
+
+	const TCHAR* KindWord(ELFInteractKind Kind)
+	{
+		switch (Kind)
+		{
+		case ELFInteractKind::Townsperson:    return TEXT("townsperson");
+		case ELFInteractKind::Man:            return TEXT("man");
+		case ELFInteractKind::Readable:       return TEXT("readable");
+		case ELFInteractKind::Phone:          return TEXT("phone");
+		case ELFInteractKind::LaundromatExit: return TEXT("laundromat_exit");
+		default:                              return TEXT("unknown");
+		}
+	}
+
+	const TCHAR* ReadableWord(ELFReadable What)
+	{
+		switch (What)
+		{
+		case ELFReadable::PopulationSign:   return TEXT("population_sign");
+		case ELFReadable::FamilyPhotograph: return TEXT("family_photograph");
+		case ELFReadable::Logbook:          return TEXT("logbook");
+		case ELFReadable::PikePhotograph:   return TEXT("pike_photograph");
+		case ELFReadable::PikeLamp:         return TEXT("pike_lamp");
+		case ELFReadable::WireBoard:        return TEXT("wire_board");
+		case ELFReadable::WellBuckets:      return TEXT("well_buckets");
+		case ELFReadable::Well:             return TEXT("well");
+		case ELFReadable::LaidTable:        return TEXT("laid_table");
+		case ELFReadable::ClosetDoor:       return TEXT("closet_door");
+		case ELFReadable::TicketHutDoor:    return TEXT("ticket_hut_door");
+		case ELFReadable::MachineTeague:    return TEXT("machine_teague");
+		case ELFReadable::MachinePike:      return TEXT("machine_pike");
+		case ELFReadable::MachineMarrow:    return TEXT("machine_marrow");
+		case ELFReadable::MachineReese:     return TEXT("machine_reese");
+		default:                            return TEXT("unknown");
+		}
+	}
+
+	const TCHAR* PhoneWord(ELFPhoneState Phone)
+	{
+		switch (Phone)
+		{
+		case ELFPhoneState::Silent:  return TEXT("silent");
+		case ELFPhoneState::Ringing: return TEXT("ringing");
+		case ELFPhoneState::InCall:  return TEXT("in_call");
+		case ELFPhoneState::Dead:    return TEXT("dead");
+		default:                     return TEXT("unknown");
+		}
+	}
+
+	const TCHAR* FateWord(ELFManFate Fate)
+	{
+		switch (Fate)
+		{
+		case ELFManFate::Standing:   return TEXT("standing");
+		case ELFManFate::BackedDown: return TEXT("backed_down");
+		case ELFManFate::Disarmed:   return TEXT("disarmed");
+		case ELFManFate::Dead:       return TEXT("dead");
+		default:                     return TEXT("unknown");
+		}
+	}
+
+	bool IsReadable(int32 Id)
+	{
+		return Id >= 0 && Id <= static_cast<int32>(ELFReadable::MachineReese);
+	}
+
+	bool IsTownsperson(int32 Id)
+	{
+		return Id >= 0 && Id < LFTownspersonCount;
+	}
+}
 
 ALFGameMode::ALFGameMode()
 {
 	DefaultPawnClass = ALFPlayerCharacter::StaticClass();
 	PlayerControllerClass = ALFPlayerController::StaticClass();
+
+	// Game modes do not tick unless asked. This one counts the call's seconds.
+	PrimaryActorTick.bCanEverTick = true;
 }
 
 void ALFGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 
-	// The start map is empty. The town has to exist before the player's pawn spawns.
-	Town = GetWorld()->SpawnActor<ALFTown>(ALFTown::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+	// The engine writes its own notices over the view (shaders being prepared and the like).
+	// In the game, the screen is the game's own.
+	if (!GIsEditor)
+	{
+		GAreScreenMessagesEnabled = false;
+	}
+
+	ULFSessionSubsystem* Session = GetSession();
+	Record.StartNight(Session ? Session->GetNight() : 1);
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// The level itself is empty. The town is built here, before any player is spawned into it.
+	Town = World->SpawnActor<ALFTown>(ALFTown::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
 	if (Town)
 	{
 		Town->Build();
-		UE_LOG(LogLowFerry, Display, TEXT("Town built on map %s"), *MapName);
+		Town->Refresh(Record);
+	}
+	else
+	{
+		UE_LOG(LogLowFerry, Error, TEXT("The town could not be spawned."));
+	}
+
+	FightDirector = World->SpawnActor<ALFFightDirector>(ALFFightDirector::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+	if (!FightDirector)
+	{
+		UE_LOG(LogLowFerry, Error, TEXT("The fight director could not be spawned."));
+	}
+
+	OperatorCall = NewObject<ULFOperatorCall>(this);
+	OperatorCall->Init(this);
+
+	if (Session)
+	{
+		const TSharedPtr<FJsonObject> Fields = MakeShared<FJsonObject>();
+		Fields->SetNumberField(TEXT("seed"), Session->GetFightSeed());
+		Session->LogEvent(TEXT("night_begin"), Fields);
 	}
 }
 
 APawn* ALFGameMode::SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform)
 {
-	// Ignore the engine map's player start: the player always arrives on the lakebed.
+	// The engine's empty map has no player start. The town says where the night begins.
 	const FTransform Arrival = Town ? Town->GetArrivalTransform() : SpawnTransform;
 	return Super::SpawnDefaultPawnAtTransform_Implementation(NewPlayer, Arrival);
 }
@@ -40,5 +190,655 @@ void ALFGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
 	if (NewPlayer && Town)
 	{
 		NewPlayer->SetControlRotation(Town->GetArrivalTransform().Rotator());
+	}
+	RefreshWorld();
+}
+
+void ALFGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	namespace Local = LFGameModePrivate;
+
+	const UWorld* World = GetWorld();
+	const float RealSeconds = World ? World->DeltaRealTimeSeconds : DeltaSeconds;
+
+	if (OperatorCall)
+	{
+		OperatorCall->Tick(RealSeconds);
+	}
+
+	ALFPlayerController* Controller = GetLFController();
+	ALFPlayerCharacter* Player = GetLFPlayer();
+
+	// The night's first line, once there is a screen to put it on.
+	if (!bSaidArrival && Controller && Controller->HasActorBegunPlay())
+	{
+		bSaidArrival = true;
+		RefreshWorld();
+		Controller->Announce(LFStory::ScreenLine(ELFScreenLine::Arrival), Local::ArrivalBannerSeconds);
+	}
+
+	// The gangway is barred for the length of the fight. Say so when the player goes to it.
+	if (Record.Phase == ELFPhase::Fight && Player && Controller)
+	{
+		const double Gap = FVector::Dist2D(Player->GetFeetLocation(), LFDeck::GangwayTop());
+		if (Gap < Local::GangwayNear)
+		{
+			if (!bSaidGangwayBarred && !Controller->IsScreenTaken())
+			{
+				bSaidGangwayBarred = true;
+				Controller->Announce(LFStory::ScreenLine(ELFScreenLine::GangwayBarred), Local::GangwayBannerSeconds);
+			}
+		}
+		else if (Gap > Local::GangwayFar)
+		{
+			bSaidGangwayBarred = false;
+		}
+	}
+	else
+	{
+		bSaidGangwayBarred = false;
+	}
+
+	// Nothing in town should let the player fall through it. If something does, say so loudly
+	// and put them back somewhere the night can go on from.
+	if (Player && Player->GetActorLocation().Z < Local::FallDepth)
+	{
+		const FVector Fell = Player->GetActorLocation();
+		UE_LOG(LogLowFerry, Error, TEXT("The player fell out of the world at X=%.0f Y=%.0f Z=%.0f and was put back."), Fell.X, Fell.Y, Fell.Z);
+
+		if (Record.Phase == ELFPhase::Fight)
+		{
+			Player->PlaceAt(LFDeck::PlayerStartFeet(), LFDeck::PlayerStartYaw());
+		}
+		else if (bInLaundromat && Town)
+		{
+			Player->PlaceAt(Town->GetLaundromatArrivalFeet(), Town->GetLaundromatArrivalYaw());
+		}
+		else if (Town)
+		{
+			// The arrival is where the middle of the body goes. PlaceAt wants the feet.
+			const FTransform Arrival = Town->GetArrivalTransform();
+			const FVector FeetBelowCentre = Player->GetActorLocation() - Player->GetFeetLocation();
+			Player->PlaceAt(Arrival.GetLocation() - FeetBelowCentre, Arrival.Rotator().Yaw);
+		}
+
+		if (ULFSessionSubsystem* Session = GetSession())
+		{
+			Session->LogEvent(TEXT("fell_out_of_world"));
+		}
+	}
+}
+
+void ALFGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// The last chance to write the night down: a quit, or the level going away.
+	// Nothing is written if the summary already in the log still holds.
+	if (ULFSessionSubsystem* Session = GetSession())
+	{
+		Session->LogNightSummary(Record);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+ULFSessionSubsystem* ALFGameMode::GetSession() const
+{
+	const UGameInstance* GameInstance = GetGameInstance();
+	return GameInstance ? GameInstance->GetSubsystem<ULFSessionSubsystem>() : nullptr;
+}
+
+ALFPlayerController* ALFGameMode::GetLFController() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	const UGameInstance* GameInstance = World->GetGameInstance();
+	APlayerController* First = GameInstance ? GameInstance->GetFirstLocalPlayerController(World) : nullptr;
+	if (!First)
+	{
+		First = World->GetFirstPlayerController();
+	}
+	return Cast<ALFPlayerController>(First);
+}
+
+ALFPlayerCharacter* ALFGameMode::GetLFPlayer() const
+{
+	const ALFPlayerController* Controller = GetLFController();
+	return Controller ? Cast<ALFPlayerCharacter>(Controller->GetPawn()) : nullptr;
+}
+
+void ALFGameMode::Interact(const FLFInteractPoint& Point)
+{
+	namespace Local = LFGameModePrivate;
+
+	if (bLeaving)
+	{
+		return;
+	}
+
+	// Kept by value: what follows can make the town rewrite its list of points.
+	const ELFInteractKind Kind = Point.Kind;
+	const int32 Id = Point.Id;
+
+	ALFPlayerController* Controller = GetLFController();
+	ULFSessionSubsystem* Session = GetSession();
+	TWeakObjectPtr<ALFGameMode> WeakThis(this);
+
+	const TSharedPtr<FJsonObject> Fields = MakeShared<FJsonObject>();
+	Fields->SetStringField(TEXT("kind"), Local::KindWord(Kind));
+
+	switch (Kind)
+	{
+	case ELFInteractKind::Townsperson:
+	{
+		if (!Local::IsTownsperson(Id))
+		{
+			return;
+		}
+		const ELFTownsperson Who = static_cast<ELFTownsperson>(Id);
+		Fields->SetStringField(TEXT("who"), LFStory::TownspersonName(Who));
+		if (Session)
+		{
+			Session->LogEvent(TEXT("interact"), Fields);
+		}
+
+		const FLFTalk Talk = LFStory::Talk(Who, Record);
+		const bool bGivesJob = Talk.bGivesJob;
+		const bool bGivesSecret = Talk.bGivesSecret;
+		const bool bOffersReady = Talk.bOffersReady;
+		const ELFMan Secret = Talk.Secret;
+
+		// What the talk changes is applied when the last line has been read, not before.
+		TFunction<void()> Then = [WeakThis, bGivesJob, bGivesSecret, bOffersReady, Secret]()
+		{
+			ALFGameMode* Self = WeakThis.Get();
+			if (!Self || !(bGivesJob || bGivesSecret || bOffersReady))
+			{
+				return;
+			}
+
+			namespace Inner = LFGameModePrivate;
+			ULFSessionSubsystem* PlayLog = Self->GetSession();
+			ALFPlayerController* Screen = Self->GetLFController();
+
+			if (bGivesJob && Self->Record.TakeJob() && PlayLog)
+			{
+				PlayLog->LogEvent(TEXT("job_taken"));
+			}
+
+			if (bGivesSecret && Self->Record.LearnSecret(Secret))
+			{
+				if (Screen)
+				{
+					Screen->Announce(FString::Printf(TEXT("You know something about %s now."), LFStory::ManFirstName(Secret)), Inner::SecretBannerSeconds);
+				}
+				if (PlayLog)
+				{
+					const TSharedPtr<FJsonObject> Learned = MakeShared<FJsonObject>();
+					Learned->SetStringField(TEXT("man"), LFStory::ManName(Secret));
+					PlayLog->LogEvent(TEXT("secret_learned"), Learned);
+				}
+			}
+
+			Self->RefreshWorld();
+
+			if (bOffersReady && Screen && Self->Record.Phase == ELFPhase::AskAround)
+			{
+				TArray<FString> Lines;
+				Lines.Add(LFStory::ScreenLine(ELFScreenLine::ReadyQuestion));
+				TArray<FString> Choices;
+				Choices.Add(LFStory::ScreenLine(ELFScreenLine::ReadyYes));
+				Choices.Add(LFStory::ScreenLine(ELFScreenLine::ReadyNo));
+
+				TWeakObjectPtr<ALFGameMode> WeakSelf(Self);
+				Screen->ShowCard(FString(), Lines, Choices, [WeakSelf](int32 Choice)
+				{
+					ALFGameMode* Mode = WeakSelf.Get();
+					if (!Mode)
+					{
+						return;
+					}
+					if (ULFSessionSubsystem* Log = Mode->GetSession())
+					{
+						const TSharedPtr<FJsonObject> Answer = MakeShared<FJsonObject>();
+						Answer->SetBoolField(TEXT("ready"), Choice == 0);
+						Log->LogEvent(TEXT("ready_answer"), Answer);
+					}
+					if (Choice == 0)
+					{
+						Mode->StartFight();
+					}
+				});
+			}
+		};
+
+		if (Controller)
+		{
+			Controller->ShowSpeech(Talk.Lines, MoveTemp(Then));
+		}
+		else
+		{
+			Then();
+		}
+		return;
+	}
+
+	case ELFInteractKind::Man:
+	{
+		if (!LFIsManIndex(Id))
+		{
+			return;
+		}
+		const ELFMan Man = LFManAt(Id);
+		Fields->SetStringField(TEXT("who"), LFStory::ManName(Man));
+		if (Session)
+		{
+			Session->LogEvent(TEXT("interact"), Fields);
+		}
+		if (Controller)
+		{
+			Controller->ShowSpeech(LFStory::TalkToMan(Man, Record));
+		}
+		return;
+	}
+
+	case ELFInteractKind::Readable:
+	{
+		if (!Local::IsReadable(Id))
+		{
+			return;
+		}
+		const ELFReadable What = static_cast<ELFReadable>(Id);
+		const bool bIsDoor = Record.DoorsOpen() && (What == ELFReadable::ClosetDoor || What == ELFReadable::TicketHutDoor);
+		Fields->SetStringField(TEXT("what"), Local::ReadableWord(What));
+		Fields->SetBoolField(TEXT("door_open"), bIsDoor);
+		if (Session)
+		{
+			Session->LogEvent(TEXT("interact"), Fields);
+		}
+
+		// Once the fight is over, two of the things you could only look at lead somewhere.
+		if (bIsDoor && What == ELFReadable::ClosetDoor)
+		{
+			EnterLaundromat();
+		}
+		else if (bIsDoor)
+		{
+			ShowNightCard();
+		}
+		else if (Controller)
+		{
+			Controller->ShowSpeech(LFStory::Read(What, Record));
+		}
+		return;
+	}
+
+	case ELFInteractKind::Phone:
+	{
+		const ELFPhoneState Phone = Record.Phone;
+		const bool bQuiet = FPlatformTime::Seconds() < PhoneQuietUntil;
+		bool bPickedUp = false;
+
+		if (Phone == ELFPhoneState::Ringing && !bQuiet && OperatorCall)
+		{
+			// Picking up reports back through OnCallChanged, which does the refreshing.
+			bPickedUp = OperatorCall->PickUp();
+		}
+		else if (Phone == ELFPhoneState::Dead && Controller)
+		{
+			TArray<FLFSpeech> Lines;
+			FLFSpeech& Line = Lines.AddDefaulted_GetRef();
+			Line.Text = TEXT("The line is dead.");
+			Controller->ShowSpeech(Lines);
+		}
+
+		Fields->SetStringField(TEXT("phone"), Local::PhoneWord(Phone));
+		Fields->SetBoolField(TEXT("picked_up"), bPickedUp);
+		if (Session)
+		{
+			Session->LogEvent(TEXT("interact"), Fields);
+		}
+		return;
+	}
+
+	case ELFInteractKind::LaundromatExit:
+	{
+		if (Session)
+		{
+			Session->LogEvent(TEXT("interact"), Fields);
+		}
+		LeaveLaundromat();
+		return;
+	}
+
+	default:
+		return;
+	}
+}
+
+void ALFGameMode::StartFight()
+{
+	namespace Local = LFGameModePrivate;
+
+	if (Record.Phase != ELFPhase::AskAround || bLeaving)
+	{
+		return;
+	}
+
+	ULFSessionSubsystem* Session = GetSession();
+	if (Session)
+	{
+		int32 SecretsKnown = 0;
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			SecretsKnown += Record.bSecretKnown[Index] ? 1 : 0;
+		}
+
+		const TSharedPtr<FJsonObject> Fields = MakeShared<FJsonObject>();
+		Fields->SetNumberField(TEXT("seed"), Session->GetFightSeed());
+		Fields->SetNumberField(TEXT("secrets_known"), SecretsKnown);
+		Session->LogEvent(TEXT("fight_ready"), Fields);
+	}
+
+	TWeakObjectPtr<ALFGameMode> WeakThis(this);
+	TFunction<void()> AtDark = [WeakThis]()
+	{
+		ALFGameMode* Self = WeakThis.Get();
+		// BeginFight says no if the night has already moved on (asked twice during one fade).
+		if (!Self || !Self->Record.BeginFight())
+		{
+			return;
+		}
+
+		if (Self->Town)
+		{
+			Self->Town->SetFightStaging(true);
+		}
+		if (ALFPlayerController* Screen = Self->GetLFController())
+		{
+			// Whatever line was still up belongs to the evening, not to the deck.
+			Screen->Announce(FString(), 0.0f);
+		}
+		Self->RefreshWorld();
+
+		if (Self->FightDirector)
+		{
+			const ULFSessionSubsystem* Seeds = Self->GetSession();
+			Self->FightDirector->BeginFight(Self->Record, Seeds ? Seeds->GetFightSeed() : 1);
+		}
+	};
+
+	if (ALFPlayerController* Controller = GetLFController())
+	{
+		Controller->FadeThrough(FLinearColor::Black, Local::NightfallFadeSeconds, MoveTemp(AtDark));
+	}
+	else
+	{
+		AtDark();
+	}
+}
+
+void ALFGameMode::OnFightWon()
+{
+	namespace Local = LFGameModePrivate;
+
+	if (Town)
+	{
+		Town->SetFightStaging(false);
+	}
+	RefreshWorld();
+
+	if (ALFPlayerCharacter* Player = GetLFPlayer())
+	{
+		Player->SetGunDrawn(false);
+	}
+	if (ALFPlayerController* Controller = GetLFController())
+	{
+		Controller->SetHint(FString());
+		Controller->Announce(LFStory::ScreenLine(ELFScreenLine::PhoneRinging), Local::PhoneRingingBannerSeconds);
+	}
+
+	if (ULFSessionSubsystem* Session = GetSession())
+	{
+		const TSharedPtr<FJsonObject> Fields = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Men;
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			const TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("name"), LFStory::ManName(LFManAt(Index)));
+			Entry->SetStringField(TEXT("fate"), Local::FateWord(Record.Fate[Index]));
+			Men.Add(MakeShared<FJsonValueObject>(Entry));
+		}
+		Fields->SetArrayField(TEXT("men"), Men);
+		Fields->SetNumberField(TEXT("attempts"), Record.FightAttempts);
+		Fields->SetNumberField(TEXT("live_rounds"), Record.LiveRounds());
+		Fields->SetNumberField(TEXT("population"), Record.Population());
+		Session->LogEvent(TEXT("fight_over"), Fields);
+	}
+}
+
+void ALFGameMode::EnterLaundromat()
+{
+	namespace Local = LFGameModePrivate;
+
+	if (!Record.DoorsOpen() || bInLaundromat || bLeaving || !Town)
+	{
+		return;
+	}
+
+	if (ULFSessionSubsystem* Session = GetSession())
+	{
+		Session->LogEvent(TEXT("laundromat_enter"));
+	}
+
+	TWeakObjectPtr<ALFGameMode> WeakThis(this);
+	TFunction<void()> AtDark = [WeakThis]()
+	{
+		ALFGameMode* Self = WeakThis.Get();
+		if (!Self || !Self->Town || Self->bInLaundromat)
+		{
+			return;
+		}
+
+		Self->bInLaundromat = true;
+		Self->Town->SetInLaundromat(true, Self->Record);
+		if (ALFPlayerCharacter* Player = Self->GetLFPlayer())
+		{
+			Player->PlaceAt(Self->Town->GetLaundromatArrivalFeet(), Self->Town->GetLaundromatArrivalYaw());
+		}
+		if (ALFPlayerController* Screen = Self->GetLFController())
+		{
+			Screen->Announce(LFStory::ScreenLine(ELFScreenLine::Laundromat), LFGameModePrivate::LaundromatBannerSeconds);
+		}
+	};
+
+	if (ALFPlayerController* Controller = GetLFController())
+	{
+		Controller->FadeThrough(FLinearColor::White, Local::ClosetFadeSeconds, MoveTemp(AtDark));
+	}
+	else
+	{
+		AtDark();
+	}
+}
+
+void ALFGameMode::LeaveLaundromat()
+{
+	namespace Local = LFGameModePrivate;
+
+	if (!bInLaundromat || bLeaving || !Town)
+	{
+		return;
+	}
+
+	if (ULFSessionSubsystem* Session = GetSession())
+	{
+		Session->LogEvent(TEXT("laundromat_leave"));
+	}
+
+	TWeakObjectPtr<ALFGameMode> WeakThis(this);
+	TFunction<void()> AtDark = [WeakThis]()
+	{
+		ALFGameMode* Self = WeakThis.Get();
+		if (!Self || !Self->Town || !Self->bInLaundromat)
+		{
+			return;
+		}
+
+		// Walking out with the receiver in your hand puts it down.
+		if (Self->OperatorCall && Self->OperatorCall->IsOpen())
+		{
+			Self->OperatorCall->PutDown();
+		}
+
+		Self->bInLaundromat = false;
+		Self->Town->SetInLaundromat(false, Self->Record);
+		if (ALFPlayerCharacter* Player = Self->GetLFPlayer())
+		{
+			Player->PlaceAt(Self->Town->GetClosetReturnFeet(), Self->Town->GetClosetReturnYaw());
+		}
+		Self->RefreshWorld();
+	};
+
+	if (ALFPlayerController* Controller = GetLFController())
+	{
+		Controller->FadeThrough(FLinearColor::White, Local::ClosetFadeSeconds, MoveTemp(AtDark));
+	}
+	else
+	{
+		AtDark();
+	}
+}
+
+void ALFGameMode::OnCallChanged()
+{
+	// The receiver went down mid-call. It rings again, but not this instant.
+	if (LastPhone == ELFPhoneState::InCall && Record.Phone == ELFPhoneState::Ringing)
+	{
+		PhoneQuietUntil = FPlatformTime::Seconds() + LFTuning::PhoneRingAgainSeconds;
+	}
+	LastPhone = Record.Phone;
+
+	RefreshWorld();
+}
+
+void ALFGameMode::ShowNightCard()
+{
+	if (bLeaving)
+	{
+		return;
+	}
+
+	ULFSessionSubsystem* Session = GetSession();
+	if (Session)
+	{
+		Session->LogEvent(TEXT("night_card"));
+		Session->LogNightSummary(Record);
+	}
+
+	ALFPlayerController* Controller = GetLFController();
+	if (!Controller)
+	{
+		return;
+	}
+
+	// The card's first line is its heading.
+	TArray<FString> Lines = LFStory::NightCard(Record);
+	FString Title;
+	if (Lines.Num() > 0)
+	{
+		Title = Lines[0];
+		Lines.RemoveAt(0);
+	}
+
+	TArray<FString> Choices;
+	Choices.Add(LFStory::ScreenLine(ELFScreenLine::CardStepThrough));
+	Choices.Add(LFStory::ScreenLine(ELFScreenLine::CardNotYet));
+
+	TWeakObjectPtr<ALFGameMode> WeakThis(this);
+	Controller->ShowCard(Title, Lines, Choices, [WeakThis](int32 Choice)
+	{
+		ALFGameMode* Self = WeakThis.Get();
+		if (Self && Choice == 0)
+		{
+			Self->StepThroughLastDoor();
+		}
+	});
+}
+
+void ALFGameMode::StepThroughLastDoor()
+{
+	namespace Local = LFGameModePrivate;
+
+	if (bLeaving)
+	{
+		return;
+	}
+	bLeaving = true;
+
+	if (ULFSessionSubsystem* Session = GetSession())
+	{
+		Session->LogNightSummary(Record);
+		Session->LogEvent(TEXT("last_door"));
+	}
+
+	TWeakObjectPtr<ALFGameMode> WeakThis(this);
+	TFunction<void()> Then = [WeakThis]()
+	{
+		ALFGameMode* Self = WeakThis.Get();
+		const UWorld* World = Self ? Self->GetWorld() : nullptr;
+		if (!World)
+		{
+			return;
+		}
+
+		// Only the count of nights and the play log go through the door.
+		if (ULFSessionSubsystem* Nights = Self->GetSession())
+		{
+			Nights->AdvanceNight();
+		}
+
+		// The same map again. Reloading it is what makes the next night start clean.
+		const FString MapName = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+		UGameplayStatics::OpenLevel(Self, FName(*MapName));
+	};
+
+	if (ALFPlayerController* Controller = GetLFController())
+	{
+		Controller->FadeOut(Local::LastDoorDusk(), Local::LastDoorFadeSeconds, MoveTemp(Then));
+	}
+	else
+	{
+		Then();
+	}
+}
+
+void ALFGameMode::RefreshWorld()
+{
+	if (Town)
+	{
+		Town->Refresh(Record);
+		// Refresh sets the look the record implies. Inside the laundromat, that is the wrong one.
+		if (bInLaundromat)
+		{
+			Town->SetInLaundromat(true, Record);
+		}
+	}
+
+	if (ALFPlayerController* Controller = GetLFController())
+	{
+		FLFHudModel& Hud = Controller->Hud();
+		for (int32 Index = 0; Index < LFChamberCount; ++Index)
+		{
+			Hud.Chambers[Index] = Record.Chambers[Index];
+			Hud.CasingNames[Index] = LFStory::CasingName(Index, Record);
+		}
+		Hud.Night = Record.Night;
+		Hud.bGunDrawn = Record.Phase == ELFPhase::Fight;
 	}
 }

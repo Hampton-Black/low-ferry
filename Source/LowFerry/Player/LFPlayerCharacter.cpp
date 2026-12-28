@@ -3,9 +3,12 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Dev/LFAutoPlaySubsystem.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Game/LFGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -14,7 +17,61 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "Player/LFPlayerController.h"
+#include "Rules/LFDeckLayout.h"
+#include "Rules/LFTuning.h"
+#include "Story/LFStory.h"
 #include "World/LFShapeKit.h"
+
+namespace LFPlayerCharacterPrivate
+{
+	// The order the input actions are made in, so a second set-up (after a re-possess) finds them again.
+	inline constexpr int32 ActMove = 0;
+	inline constexpr int32 ActLook = 1;
+	inline constexpr int32 ActCamera = 2;
+	inline constexpr int32 ActInteract = 3;
+	inline constexpr int32 ActStill = 4;
+	inline constexpr int32 ActBend = 5;
+	inline constexpr int32 ActFire = 6;
+	inline constexpr int32 ActCall = 7;
+	inline constexpr int32 ActCount = 8;
+
+	/** How far ahead of the body a round leaves the gun, in cm. */
+	inline constexpr double MuzzleReach = 30.0;
+
+	/** How long the line about the holstered gun stays up, in real seconds. */
+	inline constexpr float HolsteredBannerSeconds = 4.0f;
+
+	/** True while speech, a card, the call or a fade has the screen: the keys then belong to it. */
+	bool IsScreenTaken(const ALFPlayerCharacter& Player)
+	{
+		const ALFPlayerController* PlayerController = Cast<ALFPlayerController>(Player.GetController());
+		return PlayerController && PlayerController->IsScreenTaken();
+	}
+
+	/** The gun works only on the deck. Anywhere else, reaching for it gets one plain line saying so. */
+	void SayGunStaysHolstered(const ALFPlayerCharacter& Player)
+	{
+		ALFPlayerController* PlayerController = Cast<ALFPlayerController>(Player.GetController());
+		const UWorld* World = Player.GetWorld();
+		const ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
+		if (!PlayerController || !GameMode || PlayerController->IsScreenTaken())
+		{
+			return;
+		}
+		if (GameMode->GetRecord().Phase != ELFPhase::Fight)
+		{
+			PlayerController->Announce(LFStory::ScreenLine(ELFScreenLine::GunHolstered), HolsteredBannerSeconds);
+		}
+	}
+
+	/** The way he faces along the ground: the camera's yaw while he is controlled, his own otherwise. */
+	FVector FlatForward(const ALFPlayerCharacter& Player)
+	{
+		const double Yaw = Player.GetController() ? Player.GetControlRotation().Yaw : Player.GetActorRotation().Yaw;
+		return FRotator(0.0, Yaw, 0.0).Vector();
+	}
+}
 
 ALFPlayerCharacter::ALFPlayerCharacter()
 {
@@ -53,15 +110,22 @@ void ALFPlayerCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	BuildFigure();
-	SetFirstPerson(false);
+	SetFirstPerson(bFirstPerson);
+	// Holstered everywhere but the deck: the fight draws it.
+	SetGunDrawn(false);
 }
 
 void ALFPlayerCharacter::BuildFigure()
 {
+	if (FigureParts.Num() > 0)
+	{
+		return;
+	}
+
 	const FLinearColor Coat(0.16f, 0.13f, 0.11f);
 	const FLinearColor Skin(0.62f, 0.46f, 0.36f);
 
-	auto AddPart = [this](ELFShape Shape, const FVector& Center, const FVector& Size, const FLinearColor& Color)
+	auto AddPart = [this](ELFShape Shape, const FVector& Center, const FVector& Size, const FLinearColor& Color) -> UStaticMeshComponent*
 	{
 		FLFShapeParams Params;
 		Params.Shape = Shape;
@@ -70,18 +134,24 @@ void ALFPlayerCharacter::BuildFigure()
 		Params.Color = Color;
 		Params.bCollide = false;
 		Params.bRelative = true;
-		if (UStaticMeshComponent* Part = LFShapeKit::AddShape(this, Params, GetCapsuleComponent()))
+		return LFShapeKit::AddShape(this, Params, GetCapsuleComponent());
+	};
+	auto AddBodyPart = [this, &AddPart](ELFShape Shape, const FVector& Center, const FVector& Size, const FLinearColor& Color)
+	{
+		if (UStaticMeshComponent* Part = AddPart(Shape, Center, Size, Color))
 		{
 			FigureParts.Add(Part);
 		}
 	};
 
-	AddPart(ELFShape::Box, FVector(0.0, 0.0, -45.0), FVector(26.0, 40.0, 90.0), Coat);      // legs
-	AddPart(ELFShape::Box, FVector(0.0, 0.0, 28.0), FVector(30.0, 52.0, 60.0), Coat);       // coat
-	AddPart(ELFShape::Sphere, FVector(0.0, 0.0, 74.0), FVector(26.0, 26.0, 28.0), Skin);    // head
-	AddPart(ELFShape::Cylinder, FVector(0.0, 0.0, 88.0), FVector(58.0, 58.0, 4.0), Coat);   // hat brim
-	AddPart(ELFShape::Cylinder, FVector(0.0, 0.0, 96.0), FVector(28.0, 28.0, 16.0), Coat);  // hat crown
-	AddPart(ELFShape::Box, FVector(34.0, 26.0, 30.0), FVector(34.0, 6.0, 9.0), FLinearColor(0.05f, 0.05f, 0.06f)); // gun
+	AddBodyPart(ELFShape::Box, FVector(0.0, 0.0, -45.0), FVector(26.0, 40.0, 90.0), Coat);      // legs
+	AddBodyPart(ELFShape::Box, FVector(0.0, 0.0, 28.0), FVector(30.0, 52.0, 60.0), Coat);       // coat
+	AddBodyPart(ELFShape::Sphere, FVector(0.0, 0.0, 74.0), FVector(26.0, 26.0, 28.0), Skin);    // head
+	AddBodyPart(ELFShape::Cylinder, FVector(0.0, 0.0, 88.0), FVector(58.0, 58.0, 4.0), Coat);   // hat brim
+	AddBodyPart(ELFShape::Cylinder, FVector(0.0, 0.0, 96.0), FVector(28.0, 28.0, 16.0), Coat);  // hat crown
+
+	// The revolver, held out at his right side. Kept apart from the body because it comes and goes.
+	GunPart = AddPart(ELFShape::Box, FVector(34.0, 26.0, 30.0), FVector(34.0, 6.0, 9.0), FLinearColor(0.05f, 0.05f, 0.06f));
 }
 
 void ALFPlayerCharacter::SetFirstPerson(bool bInFirstPerson)
@@ -96,53 +166,147 @@ void ALFPlayerCharacter::SetFirstPerson(bool bInFirstPerson)
 			Part->SetOwnerNoSee(bFirstPerson);
 		}
 	}
+	// The gun sits at his hip, below the first-person view: it is hidden from his own eyes like the rest of him.
+	if (GunPart)
+	{
+		GunPart->SetOwnerNoSee(bFirstPerson);
+	}
 }
 
 void ALFPlayerCharacter::GetAim(FVector& OutOrigin, FVector& OutDirection) const
 {
 	const UCameraComponent* Camera = bFirstPerson ? FirstPersonCamera.Get() : ThirdPersonCamera.Get();
 	OutOrigin = Camera->GetComponentLocation();
-	OutDirection = GetControlRotation().Vector();
+	// Both cameras look along the control rotation. Reading it directly is never a frame behind the mouse.
+	OutDirection = GetController() ? GetControlRotation().Vector() : Camera->GetForwardVector();
+}
+
+FVector ALFPlayerCharacter::GetFeetLocation() const
+{
+	return GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+}
+
+FVector ALFPlayerCharacter::GetChestLocation() const
+{
+	return GetFeetLocation() + FVector(0.0, 0.0, LFDeck::PlayerChest);
 }
 
 FVector ALFPlayerCharacter::GetMuzzleLocation() const
 {
-	return GetActorLocation() + GetActorRotation().RotateVector(FVector(55.0, 26.0, 30.0));
+	return GetFeetLocation()
+		+ FVector(0.0, 0.0, LFDeck::PlayerEye)
+		+ LFPlayerCharacterPrivate::FlatForward(*this) * LFPlayerCharacterPrivate::MuzzleReach;
+}
+
+FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
+{
+	FLFFightKeys Out;
+	Out.bMoving = bMoveKeyDown || GetVelocity().Size2D() > LFTuning::StillMaxSpeed;
+
+	// While something else has the screen the fight hears nothing, and a press made then is not saved up.
+	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		Out.bStillHeld = Keys.bStillHeld;
+		Out.bBendHeld = Keys.bBendHeld;
+		Out.bFirePressed = Keys.bFirePressed;
+		Out.bCallPressed = Keys.bCallPressed;
+	}
+
+	Keys.bFirePressed = false;
+	Keys.bCallPressed = false;
+	return Out;
+}
+
+void ALFPlayerCharacter::SetGunDrawn(bool bDrawn)
+{
+	if (GunPart)
+	{
+		GunPart->SetVisibility(bDrawn);
+	}
+}
+
+void ALFPlayerCharacter::PlaceAt(const FVector& Feet, double YawDegrees)
+{
+	const FRotator Facing(0.0, YawDegrees, 0.0);
+	const FVector Centre = Feet + FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	SetActorLocationAndRotation(Centre, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+
+	GetCharacterMovement()->StopMovementImmediately();
+	ConsumeMovementInputVector();
+
+	if (AController* MyController = GetController())
+	{
+		MyController->SetControlRotation(Facing);
+	}
+}
+
+UInputAction* ALFPlayerCharacter::MakeAction(const TCHAR* Name, bool bAxis2D, bool bAxisBool)
+{
+	UInputAction* Action = NewObject<UInputAction>(this, Name);
+	if (bAxis2D)
+	{
+		Action->ValueType = EInputActionValueType::Axis2D;
+	}
+	else
+	{
+		Action->ValueType = bAxisBool ? EInputActionValueType::Boolean : EInputActionValueType::Axis1D;
+	}
+	Actions.Add(Action);
+	return Action;
 }
 
 void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
-	auto MakeAction = [this](const TCHAR* Name, EInputActionValueType Type)
+	// A scripted run drives the game itself. Whoever is at the keyboard must not be able to nudge it.
+	if (ULFAutoPlaySubsystem::IsRequested())
 	{
-		UInputAction* Action = NewObject<UInputAction>(this, Name);
-		Action->ValueType = Type;
-		return Action;
-	};
-	MoveAction = MakeAction(TEXT("IA_Move"), EInputActionValueType::Axis2D);
-	LookAction = MakeAction(TEXT("IA_Look"), EInputActionValueType::Axis2D);
-	CameraAction = MakeAction(TEXT("IA_Camera"), EInputActionValueType::Boolean);
+		return;
+	}
 
-	MappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_LowFerry"));
-	// MapKey returns a reference into an array: use it at once, never keep it across another MapKey.
-	MappingContext->MapKey(MoveAction, EKeys::D);
-	MappingContext->MapKey(MoveAction, EKeys::A).Modifiers.Add(NewObject<UInputModifierNegate>(MappingContext));
-	MappingContext->MapKey(MoveAction, EKeys::W).Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(MappingContext));
+	namespace Local = LFPlayerCharacterPrivate;
+
+	if (!MappingContext)
 	{
-		FEnhancedActionKeyMapping& Back = MappingContext->MapKey(MoveAction, EKeys::S);
-		Back.Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(MappingContext));
-		Back.Modifiers.Add(NewObject<UInputModifierNegate>(MappingContext));
+		Actions.Reset();
+		MakeAction(TEXT("IA_Move"), true);
+		MakeAction(TEXT("IA_Look"), true);
+		MakeAction(TEXT("IA_Camera"), false);
+		MakeAction(TEXT("IA_Interact"), false);
+		MakeAction(TEXT("IA_Still"), false);
+		MakeAction(TEXT("IA_Bend"), false);
+		MakeAction(TEXT("IA_Fire"), false);
+		MakeAction(TEXT("IA_Call"), false);
+
+		MappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_LowFerry"));
+		UInputAction* Move = Actions[Local::ActMove];
+		UInputAction* Look = Actions[Local::ActLook];
+
+		// MapKey returns a reference into an array: use it at once, never keep it across another MapKey.
+		MappingContext->MapKey(Move, EKeys::D);
+		MappingContext->MapKey(Move, EKeys::A).Modifiers.Add(NewObject<UInputModifierNegate>(MappingContext));
+		MappingContext->MapKey(Move, EKeys::W).Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(MappingContext));
+		{
+			FEnhancedActionKeyMapping& Back = MappingContext->MapKey(Move, EKeys::S);
+			Back.Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(MappingContext));
+			Back.Modifiers.Add(NewObject<UInputModifierNegate>(MappingContext));
+		}
+		{
+			// The legacy pitch scale is negative, so mouse-up has to be flipped to look up.
+			UInputModifierNegate* FlipY = NewObject<UInputModifierNegate>(MappingContext);
+			FlipY->bX = false;
+			FlipY->bY = true;
+			FlipY->bZ = false;
+			MappingContext->MapKey(Look, EKeys::Mouse2D).Modifiers.Add(FlipY);
+		}
+		MappingContext->MapKey(Actions[Local::ActCamera], EKeys::V);
+		MappingContext->MapKey(Actions[Local::ActInteract], EKeys::E);
+		MappingContext->MapKey(Actions[Local::ActStill], EKeys::RightMouseButton);
+		MappingContext->MapKey(Actions[Local::ActBend], EKeys::LeftShift);
+		MappingContext->MapKey(Actions[Local::ActFire], EKeys::LeftMouseButton);
+		MappingContext->MapKey(Actions[Local::ActCall], EKeys::F);
 	}
-	{
-		// The legacy pitch scale is negative, so mouse-up has to be flipped to look up.
-		UInputModifierNegate* FlipY = NewObject<UInputModifierNegate>(MappingContext);
-		FlipY->bX = false;
-		FlipY->bY = true;
-		FlipY->bZ = false;
-		MappingContext->MapKey(LookAction, EKeys::Mouse2D).Modifiers.Add(FlipY);
-	}
-	MappingContext->MapKey(CameraAction, EKeys::V);
 
 	if (const APlayerController* PlayerController = Cast<APlayerController>(GetController()))
 	{
@@ -160,21 +324,60 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	{
 		return;
 	}
-	Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ALFPlayerCharacter::OnMove);
-	Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &ALFPlayerCharacter::OnLook);
-	Input->BindAction(CameraAction, ETriggerEvent::Started, this, &ALFPlayerCharacter::OnToggleCamera);
+	if (!ensure(Actions.Num() == Local::ActCount))
+	{
+		return;
+	}
+
+	const UInputAction* Move = Actions[Local::ActMove];
+	const UInputAction* Still = Actions[Local::ActStill];
+	const UInputAction* Bend = Actions[Local::ActBend];
+
+	Input->BindAction(Move, ETriggerEvent::Triggered, this, &ALFPlayerCharacter::OnMove);
+	Input->BindAction(Move, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnMoveStopped);
+	Input->BindAction(Move, ETriggerEvent::Canceled, this, &ALFPlayerCharacter::OnMoveStopped);
+	Input->BindAction(Actions[Local::ActLook], ETriggerEvent::Triggered, this, &ALFPlayerCharacter::OnLook);
+	Input->BindAction(Actions[Local::ActCamera], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnToggleCamera);
+	Input->BindAction(Actions[Local::ActInteract], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnInteract);
+
+	// Held keys: the value is true when the key goes down and false when it comes up.
+	Input->BindAction(Still, ETriggerEvent::Started, this, &ALFPlayerCharacter::OnStill);
+	Input->BindAction(Still, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnStill);
+	Input->BindAction(Still, ETriggerEvent::Canceled, this, &ALFPlayerCharacter::OnStill);
+	Input->BindAction(Bend, ETriggerEvent::Started, this, &ALFPlayerCharacter::OnBend);
+	Input->BindAction(Bend, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnBend);
+	Input->BindAction(Bend, ETriggerEvent::Canceled, this, &ALFPlayerCharacter::OnBend);
+
+	Input->BindAction(Actions[Local::ActFire], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnFire);
+	Input->BindAction(Actions[Local::ActCall], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnCall);
 }
 
 void ALFPlayerCharacter::OnMove(const FInputActionValue& Value)
 {
+	bMoveKeyDown = true;
+	if (LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		return;
+	}
+
 	const FVector2D Axis = Value.Get<FVector2D>();
 	const FRotator Yaw(0.0, GetControlRotation().Yaw, 0.0);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Axis.X);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Axis.Y);
 }
 
+void ALFPlayerCharacter::OnMoveStopped(const FInputActionValue& Value)
+{
+	bMoveKeyDown = false;
+}
+
 void ALFPlayerCharacter::OnLook(const FInputActionValue& Value)
 {
+	if (LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		return;
+	}
+
 	const FVector2D Axis = Value.Get<FVector2D>();
 	AddControllerYawInput(Axis.X * LookSensitivity);
 	AddControllerPitchInput(Axis.Y * LookSensitivity);
@@ -183,4 +386,43 @@ void ALFPlayerCharacter::OnLook(const FInputActionValue& Value)
 void ALFPlayerCharacter::OnToggleCamera()
 {
 	SetFirstPerson(!bFirstPerson);
+}
+
+void ALFPlayerCharacter::OnInteract()
+{
+	if (ALFPlayerController* PlayerController = Cast<ALFPlayerController>(GetController()))
+	{
+		PlayerController->PressInteract();
+	}
+}
+
+void ALFPlayerCharacter::OnStill(const FInputActionValue& Value)
+{
+	Keys.bStillHeld = Value.Get<bool>();
+	if (Keys.bStillHeld)
+	{
+		LFPlayerCharacterPrivate::SayGunStaysHolstered(*this);
+	}
+}
+
+void ALFPlayerCharacter::OnBend(const FInputActionValue& Value)
+{
+	Keys.bBendHeld = Value.Get<bool>();
+}
+
+void ALFPlayerCharacter::OnFire()
+{
+	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		Keys.bFirePressed = true;
+		LFPlayerCharacterPrivate::SayGunStaysHolstered(*this);
+	}
+}
+
+void ALFPlayerCharacter::OnCall()
+{
+	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		Keys.bCallPressed = true;
+	}
 }
