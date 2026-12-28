@@ -9,12 +9,18 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/World.h"
+#include "Fight/LFFightDirector.h"
+#include "Game/LFGameMode.h"
 #include "Engine/TextureCube.h"
 #include "LowFerry.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Rules/LFDeckLayout.h"
 #include "Rules/LFNightRecord.h"
 #include "Rules/LFShotScene.h"
 #include "Rules/LFTypes.h"
+#include "Rules/LFTuning.h"
 #include "Story/LFStory.h"
 #include "World/LFShapeKit.h"
 
@@ -147,8 +153,6 @@ namespace LFTownPrivate
 	constexpr double ClosetOpenYaw = -165.0;
 	constexpr double HutShutYaw = 180.0;
 	constexpr double HutAjarYaw = 215.0;
-
-	constexpr double SaloonDepth = 1000.0;
 
 	// =====================================================================================
 	// Small builders.
@@ -295,7 +299,7 @@ namespace LFTownPrivate
 	 * One straight wall. It runs along X when bAlongX, else along Y; Fixed is its centre line
 	 * on the other axis. Gaps are cut out and the wall is built as boxes around them.
 	 */
-	void AddWall(AActor* Owner, bool bAlongX, double Fixed, double From, double To, double BaseZ, double Height, double Thick, const FLinearColor& Color, const TArray<FLFTownGap>& Gaps)
+	void AddWall(AActor* Owner, bool bAlongX, double Fixed, double From, double To, double BaseZ, double Height, double Thick, const FLinearColor& Color, const TArray<FLFTownGap>& Gaps, bool bOnlyCollision = false)
 	{
 		auto Stretch = [&](double RunFrom, double RunTo, double Low, double High)
 		{
@@ -307,7 +311,12 @@ namespace LFTownPrivate
 			const double MidZ = BaseZ + 0.5 * (Low + High);
 			const FVector Center = bAlongX ? FVector(Mid, Fixed, MidZ) : FVector(Fixed, Mid, MidZ);
 			const FVector Size = bAlongX ? FVector(RunTo - RunFrom, Thick, High - Low) : FVector(Thick, RunTo - RunFrom, High - Low);
-			LFShapeKit::AddBox(Owner, Center, Size, Color);
+			UStaticMeshComponent* WallPart = LFShapeKit::AddBox(Owner, Center, Size, Color);
+			if (bOnlyCollision && WallPart)
+			{
+				WallPart->SetHiddenInGame(true);
+				WallPart->SetCastShadow(false);
+			}
 		};
 
 		TArray<FLFTownGap> Sorted = Gaps;
@@ -611,6 +620,8 @@ void ALFTown::Build()
 	Points.Reserve(48);
 
 	BuildSky();
+	Ferry.Build(this);
+	if (Ferry.IsBuilt()) FerryAudio.Build(this);
 	BuildGround();
 	BuildStreet();
 	BuildFerry();
@@ -629,6 +640,11 @@ void ALFTown::Tick(float DeltaSeconds)
 
 	if (!bInLaundromat)
 	{
+		const ALFGameMode* Mode = GetWorld()->GetAuthGameMode<ALFGameMode>();
+		const ALFFightDirector* Fight = Mode && bFightStaging ? Mode->GetFightDirector() : nullptr;
+		const bool bStill = Fight && Fight->IsFightOn() && Fight->GetSim().Player().bStill;
+		Ferry.Tick(DeltaSeconds, bStill);
+		FerryAudio.Tick(DeltaSeconds, Mode ? Mode->GetLFPlayer() : nullptr, bStill);
 		return;
 	}
 
@@ -698,6 +714,7 @@ void ALFTown::ApplyLook(ELFLook Look, bool bLampLit)
 	CurrentLook = Look;
 	bLampLitApplied = bLampLit;
 	bLookApplied = true;
+	Ferry.SetNight(Look == ELFLook::Night);
 
 	if (Sun && SkyLight && Fog)
 	{
@@ -705,24 +722,24 @@ void ALFTown::ApplyLook(ELFLook Look, bool bLampLit)
 		{
 		case ELFLook::Dusk:
 			Sun->SetVisibility(true);
-			Sun->SetWorldRotation(DuskSunRotation);
-			Sun->SetIntensity(DuskSunIntensity);
+			Sun->SetWorldRotation(Ferry.IsBuilt() ? FRotator(-11, 45, 0) : DuskSunRotation);
+			Sun->SetIntensity(Ferry.IsBuilt() ? 4.25f : DuskSunIntensity);
 			Sun->SetLightColor(DuskSunColor);
-			SkyLight->SetIntensity(DuskSkyIntensity);
+			SkyLight->SetIntensity(Ferry.IsBuilt() ? 0.415f : DuskSkyIntensity);
 			SkyLight->SetLightColor(DuskSkyColor);
-			Fog->SetFogDensity(DuskFogDensity);
+			Fog->SetFogDensity(Ferry.IsBuilt() ? 0.026f : DuskFogDensity);
 			Fog->SetFogInscatteringColor(DuskFogColor);
 			break;
 
 		case ELFLook::Night:
 			Sun->SetVisibility(true);
-			Sun->SetWorldRotation(NightMoonRotation);
-			Sun->SetIntensity(NightMoonIntensity);
+			Sun->SetWorldRotation(Ferry.IsBuilt() ? FRotator(-27, 47, 0) : NightMoonRotation);
+			Sun->SetIntensity(Ferry.IsBuilt() ? 0.92f : NightMoonIntensity);
 			Sun->SetLightColor(NightMoonColor);
-			SkyLight->SetIntensity(NightSkyIntensity);
+			SkyLight->SetIntensity(Ferry.IsBuilt() ? 0.295f : NightSkyIntensity);
 			SkyLight->SetLightColor(NightSkyColor);
-			Fog->SetFogDensity(NightFogDensity);
-			Fog->SetFogInscatteringColor(NightFogColor);
+			Fog->SetFogDensity(Ferry.IsBuilt() ? 0.031f : NightFogDensity);
+			Fog->SetFogInscatteringColor(Ferry.IsBuilt() ? FLinearColor(0.059f, 0.078f, 0.121f) : NightFogColor);
 			break;
 
 		case ELFLook::Laundromat:
@@ -766,12 +783,29 @@ void ALFTown::BuildGround()
 
 	// The dry lakebed: one slab with its top at Z = 0. It stops short of the laundromat,
 	// which has a floor of its own.
-	AddPart(this, ELFShape::Box, FVector(0.0, 0.0, -50.0), FVector(80000.0, 40000.0, 100.0), FRotator::ZeroRotator, LakebedColor, true, false);
+	UStaticMeshComponent* Ground = AddPart(this, ELFShape::Box, FVector(0.0, 0.0, -50.0), FVector(80000.0, 40000.0, 100.0), FRotator::ZeroRotator, LakebedColor, true, false);
+
+	if (Ferry.IsBuilt())
+	{
+		Ground->SetHiddenInGame(true);
+		return;
+	}
 
 	// The street: packed earth from the landing to the foot of the gangway. It is only
 	// drawn; the slab under it is what is walked on.
 	const double North = FMath::Max(LFDeck::GangwayBottom().X, StreetSouthX + 1000.0);
 	AddPart(this, ELFShape::Box, FVector(0.5 * (StreetSouthX + North), 0.0, 0.5), FVector(North - StreetSouthX, StreetWidth, 3.0), FRotator::ZeroRotator, StreetColor, false, false);
+}
+
+// Dressings never change movement, shoulder camera stops or projectile traces.
+UStaticMeshComponent* ALFTown::Proxy(UStaticMeshComponent* Part) const
+{
+	if (Ferry.IsBuilt() && Part)
+	{
+		Part->SetHiddenInGame(true);
+		Part->SetCastShadow(false);
+	}
+	return Part;
 }
 
 void ALFTown::BuildStreet()
@@ -784,11 +818,11 @@ void ALFTown::BuildStreet()
 	BuildTelegraphOffice();
 
 	// Freight left at the foot of the gangway, well off the street.
-	Solid(this, FVector(2250.0, 400.0, 40.0), FVector(80.0, 80.0, 80.0), WoodBrown, 12.0);
-	Solid(this, FVector(2335.0, 430.0, 30.0), FVector(60.0, 60.0, 60.0), WoodPale, -20.0);
-	Solid(this, FVector(2270.0, 395.0, 105.0), FVector(50.0, 50.0, 50.0), WoodPale, 30.0);
-	AddPart(this, ELFShape::Cylinder, FVector(2210.0, -380.0, 45.0), FVector(60.0, 60.0, 90.0), FRotator::ZeroRotator, WoodDark, true);
-	AddPart(this, ELFShape::Cylinder, FVector(2290.0, -410.0, 45.0), FVector(60.0, 60.0, 90.0), FRotator::ZeroRotator, WoodBrown, true);
+	Proxy(Solid(this, FVector(2250.0, 400.0, 40.0), FVector(80.0, 80.0, 80.0), WoodBrown, 12.0));
+	Proxy(Solid(this, FVector(2335.0, 430.0, 30.0), FVector(60.0, 60.0, 60.0), WoodPale, -20.0));
+	Proxy(Solid(this, FVector(2270.0, 395.0, 105.0), FVector(50.0, 50.0, 50.0), WoodPale, 30.0));
+	Proxy(AddPart(this, ELFShape::Cylinder, FVector(2210.0, -380.0, 45.0), FVector(60.0, 60.0, 90.0), FRotator::ZeroRotator, WoodDark, true));
+	Proxy(AddPart(this, ELFShape::Cylinder, FVector(2290.0, -410.0, 45.0), FVector(60.0, 60.0, 90.0), FRotator::ZeroRotator, WoodBrown, true));
 }
 
 void ALFTown::BuildLanding()
@@ -1019,7 +1053,7 @@ void ALFTown::BuildTelegraphOffice()
 		{},
 		{ DoorGap(DoorX), WindowGap(-880.0) },
 		{ MakeGap(ClosetX, ClosetWidth, 0.0, ClosetHeight) });
-	WorldLabel(this, TEXT("TELEGRAPH"), FVector(DoorX, Office.Y0 - 1.5, 275.0), -90.0, 30.0f, LetterPaint);
+	WorldLabel(this, TEXT("TELEGRAPH"), FVector(DoorX, Office.Y0 - (Ferry.IsBuilt() ? 6.5 : 1.5), 275.0), -90.0, 30.0f, LetterPaint);
 
 	// The counter runs along the room and stops short of the north wall: that gap is the way round to the closet.
 	const double CounterSouth = Office.X0 + Office.Thick;
@@ -1143,10 +1177,13 @@ void ALFTown::BuildFerry()
 	const double DoorY = WallCentre.Y;
 	const double DoorHalf = 80.0;
 	const double DoorTop = FMath::Min(FloorZ + 230.0, WallTop);
-	const double SaloonNorth = WallNorth + SaloonDepth;
+	const double SaloonNorth = WallNorth + LFTuning::SaloonDepth;
 	const double SaloonHeight = FMath::Clamp(WallTop - FloorZ, 240.0, 420.0);
 	const double SaloonThick = 25.0;
 
+	// Retain the old hull, ramp, solid walls, rail and cover as collision proxies.
+	// These components also carry the old tags and camera responses.
+	const bool bDressed = Ferry.IsBuilt();
 	// --- The hull: under the deck and the saloon, a little wider than both, with room behind
 	//     the saloon for the stacks. Its top sits just under the planks, and under the head of
 	//     the gangway, so it never shows through either. ------------------------------------------
@@ -1155,7 +1192,7 @@ void ALFTown::BuildFerry()
 	const double HullSouth = Floor.Min.X - 4.0;
 	const double HullNorth = SaloonNorth + 220.0;
 	const double HullTop = FloorZ - 2.0;
-	Solid(this, FVector(0.5 * (HullSouth + HullNorth), 0.5 * (HullY0 + HullY1), 0.5 * HullTop), FVector(HullNorth - HullSouth, HullY1 - HullY0, HullTop), HullColor);
+	Proxy(Solid(this, FVector(0.5 * (HullSouth + HullNorth), 0.5 * (HullY0 + HullY1), 0.5 * HullTop), FVector(HullNorth - HullSouth, HullY1 - HullY0, HullTop), HullColor));
 
 	// --- Everything in the table, drawn exactly as the rules hold it. ----------------------------
 	for (int32 Index = 0; Index < Shapes.Num(); ++Index)
@@ -1185,8 +1222,8 @@ void ALFTown::BuildFerry()
 			Params.Tag = LFTags::Glass;
 		}
 
-		UStaticMeshComponent* Drawn = LFShapeKit::AddShape(this, Params);
-		if (Piece.Prop == ELFProp::Lamp && !DeckLampGlass)
+		UStaticMeshComponent* Drawn = Proxy(LFShapeKit::AddShape(this, Params));
+		if (!bDressed && Piece.Prop == ELFProp::Lamp && !DeckLampGlass)
 		{
 			DeckLampGlass = Drawn;
 		}
@@ -1208,28 +1245,35 @@ void ALFTown::BuildFerry()
 	if (Shapes.IsValidIndex(LampIndex))
 	{
 		const FLFShape& Lamp = Shapes[LampIndex];
-		Hang(Lamp);
+		if (!bDressed) Hang(Lamp);
 
 		// The lamp's light: warm, and the only one that casts shadows.
 		const FVector LampAt = LFDeck::PropCentre(ELFProp::Lamp);
 		const double Drop = FMath::Clamp(LampAt.Z - FloorZ, 150.0, 600.0);
 		const float Intensity = static_cast<float>(DeckLampLuxBelow * Drop * Drop / 16.0);
 		DeckLampLight = LFShapeKit::AddPointLight(this, LampAt, Intensity, DeckLampRadius, DeckLampColor);
+		if (bDressed && DeckLampLight)
+		{
+			DeckLampLight->SetLightColor(FLinearColor(1.0f, 0.555f, 0.23f));
+			DeckLampLight->SetSourceRadius(15.0f);
+			DeckLampLight->SetIntensity(Intensity * 0.445f);
+			DeckLampLight->SetWorldLocation(LampAt - FVector(0, 0, 53));
+		}
 
 		// A second, tiny light under the glass: the glass cannot glow by itself.
 		const double GlassHalf = Lamp.bSphere ? Lamp.Radius : Lamp.HalfSize.Z;
-		DeckLampGlow = GlowLight(this, LampAt - FVector(0.0, 0.0, GlassHalf + 16.0), DeckLampGlowIntensity, static_cast<float>(GlassHalf + 60.0), DeckLampColor);
+		DeckLampGlow = GlowLight(this, LampAt - FVector(0.0, 0.0, GlassHalf + 16.0), bDressed ? 48.0f : DeckLampGlowIntensity, static_cast<float>(GlassHalf + 60.0), DeckLampColor);
 	}
 
 	const int32 BellIndex = LFDeck::FindProp(ELFProp::Bell);
-	if (Shapes.IsValidIndex(BellIndex))
+	if (!bDressed && Shapes.IsValidIndex(BellIndex))
 	{
 		Hang(Shapes[BellIndex]);
 	}
 
 	// --- The anchor chain run out: from the winch across the planks and over the side. ------------
 	const int32 WinchIndex = LFDeck::FindProp(ELFProp::Winch);
-	if (Shapes.IsValidIndex(WinchIndex))
+	if (!bDressed && Shapes.IsValidIndex(WinchIndex))
 	{
 		const FVector Winch = Shapes[WinchIndex].Center;
 		const bool bEastSide = Winch.Y >= MidY;
@@ -1260,18 +1304,21 @@ void ALFTown::BuildFerry()
 		const double RampThick = 14.0;
 		const double RampLength = RiseLength + Buried;
 		const FVector Middle = Foot + Slope * (0.5 * RampLength - Buried);
-		AddPart(this, ELFShape::Box, Middle - RampUp * (0.5 * RampThick), FVector(RampLength, LFDeck::GangwayWidth, RampThick), Tilt, WoodBrown, true);
-		for (const double Side : { -1.0, 1.0 })
+		Proxy(AddPart(this, ELFShape::Box, Middle - RampUp * (0.5 * RampThick), FVector(RampLength, LFDeck::GangwayWidth, RampThick), Tilt, WoodBrown, true));
+		if (!bDressed)
 		{
-			AddPart(this, ELFShape::Box, Middle + RampSide * (Side * (0.5 * LFDeck::GangwayWidth - 4.0)) + RampUp * 5.0, FVector(RampLength, 8.0, 10.0), Tilt, WoodDark, false);
+			for (const double Side : { -1.0, 1.0 })
+			{
+				AddPart(this, ELFShape::Box, Middle + RampSide * (Side * (0.5 * LFDeck::GangwayWidth - 4.0)) + RampUp * 5.0, FVector(RampLength, 8.0, 10.0), Tilt, WoodDark, false);
+			}
 		}
 	}
 
 	// The bar across the head of the gangway while the fight is on: a rail to see, a wall to stop on.
-	StagingShown.Add(AddPart(this, ELFShape::Box, Head + FVector(0.0, 0.0, 95.0), FVector(10.0, LFDeck::GangwayWidth + 40.0, 10.0), FRotator(0.0, GangwayYaw, 0.0), IronColor, true));
+	StagingShown.Add(Proxy(AddPart(this, ELFShape::Box, Head + FVector(0.0, 0.0, 95.0), FVector(10.0, LFDeck::GangwayWidth + 40.0, 10.0), FRotator(0.0, GangwayYaw, 0.0), IronColor, true)));
 	for (const double Side : { -1.0, 1.0 })
 	{
-		StagingShown.Add(AddPart(this, ELFShape::Box, Head + Abeam * (Side * (0.5 * LFDeck::GangwayWidth + 15.0)) + FVector(0.0, 0.0, 50.0), FVector(10.0, 10.0, 100.0), FRotator(0.0, GangwayYaw, 0.0), IronColor, true));
+		StagingShown.Add(Proxy(AddPart(this, ELFShape::Box, Head + Abeam * (Side * (0.5 * LFDeck::GangwayWidth + 15.0)) + FVector(0.0, 0.0, 50.0), FVector(10.0, 10.0, 100.0), FRotator(0.0, GangwayYaw, 0.0), IronColor, true)));
 	}
 	if (UStaticMeshComponent* Gate = AddPart(this, ELFShape::Box, Head + FVector(0.0, 0.0, 130.0), FVector(20.0, LFDeck::GangwayWidth + 80.0, 260.0), FRotator(0.0, GangwayYaw, 0.0), IronColor, true, false))
 	{
@@ -1282,30 +1329,30 @@ void ALFTown::BuildFerry()
 
 	// --- The saloon's south wall, rebuilt as two pieces and a lintel round a doorway, and the
 	//     door that fills it during the fight: shut, the wall is the one box the rules know. ------
-	Solid(this, FVector(WallCentre.X, 0.5 * (SaloonY0 + DoorY - DoorHalf), WallCentre.Z), FVector(2.0 * WallHalfX, DoorY - DoorHalf - SaloonY0, 2.0 * WallHalfZ), DeckWallColor);
-	Solid(this, FVector(WallCentre.X, 0.5 * (DoorY + DoorHalf + SaloonY1), WallCentre.Z), FVector(2.0 * WallHalfX, SaloonY1 - DoorY - DoorHalf, 2.0 * WallHalfZ), DeckWallColor);
+	Proxy(Solid(this, FVector(WallCentre.X, 0.5 * (SaloonY0 + DoorY - DoorHalf), WallCentre.Z), FVector(2.0 * WallHalfX, DoorY - DoorHalf - SaloonY0, 2.0 * WallHalfZ), DeckWallColor));
+	Proxy(Solid(this, FVector(WallCentre.X, 0.5 * (DoorY + DoorHalf + SaloonY1), WallCentre.Z), FVector(2.0 * WallHalfX, SaloonY1 - DoorY - DoorHalf, 2.0 * WallHalfZ), DeckWallColor));
 	if (WallTop - DoorTop > 1.0)
 	{
-		Solid(this, FVector(WallCentre.X, DoorY, 0.5 * (DoorTop + WallTop)), FVector(2.0 * WallHalfX, 2.0 * DoorHalf, WallTop - DoorTop), DeckWallColor);
+		Proxy(Solid(this, FVector(WallCentre.X, DoorY, 0.5 * (DoorTop + WallTop)), FVector(2.0 * WallHalfX, 2.0 * DoorHalf, WallTop - DoorTop), DeckWallColor));
 	}
-	if (WallTop - DoorTop > 50.0)
+	if (!bDressed && WallTop - DoorTop > 50.0)
 	{
 		WorldLabel(this, TEXT("SALOON"), FVector(WallSouth - 1.5, DoorY, 0.5 * (DoorTop + WallTop)), 180.0, 34.0f, LetterPaint);
 	}
-	StagingShown.Add(Solid(this, FVector(WallCentre.X, DoorY, 0.5 * (FloorZ + DoorTop)), FVector(2.0 * WallHalfX, 2.0 * DoorHalf, DoorTop - FloorZ), WoodDark));
+	StagingShown.Add(Proxy(Solid(this, FVector(WallCentre.X, DoorY, 0.5 * (FloorZ + DoorTop)), FVector(2.0 * WallHalfX, 2.0 * DoorHalf, DoorTop - FloorZ), WoodDark)));
 
 	// --- The saloon: a floor level with the deck, three more walls, the bar. ---------------------
-	Solid(this, FVector(0.5 * (WallSouth + SaloonNorth), DoorY, FloorZ - 3.0), FVector(SaloonNorth - WallSouth, SaloonY1 - SaloonY0, 6.0), DeckPlankColor);
+	Proxy(Solid(this, FVector(0.5 * (WallSouth + SaloonNorth), DoorY, FloorZ - 3.0), FVector(SaloonNorth - WallSouth, SaloonY1 - SaloonY0, 6.0), DeckPlankColor));
 	const double SideWindowX = WallNorth + 480.0;
-	AddWall(this, true, SaloonY0 + 0.5 * SaloonThick, WallNorth, SaloonNorth - SaloonThick, FloorZ, SaloonHeight, SaloonThick, DeckWallColor, { MakeGap(SideWindowX, 160.0, 100.0, 210.0) });
-	AddWall(this, true, SaloonY1 - 0.5 * SaloonThick, WallNorth, SaloonNorth - SaloonThick, FloorZ, SaloonHeight, SaloonThick, DeckWallColor, { MakeGap(SideWindowX, 160.0, 100.0, 210.0) });
-	AddWall(this, false, SaloonNorth - 0.5 * SaloonThick, SaloonY0, SaloonY1, FloorZ, SaloonHeight, SaloonThick, DeckWallColor, {});
+	AddWall(this, true, SaloonY0 + 0.5 * SaloonThick, WallNorth, SaloonNorth - SaloonThick, FloorZ, SaloonHeight, SaloonThick, DeckWallColor, { MakeGap(SideWindowX, 160.0, 100.0, 210.0) }, bDressed);
+	AddWall(this, true, SaloonY1 - 0.5 * SaloonThick, WallNorth, SaloonNorth - SaloonThick, FloorZ, SaloonHeight, SaloonThick, DeckWallColor, { MakeGap(SideWindowX, 160.0, 100.0, 210.0) }, bDressed);
+	AddWall(this, false, SaloonNorth - 0.5 * SaloonThick, SaloonY0, SaloonY1, FloorZ, SaloonHeight, SaloonThick, DeckWallColor, {}, bDressed);
 
 	// Two stacks behind the saloon, so the boat reads as a boat from the far end of the street.
 	for (const double Side : { -1.0, 1.0 })
 	{
-		AddPart(this, ELFShape::Cylinder, FVector(SaloonNorth + 110.0, DoorY + Side * 150.0, HullTop + 260.0), FVector(70.0, 70.0, 520.0), FRotator::ZeroRotator, IronColor, true);
-		Deco(this, ELFShape::Cylinder, FVector(SaloonNorth + 110.0, DoorY + Side * 150.0, HullTop + 505.0), FVector(84.0, 84.0, 16.0), HullColor);
+		Proxy(AddPart(this, ELFShape::Cylinder, FVector(SaloonNorth + 110.0, DoorY + Side * 150.0, HullTop + 260.0), FVector(70.0, 70.0, 520.0), FRotator::ZeroRotator, IronColor, true));
+		Proxy(Deco(this, ELFShape::Cylinder, FVector(SaloonNorth + 110.0, DoorY + Side * 150.0, HullTop + 505.0), FVector(84.0, 84.0, 16.0), HullColor));
 	}
 
 	// The bar runs across the room. Bray stands behind it with the shelves at her back.
@@ -1350,9 +1397,9 @@ void ALFTown::BuildFerry()
 	if (WallHalfY >= 450.0)
 	{
 		const FVector Table(WallNorth + 280.0, DoorY - 0.54 * WallHalfY, FloorZ);
-		AddPart(this, ELFShape::Cylinder, Table + FVector(0.0, 0.0, 37.5), FVector(90.0, 90.0, 75.0), FRotator::ZeroRotator, WoodBrown, true);
-		AddPart(this, ELFShape::Cylinder, Table + FVector(-75.0, 20.0, 23.0), FVector(32.0, 32.0, 46.0), FRotator::ZeroRotator, WoodDark, true);
-		AddPart(this, ELFShape::Cylinder, Table + FVector(30.0, -78.0, 23.0), FVector(32.0, 32.0, 46.0), FRotator::ZeroRotator, WoodDark, true);
+		Proxy(AddPart(this, ELFShape::Cylinder, Table + FVector(0.0, 0.0, 37.5), FVector(90.0, 90.0, 75.0), FRotator::ZeroRotator, WoodBrown, true));
+		Proxy(AddPart(this, ELFShape::Cylinder, Table + FVector(-75.0, 20.0, 23.0), FVector(32.0, 32.0, 46.0), FRotator::ZeroRotator, WoodDark, true));
+		Proxy(AddPart(this, ELFShape::Cylinder, Table + FVector(30.0, -78.0, 23.0), FVector(32.0, 32.0, 46.0), FRotator::ZeroRotator, WoodDark, true));
 	}
 
 	// Two warm lights over the bar. Their reach stops short of the south wall.
@@ -1375,7 +1422,7 @@ void ALFTown::BuildFerry()
 	PersonFeet[Nat] = FVector(WallNorth + 570.0, NatY, FloorZ);
 	PersonStand[Nat] = FVector(WallNorth + 450.0, NatY + 90.0, FloorZ);
 	PersonBeside[Nat] = FVector(0.0, -110.0, 0.0);
-	AddPart(this, ELFShape::Cylinder, FVector(WallNorth + 585.0, NatY - 55.0, FloorZ + 24.0), FVector(30.0, 30.0, 48.0), FRotator::ZeroRotator, WoodDark, true);
+	Proxy(AddPart(this, ELFShape::Cylinder, FVector(WallNorth + 585.0, NatY - 55.0, FloorZ + 24.0), FVector(30.0, 30.0, 48.0), FRotator::ZeroRotator, WoodDark, true));
 
 	AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::FamilyPhotograph),
 		FVector(ShelvesFrontX - 3.0, PhotoY, FloorZ + 150.0), FVector(CustomerX, PhotoY, FloorZ), TEXT("Look at the photograph"));
@@ -1579,10 +1626,11 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	}
 
 	// The light, and the deck lamp with it.
-	ApplyLook(PickLook(bInLaundromat, Record), !Record.bLampOut);
+	ApplyLook(PickLook(bInLaundromat, Record), !Record.bLampOut || Ferry.BeforeGlass());
 
 	// The winch.
 	ShowAll(WinchChainOut, Record.bWinchTripped);
+	Ferry.Refresh(Record.bLampOut, Record.bWinchTripped);
 
 	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
 	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);
@@ -1735,9 +1783,27 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	}
 }
 
+void ALFTown::PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer)
+{
+	if (Event.Type == ELFFightEventType::Fired)
+	{
+		Ferry.OnShot(Event.Shot);
+	}
+	FerryAudio.Respond(Event, Tracer);
+}
+
+void ALFTown::PlayDeckContact(ELFProp Prop)
+{
+	const bool bChanged = Ferry.Contact(Prop);
+	if (Prop == ELFProp::Lamp && bChanged) ApplyLook(CurrentLook, false);
+	FerryAudio.Strike(Prop, bChanged);
+}
+
 void ALFTown::SetFightStaging(bool bFightOn)
 {
+	if (bFightOn && !bFightStaging) FerryAudio.Draw();
 	bFightStaging = bFightOn;
+	Ferry.SetGates(bFightOn);
 
 	const ECollisionEnabled::Type Collision = bFightOn ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision;
 	for (const TObjectPtr<UStaticMeshComponent>& Part : StagingShown)
@@ -1760,6 +1826,7 @@ void ALFTown::SetFightStaging(bool bFightOn)
 void ALFTown::SetInLaundromat(bool bInside, const FLFNightRecord& Record)
 {
 	bInLaundromat = bInside;
+	if (bInside) FerryAudio.Silence();
 	ApplyLook(LFTownPrivate::PickLook(bInLaundromat, Record), !Record.bLampOut);
 }
 
@@ -1769,6 +1836,11 @@ void ALFTown::SetInLaundromat(bool bInside, const FLFNightRecord& Record)
 
 FTransform ALFTown::GetArrivalTransform() const
 {
+	// A closer arrival for art checks. The ordinary night and all its records are unchanged.
+	if (FParse::Param(FCommandLine::Get(), TEXT("LFLanding")))
+	{
+		return FTransform(LFDeck::GangwayBottom() + FVector(-400, 0, 120));
+	}
 	// North is +X. The lakebed is south of town.
 	return FTransform(FRotator(0.0, 0.0, 0.0), FVector(LFTownPrivate::ArrivalX, 0.0, 120.0));
 }

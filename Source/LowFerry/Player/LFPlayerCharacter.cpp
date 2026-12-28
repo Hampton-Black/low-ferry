@@ -307,6 +307,7 @@ void ALFPlayerCharacter::SelectAnimation(bool bTakeB)
 	if (Haldane) Haldane->SelectTake(bTakeB);
 }
 
+int32 ALFPlayerCharacter::FootContact() const { return Haldane ? Haldane->FootContact() : INDEX_NONE; }
 bool ALFPlayerCharacter::IsHeroVisible() const { return Haldane && Haldane->IsSeen(); }
 bool ALFPlayerCharacter::IsWeaponInHand() const { return Haldane && Haldane->InHand(); }
 FVector ALFPlayerCharacter::HeroBone(FName Name) const { return Haldane ? Haldane->Bone(Name) : GetActorLocation(); }

@@ -18,6 +18,7 @@
 #include "Story/LFStory.h"
 #include "UI/LFHudModel.h"
 #include "World/LFShapeKit.h"
+#include "World/LFTown.h"
 
 namespace LFFightDirectorPrivate
 {
@@ -878,7 +879,7 @@ void ALFFightDirector::HandleEvents()
 			if (Player) Player->PlayShot(Event.Plan.Points, Event.Shot.Chamber);
 			TArray<FVector> Seen = Event.Plan.Points;
 			Dir::DrawFromTheGun(GetWorld(), Event.Plan.bBent, Seen);
-			AddTracer(Seen, Dir::TracerOurs, 5.0f, bClassic ? nullptr : &Event);
+			AddTracer(Seen, Dir::TracerOurs, 5.0f, &Event);
 			if (!bClassic)
 			{
 				RecoilLeft = LFTuning::RecoilSeconds;
@@ -1133,6 +1134,12 @@ void ALFFightDirector::HandleEvents()
 
 		default:
 			break;
+		}
+
+		if (GameMode && GameMode->GetTown())
+		{
+			const bool bShot = Event.Type == ELFFightEventType::Fired && !Tracers.IsEmpty();
+			GameMode->GetTown()->PlayDeckEvent(Event, bShot ? &Tracers.Last() : nullptr);
 		}
 	}
 
@@ -1420,6 +1427,58 @@ void ALFFightDirector::DrawHandTarget(const FVector& At)
 	DrawMarker(At, Dir::LineDisarms);
 }
 
+void FLFFightTracer::MarkContacts(const FLFFightEvent& Fired)
+{
+	const FLFShotRecord& Shot = Fired.Shot;
+	const FVector Lamp = LFDeck::PropCentre(ELFProp::Lamp);
+	const int32 FirstGlassSegment = Shot.Touched.IndexOfByKey(ELFProp::Lamp) + 1;
+	double Nearest = TNumericLimits<double>::Max();
+	// Glass does not create a vertex. On an ordinary bank the first crossing follows
+	// exactly as many vertices as recorded metal strikes. A closer return through the
+	// empty cage cannot break the lamp a second time. A bend has no metal strikes.
+	for (int32 I = 1; I < Points.Num(); ++I)
+	{
+		const double SpanLength = FVector::Dist(Points[I - 1], Points[I]);
+		if (Shot.bPutOutLamp && (Shot.bBent || I == FirstGlassSegment))
+		{
+			// Locate the glass on the solver's line, then carry that fraction onto
+			// the visible line, which begins at the moving tip of the revolver.
+			const FVector A = Fired.Plan.Points[I - 1];
+			const FVector Span = Fired.Plan.Points[I] - A;
+			const double T = FMath::Clamp(FVector::DotProduct(Lamp - A, Span) / FMath::Max(Span.SizeSquared(), 0.001), 0.0, 1.0);
+			const double Gap = FVector::DistSquared(A + T * Span, Lamp);
+			if (Gap < Nearest)
+			{
+				Nearest = Gap;
+				LampDistance = Length + T * SpanLength;
+			}
+		}
+		Length += SpanLength;
+	}
+
+	int32 Segment = 1;
+	double Distance = 0.0;
+	bool bGlassLeft = Shot.bPutOutLamp;
+	for (ELFProp Prop : Shot.Touched)
+	{
+		double At = Length;
+		if (Prop == ELFProp::Lamp)
+		{
+			if (!bGlassLeft) continue;
+			bGlassLeft = false;
+			At = LampDistance;
+		}
+		else if (!Shot.bBent && Points.IsValidIndex(Segment))
+		{
+			Distance += FVector::Dist(Points[Segment - 1], Points[Segment]);
+			At = Distance;
+			++Segment;
+		}
+		const float Along = float(FMath::Clamp(At / FMath::Max(Length, 1.0), 0.0, 1.0));
+		Contacts.Add({Prop, Travel * Along});
+	}
+}
+
 void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness, const FLFFightEvent* Fired)
 {
 	namespace Dir = LFFightDirectorPrivate;
@@ -1437,7 +1496,7 @@ void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearCol
 	Tracer.Color = Color;
 	Tracer.Thickness = Thickness;
 	Tracer.Seconds = Dir::TracerSeconds;
-	if (Fired)
+	if (Fired && !Sim.Settings().bClassic)
 	{
 		// Save visual distances now. The deck state may already differ when the tracer arrives.
 		const FLFShotPlan& Plan = Fired->Plan;
@@ -1445,29 +1504,10 @@ void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearCol
 		Tracer.Bounces = Plan.Bounces;
 		Tracer.Travel = Plan.bBent || Plan.Bounces > 0 ? LFTuning::TrickTravelSeconds : LFTuning::StraightTravelSeconds;
 		Tracer.Seconds = Tracer.Travel + LFTuning::ShotAfterglowSeconds;
-		const FVector Lamp = LFDeck::PropCentre(ELFProp::Lamp);
-		double Nearest = TNumericLimits<double>::Max();
-		for (int32 I = 1; I < Points.Num(); ++I)
-		{
-			const double Length = FVector::Dist(Points[I - 1], Points[I]);
-			if (Fired->Shot.bPutOutLamp)
-			{
-				// Glass is passed through, so the plan has no vertex for the lamp.
-				const FVector A = Plan.Points[I - 1];
-				const FVector Span = Plan.Points[I] - A;
-				const double T = FMath::Clamp(FVector::DotProduct(Lamp - A, Span) / FMath::Max(Span.SizeSquared(), 0.001), 0.0, 1.0);
-				const double Gap = FVector::DistSquared(A + T * Span, Lamp);
-				if (Gap < Nearest)
-				{
-					Nearest = Gap;
-					Tracer.LampDistance = Tracer.Length + T * Length;
-				}
-			}
-			Tracer.Length += Length;
-		}
 		// A round whose last segment ran to the horizon leaves no impact in the air.
 		Tracer.bHit = Plan.bBent || FVector::Dist(Plan.Points.Last(), Plan.Points.Last(1)) < LFTuning::MaxSegmentLength - 0.01;
 	}
+	if (Fired) Tracer.MarkContacts(*Fired);
 	Tracer.SecondsLeft = Tracer.Seconds;
 }
 
@@ -1532,6 +1572,17 @@ void ALFFightDirector::DrawTracers(float GameSeconds)
 	for (int32 Index = Tracers.Num() - 1; Index >= 0; --Index)
 	{
 		FLFFightTracer& Tracer = Tracers[Index];
+
+		// Dispatch each strike once, on the frame that draws the impact spark.
+		// Flush any remaining contacts on a hitch that skips the whole tracer.
+		const float Age = Tracer.Seconds - Tracer.SecondsLeft;
+		while (Tracer.Contacts.IsValidIndex(Tracer.NextContact) &&
+			(Age >= Tracer.Contacts[Tracer.NextContact].Seconds || Tracer.SecondsLeft <= GameSeconds))
+		{
+			const ELFProp Prop = Tracer.Contacts[Tracer.NextContact++].Prop;
+			const ALFGameMode* Mode = GetWorld()->GetAuthGameMode<ALFGameMode>();
+			if (Mode && Mode->GetTown()) Mode->GetTown()->PlayDeckContact(Prop);
+		}
 
 		// Drawn before it is aged, so even a tracer shorter than a frame is seen once.
 		if (Tracer.Travel > 0.0f)

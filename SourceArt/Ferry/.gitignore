@@ -1,0 +1,12 @@
+# Authoring inputs are pinned in sources.json and in the offline source kit.
+/art/
+/look/
+/raw/
+/ref/
+/sound/render/
+/sound/*.ogg
+/sound/*.mp3
+*.blend*
+__pycache__/
+/*.txt
+/*.log

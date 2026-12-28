@@ -1,6 +1,10 @@
 #include "Dev/LFAutoPlaySubsystem.h"
 
+#include "Audio.h"
+#include "AudioDevice.h"
+#include "AudioDeviceHandle.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -86,13 +90,14 @@ void ULFAutoPlaySubsystem::Shot(const FString& Name)
 	++ShotCount;
 	PendingShot = GetOutputDir() / FString::Printf(TEXT("%02d_%s.png"), ShotCount, *Name);
 	ShotWaitFrames = 0;
-	// Side-on rig inspections need an unobscured face, grip and belt. Player views keep the HUD.
-	const bool bShowUI = ScriptName != TEXT("animation") && (ScriptName != TEXT("haldane") || !OverviewCamera.IsValid());
+	// Inspection cameras frame the artwork alone. Player views keep the HUD.
+	const bool bArtView = ScriptName == TEXT("haldane") || ScriptName == TEXT("ferry") || ScriptName == TEXT("bell");
+	const bool bShowUI = ScriptName != TEXT("animation") && (!bArtView || !OverviewCamera.IsValid());
 	FScreenshotRequest::RequestScreenshot(PendingShot, bShowUI, /*bAddFilenameSuffix*/ false);
 	UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY shot %s"), *PendingShot);
 }
 
-void ULFAutoPlaySubsystem::ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt)
+void ULFAutoPlaySubsystem::ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt, float Fov)
 {
 	UWorld* World = GetGameWorld();
 	APlayerController* PlayerController = GetPlayerController();
@@ -109,6 +114,7 @@ void ULFAutoPlaySubsystem::ShotFrom(const FString& Name, const FVector& From, co
 		Fail(TEXT("could not spawn overview camera for ") + Name);
 		return;
 	}
+	Camera->GetCameraComponent()->SetFieldOfView(Fov);
 	OverviewCamera = Camera;
 	PlayerController->SetViewTarget(Camera);
 
@@ -172,6 +178,15 @@ bool ULFAutoPlaySubsystem::Tick(float DeltaSeconds)
 	if (!bStarted)
 	{
 		bStarted = true;
+		if (FParse::Param(FCommandLine::Get(), TEXT("LFRecordMix")))
+		{
+			if (FAudioDeviceHandle Device = GetGameWorld()->GetAudioDevice())
+			{
+				Device->StartRecording(nullptr, 30.0f);
+				bRecordingMix = true;
+			}
+			else Fail(TEXT("no game audio device for the requested mix"));
+		}
 		StepStart = FPlatformTime::Seconds();
 	}
 
@@ -241,9 +256,36 @@ bool ULFAutoPlaySubsystem::Tick(float DeltaSeconds)
 	return true;
 }
 
+// The game's master submix only. Export synchronously since the next step exits Unreal.
+void ULFAutoPlaySubsystem::WriteMix()
+{
+	FAudioDeviceHandle Device = GetGameWorld()->GetAudioDevice();
+	if (!Check(Device.IsValid(), TEXT("lost the game audio device"))) return;
+	float Channels = 0, Rate = 0;
+	const auto& Samples = Device->StopRecording(nullptr, Channels, Rate);
+	if (!Check(!Samples.IsEmpty() && Channels > 0 && Rate > 0, TEXT("no mixer samples"))) return;
+	TArray<int16> Pcm;
+	Pcm.Reserve(Samples.Num());
+	float Peak = 0.0f;
+	for (const float Value : Samples)
+	{
+		Peak = FMath::Max(Peak, FMath::Abs(Value));
+		Pcm.Add(int16(FMath::RoundToInt(32767 * FMath::Clamp(Value, -1.0f, 1.0f))));
+	}
+	Note(TEXT("mix_peak_permille"), FMath::RoundToInt(Peak * 1000));
+	if (ScriptName == TEXT("ferry") && !FParse::Param(FCommandLine::Get(), TEXT("LFBlockout")))
+	{
+		Check(Peak > 0.01f && Peak <= 1.0f, TEXT("the ferry mix is silent or clipping"));
+	}
+	TArray<uint8> Wav;
+	SerializeWaveFile(Wav, reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16), int32(Channels), int32(Rate));
+	Check(FFileHelper::SaveArrayToFile(Wav, *(GetOutputDir() / TEXT("mix.wav"))), TEXT("could not write the mix"));
+}
+
 void ULFAutoPlaySubsystem::Finish()
 {
 	bFinished = true;
+	if (bRecordingMix) WriteMix();
 
 	if (bProfile)
 	{

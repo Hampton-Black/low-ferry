@@ -9,7 +9,7 @@ The setting, the names and every line are original. The design is in [docs/specs
 ## What you need
 
 - A Mac with Unreal Engine 5.9 installed from the Epic launcher (the scripts look in `/Users/Shared/Epic Games/UE_5.9`; set `UE_ROOT` if yours is elsewhere) and Xcode.
-- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The town and other characters still use engine shapes. A checkout without the character assets falls back to the grey figure.
+- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry kit and its sounds live in `Content/Ferry`. The other characters and most of the town still use engine shapes. Without the character kit the game uses the grey figure. Without the ferry meshes it uses the original deck.
 
 ## Build and play
 
@@ -18,6 +18,8 @@ Scripts/play.sh
 ```
 
 Opens the game in a window. If the game has not been compiled yet, or the source has changed since, it builds first (a few minutes on a fresh clone) and only starts once the build prints `BUILD OK`.
+
+For a quick look at the new ferry use `Scripts/play.sh -LFLanding -Seed=2`. Walk up the gangway and through the saloon doors at dusk. To jump to the fight, use `Scripts/play.sh -LFDeck -Seed=2`. Append `-LFBlockout` for the original deck and lighting or `-nosound` for a quiet run. The [deck playtest](docs/specs/2026-12-28-07-ferry-deck.md) covers shot reactions, performance, comparisons and the [Blender sources](SourceArt/Ferry/README.md).
 
 For a short character playtest, start `Scripts/play.sh -LFDeck` in third person. Let him draw, hold Q, fire at the lamp, then aim at a listening man on the next breath and press F. Watch the muzzle lift on a shot and drop when he speaks. V switches cameras. The hero and gun are hidden in first person.
 
@@ -125,12 +127,16 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `night-kill` | Kills Teague with a bent round, sees him forgotten, buys him back |
 | `night-bounce` | Skips the town, wins on bounces alone, lets the phone ring once, then answers and keeps the rounds |
 | `night-shot` | Stands in the open and is shot three times, then empties the gun: both ways the fight starts over |
+| `ferry` | Checks both gates, the lamp and the winch from arrival through victory. Saves twenty views. Add `-LFBlockout` for the old set or `-LFProfile` for frame times. |
+| `bell -Seed=2` | Waits for Pike at his last cover. Checks one reflection, broken glass, a disarm, four rounds left and no deaths. |
 | `haldane` | Checks the rig and footsteps, one visible gun, both cameras, chamber counts, two warning shots, four surrenders and reholstering. Includes side views with the HUD hidden. |
 | `animation` | Checks both source clips, plays five gestures in profile and saves sixteen frames. Use `-LFAnim=A` for the original. |
 | `deck -LFCompare` | Fires, switches with T and verifies that R restarts with the same seed and selected take |
 | `deck` | Starts a rehearsal, checks the assisted winch disarm in both cameras and fires via Space |
 | `smoke` | Checks startup |
 | `keys` | Checks settings F6–F10, then presses the real keys and moves the real mouse: walking, running, looking, V, P and Escape, E, Enter, Space, Right Mouse, Q, Left Mouse, Shift and F |
+
+Set `LF_AUDIO=1` before an autoplay command to save the game mix to `mix.wav` in the same output folder. This uses the offline mixer with a 30 fps cap. Leave audio off for frame timing. A new run replaces the previous output for that script.
 
 These runs talk to a stand-in for the Operator (`Scripts/standin_operator.py`), so they cost nothing and repeat exactly. `LF_OPERATOR` picks another: `bad` (a stand-in that misbehaves; the default for `night-kill`), `fault/1` to `fault/6` (one chosen fault every time), `slow` (never answers in time), `none` (no key at all, written lines only) or `live` (the real one, with your key). The script stops with `AUTOPLAY FAILED` if the stand-in cannot start.
 
@@ -144,8 +150,8 @@ A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` i
 
 ## Known limits
 
-- Haldane has a fitted rig and a separate revolver. The other people and the town are grey-box placeholders.
-- There is no sound at all: no gunshots, no bell, no ringing phone. Everything is told on screen.
+- Haldane and the ferry have an art pass. The other people, most of the street and the laundromat are grey-box placeholders.
+- The gangway, deck and saloon have environmental sound. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
 - The input tests stop in the fight. Typing on the phone is proven only by playing.
 

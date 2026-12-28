@@ -102,7 +102,22 @@ namespace LFTuning
 	/** Longest line the player may type. */
 	inline constexpr int32 PlayerLineMaxChars = 200;
 
-	// Grey-box presentation. The simulated result remains fixed on the firing tick.
+	// Ferry dressing. None of these change time in the shot solver or the men's clocks.
+	inline constexpr float FerryGlassSeconds = 1.08f;
+	inline constexpr float FerryBellSeconds = 2.65f;
+	inline constexpr float FerryDrumSeconds = 1.35f;
+	inline constexpr float FerryBreathBlend = 0.24f;
+	inline constexpr int32 FerryShards = 15;
+
+	// Deck and gangway mix. The drop is the fall to the boards after a man lets go.
+	inline constexpr float FerryWindLevel = 0.45f;
+	inline constexpr float FerryWindReach = 1660.0f;
+	inline constexpr float FerryPulseLevel = 0.39f;
+	inline constexpr float FerryStepLevel = 0.34f;
+	inline constexpr float FerryDropSeconds = 0.36f;
+	inline constexpr double SaloonDepth = 1000.0;
+
+	// Shot presentation. The simulated result remains fixed on the firing tick.
 	inline constexpr float StraightTravelSeconds = 0.14f;
 	inline constexpr float TrickTravelSeconds = 0.34f;
 	inline constexpr float ShotAfterglowSeconds = 0.19f;

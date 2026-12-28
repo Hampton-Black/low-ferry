@@ -4,6 +4,8 @@
 #include "GameFramework/Actor.h"
 #include "Game/LFInteract.h"
 #include "World/LFFigure.h"
+#include "World/LFFerrySet.h"
+#include "World/LFFerryAudio.h"
 #include "LFTown.generated.h"
 
 struct FLFNightRecord;
@@ -28,15 +30,15 @@ enum class ELFLook : uint8
 };
 
 /**
- * Low Ferry itself, built from engine shapes when the level loads: the lakebed, the one
+ * Low Ferry itself, built when the level loads: the lakebed, the one
  * street, the houses, the well, the sign, the telegraph office and its closet, the ticket
  * hut, the ferryboat with its deck and saloon, and (far off to the side, reached only by
  * the closet door) the laundromat. There is one of these in the world.
  *
  * World space: cm, +X is north, +Y is east, the ground is Z = 0. The street runs north
  * along Y = 0 from the lakebed (the player arrives at X = -6000) to the foot of the
- * gangway. The ferry deck is built from LFDeck::StaticShapes() exactly, so what the
- * player sees is what a round can meet.
+ * gangway. LFDeck::StaticShapes() owns the playable surfaces. The visible
+ * ferry follows those shapes. Its trim adds no collision or extra reflections.
  *
  * Layout, south to north (see the map in the spec, "The town"):
  *   X -6000        arrival, on the open lakebed
@@ -88,11 +90,14 @@ public:
 
 	/** During the fight the gangway is barred and the saloon door is shut (both block the player). */
 	void SetFightStaging(bool bFightOn);
+	void PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
+	void PlayDeckContact(ELFProp Prop);
+	const FLFFerrySet& GetFerry() const { return Ferry; }
 
 	/** Switches to the Laundromat look and back to whatever the record implies. */
 	void SetInLaundromat(bool bInside, const FLFNightRecord& Record);
 
-	/** Where the player starts the night: on the lakebed, facing north up the street. */
+	/** The lakebed, or the same approach just before the gangway with -LFLanding. */
 	FTransform GetArrivalTransform() const;
 	/** Where the player stands after stepping through the closet, and after stepping back. Feet positions, with a facing. */
 	FVector GetLaundromatArrivalFeet() const;
@@ -118,15 +123,19 @@ public:
 	void GetLaundromatView(FVector& OutFrom, FVector& OutLookAt) const;
 
 private:
-	// The implementer may add private members and helpers freely.
+	UPROPERTY()
+	FLFFerrySet Ferry;
+	UPROPERTY()
+	FLFFerryAudio FerryAudio;
 
-	/** Ticks for one reason only: to turn the washing machine drums while the player is in the laundromat. */
+	/** Drives the ferry outside and turns the washing machines inside. */
 	virtual void Tick(float DeltaSeconds) override;
 
 	void BuildSky();
 	void BuildGround();
 	void BuildStreet();
 	void BuildFerry();
+	UStaticMeshComponent* Proxy(UStaticMeshComponent* Part) const;
 	void BuildLaundromat();
 	void BuildPeople();
 	void ApplyLook(ELFLook Look, bool bLampLit);

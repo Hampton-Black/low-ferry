@@ -40,6 +40,8 @@ public:
 	bool IsTakeB() const { return bSelectedB; }
 	bool HasTakeB() const { return !Rokoko[0].Keys.IsEmpty(); }
 	bool HasDrawClip() const { return !Cosindra[0].Keys.IsEmpty(); }
+	/** Eight alternating contacts in one captured gait cycle. */
+	int32 FootContact() const { return FMath::FloorToInt(Step * 8.0f); }
 	bool InHand() const;
 	bool IsSeen() const;
 	FVector Bone(FName Name) const;

@@ -4372,6 +4372,136 @@ namespace LFAutoPlayScriptsPrivate
 		}));
 	}
 
+	/** Wait in the real fight. No staged hand targets or substitute collision. */
+	void BuildBell(FSteps& Out)
+	{
+		Out.Add(WaitFightOn());
+		Out.Add(TakeTheFight(false));
+		Out.Add(Until(TEXT("Pike draws at his last cover"), 78.0, [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (!Director(Auto)) return false;
+			const FLFManSim& Pike = Director(Auto)->GetSim().Man(ELFMan::Pike);
+			return Pike.Cover == LFTuning::CoversPerLane - 1 && Pike.State == ELFManState::Telegraphing
+				&& Pike.Intent == ELFManIntent::Shoot && Pike.bArmed;
+		}));
+		const TArray<ELFProp> Order{ELFProp::Bell, ELFProp::Lamp};
+		Out.Add(ShootAt(TEXT("the ship's bell"), [](ULFAutoPlaySubsystem&) { return LFDeck::PropCentre(ELFProp::Bell); },
+			TEXT("off_the_bell"), [Order](const FLFShotPlan& Plan)
+			{
+				return Plan.Touched == Order && Plan.Man == LFIndex(ELFMan::Pike) && Plan.End == ELFShotEnd::Disarmed;
+			}, TEXT("ring the bell, break the lamp and take Pike's gun"), false));
+		Out.Add(Do(TEXT("the contact order survives commitment"), [Order](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Night = Rec(Auto);
+			if (!Auto.Check(Night.Shots.Num() == 1, TEXT("expected a single shot"))) return;
+			const FLFShotRecord& Shot = Night.Shots[0];
+			Auto.Check(Shot.Touched == Order && Shot.Bounces == 1 && Shot.bPutOutLamp && !Shot.bTrippedWinch
+				&& Shot.End == ELFShotEnd::Disarmed && Shot.Man == LFIndex(ELFMan::Pike)
+				&& Night.LiveRounds() == 4 && Night.MenDead() == 0, TEXT("bell shot did not match preview"));
+			Auto.Note(TEXT("lit_in_flight"), Town(Auto)->GetFerry().BeforeGlass() ? 1 : 0);
+		}));
+		Out.Add(Expect(TEXT("lamp breaks on contact"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Town(Auto)->GetFerry().Matches(true, false, true);
+		}, 1.0));
+		Out.Add(Do(TEXT("glass and bronze"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.ShotFrom(TEXT("glass_and_bronze"), FVector(4769, -7, 320), FVector(4370, -83, 320), 41);
+		}));
+		Out.Add(Wait(TEXT("let the pistol hit the boards"), 0.83));
+		Snap(Out, TEXT("four_live_rounds"));
+		Out.Add(Wait(TEXT("bell comes to rest"), LFTuning::FerryBellSeconds));
+	}
+
+	/** The same crossing, shot and aftermath with either set of meshes. Use -LFBlockout for the control. */
+	void BuildFerry(FSteps& Out)
+	{
+		auto View = [&Out](const TCHAR* Name, FVector From, FVector To, float Fov)
+		{
+			Out.Add(Do(Name, [Name, From, To, Fov](ULFAutoPlaySubsystem& Auto)
+			{
+				Auto.ShotFrom(Name, From, To, Fov);
+			}));
+		};
+		auto Inspect = [&Out](const TCHAR* Name, bool bLampOut, bool bTripped, bool bGates)
+		{
+			if (bLampOut && bGates)
+			{
+				Out.Add(Expect(TEXT("the tracer reaches its prop"), [bTripped](ULFAutoPlaySubsystem& Auto)
+				{
+					return FParse::Param(FCommandLine::Get(), TEXT("LFBlockout"))
+						|| Town(Auto)->GetFerry().Matches(true, bTripped, true);
+				}, 1.0));
+			}
+			Out.Add(Do(Name, [bLampOut, bTripped, bGates](ULFAutoPlaySubsystem& Auto)
+			{
+				if (!NeedNight(Auto)) return;
+				const bool bBlockout = FParse::Param(FCommandLine::Get(), TEXT("LFBlockout"));
+				const FLFFerrySet& Set = Town(Auto)->GetFerry();
+				const FLFNightRecord& Record = Rec(Auto);
+				Auto.Check(Set.IsBuilt() != bBlockout, TEXT("requested ferry set did not load"));
+				Auto.Check(Record.bLampOut == bLampOut && Record.bWinchTripped == bTripped
+					&& (Record.Phase == ELFPhase::Fight) == bGates, TEXT("unexpected deck state"));
+				Auto.Check(bBlockout || Set.Matches(bLampOut, bTripped, bGates), TEXT("glass, chain or gates disagree with the record"));
+				Auto.Note(TEXT("dressed"), Set.IsBuilt() ? 1 : 0);
+			}));
+		};
+		Out.Add(FightCamera(false));
+		Out.Add(Wait(TEXT("finish loading the ferry"), 2.5));
+		Inspect(TEXT("open gangway in daylight"), false, false, false);
+		Out.Add(Do(TEXT("walk-up camera"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.GetPlayer()->PlaceAt(LFDeck::GangwayBottom() - FVector(400, 0, 0), 0);
+		}));
+		Snap(Out, TEXT("landing"));
+		View(TEXT("ferry"), FVector(1520, -1810, 958), FVector(4230, -63, 243), 60);
+		View(TEXT("deck"), FVector(3044, 128, 211), FVector(5530, 0, 373), 66);
+		View(TEXT("saloon"), FVector(4110, -481, 230), FVector(5600, -61, 363), 63);
+		View(TEXT("brass"), FVector(4795, -15, 291), FVector(4370, -82, 347), 37);
+		View(TEXT("chain"), FVector(3354, 305, 210), FVector(3020, 423, 169), 61);
+		View(TEXT("winch"), FVector(3365, -293, 233), FVector(3042, -462, 167), 64);
+		View(TEXT("stern"), FVector(5100, 0, 260), FVector(3020, -54, 232), 82);
+		View(TEXT("at_the_bar"), FVector(5680, 161, 259), FVector(6246, 24, 245), 85);
+		View(TEXT("port"), FVector(3167, -730, 229), FVector(5300, 3, 369), 68);
+		Out.Add(Do(TEXT("begin the ordinary fight"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Rec(Auto).TakeJob();
+			for (int32 I = 0; I < LFManCount; ++I) Rec(Auto).LearnSecret(LFManAt(I));
+			GM(Auto)->StartFight();
+		}));
+		Out.Add(WaitFightOn());
+		Out.Add(TakeTheFight(false));
+		Inspect(TEXT("doors and gate close"), false, false, true);
+		Out.Add(Wait(TEXT("let the draw finish"), 0.7));
+		Snap(Out, TEXT("shoulder"));
+		View(TEXT("five_rounds"), FVector(5522, -71, 246), FVector(4290, -132, 244), 74);
+		Out.Add(Do(TEXT("take a breath"), [](ULFAutoPlaySubsystem& Auto) { Director(Auto)->ScriptHold(true, false); }));
+		Out.Add(Wait(TEXT("ambient motion stops"), 0.50));
+		Snap(Out, TEXT("still"));
+		View(TEXT("watch"), FVector(5040, 78, 260), FVector(4090, -63, 286), 66);
+		View(TEXT("midships"), FVector(3430, -755, 308), FVector(5020, -72, 304), 65);
+		Out.Add(ShootLamp(FString()));
+		Inspect(TEXT("glass broken"), true, false, true);
+		View(TEXT("falling_glass"), FVector(4795, -15, 291), FVector(4370, -82, 319), 39);
+		Snap(Out, TEXT("lamp_out"));
+		Out.Add(CallMan(ELFMan::Teague));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Marrow));
+		Out.Add(ShootWinch(FString()));
+		Inspect(TEXT("chain paid out"), true, true, true);
+		View(TEXT("release"), FVector(3430, -653, 364), FVector(3048, -585, 131), 63);
+		Out.Add(CallMan(ELFMan::Reese));
+		Out.Add(WaitFightWon());
+		Out.Add(LeaveTheFight());
+		Inspect(TEXT("both ways reopened"), true, true, false);
+		View(TEXT("home"), FVector(3044, 128, 211), FVector(5530, 0, 373), 66);
+		View(TEXT("last_light"), FVector(1520, -1810, 958), FVector(4230, -63, 243), 60);
+		Out.Add(Do(TEXT("three rounds to carry home"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(Rec(Auto).LiveRounds() == 3 && Rec(Auto).MenDead() == 0, TEXT("two warnings, four calls expected"));
+		}));
+	}
+
 	/** Quick rehearsal using the playable pawn, actual inputs and both camera positions. */
 	void BuildDeck(FSteps& Out)
 	{
@@ -4460,6 +4590,16 @@ namespace LFAutoPlayScriptsPrivate
 
 bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 {
+	if (ScriptName == TEXT("bell"))
+	{
+		LFAutoPlayScriptsPrivate::BuildBell(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("ferry"))
+	{
+		LFAutoPlayScriptsPrivate::BuildFerry(Out);
+		return true;
+	}
 	if (ScriptName == TEXT("animation"))
 	{
 		LFAutoPlayScriptsPrivate::BuildAnimation(Out);

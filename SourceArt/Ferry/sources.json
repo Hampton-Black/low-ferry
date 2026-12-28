@@ -1,0 +1,242 @@
+{
+  "raw/dry_ground_01_diff_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "b6b601e75ba68d91ea1b09af87e95f186d15d8210e4f14692f9b20d2e21d437b",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/dry_ground_01/dry_ground_01_diff_2k.jpg"
+  },
+  "raw/dry_ground_01_nor_dx_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "00e71a6ef4a522f7b0974c01b253f7a070b4486be3b1cb8efb74c10f1cf192fd",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/dry_ground_01/dry_ground_01_nor_dx_2k.jpg"
+  },
+  "raw/dry_ground_01_rough_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "a63000ba9e78a8ad5ddd1ea128ed20d91e68dba841c486af7292b8e7724c685a",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/dry_ground_01/dry_ground_01_rough_2k.jpg"
+  },
+  "raw/fonts/Rye-OFL.txt": {
+    "license": "OFL-1.1",
+    "sha256": "399b33eb38cdfc76b8665defa5f81d52e8193d630ad5858c893db6bc20031bc9",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/rye/OFL.txt"
+  },
+  "raw/fonts/Rye-Regular.ttf": {
+    "license": "OFL-1.1",
+    "sha256": "b7edee5e615ae1b6b07e9d030c1309152bf3672a0e8a2a46293e273730f5adba",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/rye/Rye-Regular.ttf"
+  },
+  "raw/hessian_230_diff_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "ef9ac1a0129b6d0f44b6d5beb68db7be7a0adf11e09fe52fd2cdc9370b27d4ba",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/hessian_230/hessian_230_diff_1k.jpg"
+  },
+  "raw/hessian_230_nor_dx_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "1ce1dd7da5cda639de2909b8a348eeb87b0224f68ffc98401cca16fd5f95f88c",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/hessian_230/hessian_230_nor_dx_1k.jpg"
+  },
+  "raw/hessian_230_rough_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "469ea3c219147ba83d7a650d7769cc43f25b5e3d8ea8ae4e5e89e7226a32658a",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/hessian_230/hessian_230_rough_1k.jpg"
+  },
+  "raw/rough_wood_diff_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "0bd2b3195db9b54d55aa0f842801220ec5e1d389f5fc1e670b378bdaca3f8e7b",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rough_wood/rough_wood_diff_2k.jpg"
+  },
+  "raw/rough_wood_nor_dx_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "816f9d2514347c89e0849c1eaf416d39728c65fd393112018ea8a97e47b6288d",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rough_wood/rough_wood_nor_dx_2k.jpg"
+  },
+  "raw/rough_wood_rough_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "38343cb062e7fadcda513ded0b17271c9d7f1da56765d03508dc84c8ff1bd475",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rough_wood/rough_wood_rough_2k.jpg"
+  },
+  "raw/rusty_iron_diff_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "04efe66cc0cc235b4b9954351a3d53020510fa347db135b2826851ae8b7919bb",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_iron/rusty_iron_diff_1k.jpg"
+  },
+  "raw/rusty_iron_nor_dx_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "6b5675142c828bd0b3dd1c8fb769a31a56911852e231e24b651d7005aad70a1f",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_iron/rusty_iron_nor_dx_1k.jpg"
+  },
+  "raw/rusty_iron_rough_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "cc08d370358b0f8bd2c44757d688f41f03b6d393887273d07b3b111eef5532a3",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_iron/rusty_iron_rough_1k.jpg"
+  },
+  "raw/the_sky_is_on_fire_4k.hdr": {
+    "license": "CC0-1.0",
+    "sha256": "b2f8feb373c894ff8f3c40a0edbf0356ef63bea9ee35d68a7684e34a6960f990",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/the_sky_is_on_fire_4k.hdr"
+  },
+  "raw/wasteland_clouds_puresky_4k.hdr": {
+    "license": "CC0-1.0",
+    "sha256": "f5076d12387720b253bb1cc9a826d10fcd1f5295041f39bfaa206475a4f8042a",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/wasteland_clouds_puresky_4k.hdr"
+  },
+  "raw/weathered_peeling_timber_diff_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "d646fa8f29c01282b2af61d757659b9f159f337de213c1a234816233973466d0",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/weathered_peeling_timber/weathered_peeling_timber_diff_1k.jpg"
+  },
+  "raw/weathered_peeling_timber_nor_dx_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "b73ab28c00366da3924f6e60a03fb7ba58a2d64d366a796401d539cd3d3d6ee0",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/weathered_peeling_timber/weathered_peeling_timber_nor_dx_1k.jpg"
+  },
+  "raw/weathered_peeling_timber_rough_1k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "ed5ddb24de87bef111d38afb196d5b4735f8989f9b1bf71d49b5a1a35d855b34",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/weathered_peeling_timber/weathered_peeling_timber_rough_1k.jpg"
+  },
+  "sound/bell.mp3": {
+    "license": "CC0-1.0",
+    "sha256": "de857755e6caf48a6947d7517330a313df3ff88b103a8e6b1b7cce7982880cd5",
+    "url": "https://cdn.freesound.org/previews/353/353233_5477651-hq.mp3"
+  },
+  "sound/chain.mp3": {
+    "license": "CC0-1.0",
+    "sha256": "c0805b1afb5b9a48c3980cc0195b3b42511fd82bb3d72dea4d496e1d2dbc8920",
+    "url": "https://cdn.freesound.org/previews/536/536737_1415754-hq.mp3"
+  },
+  "sound/cloth2.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "8a7451193c38bc05483aec25dd193e163a15d44cf7fff04ac7912573231b0201",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/cloth2.ogg"
+  },
+  "sound/clothBelt.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "f29560a2aea95bbfeb643e1e8f56ec2b6f7e32f32ce4e140645a36db81de3253",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/clothBelt.ogg"
+  },
+  "sound/creak1.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "8a346186fd297254248cab8e8117060a52a5cf2a84f603153a762108550ea95e",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/creak1.ogg"
+  },
+  "sound/creak2.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "8a990afdc03aebb91d528f5385e2f95582dbfa8e2c12c71098ab01be9142294a",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/creak2.ogg"
+  },
+  "sound/creak3.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "f9638787f95004b9d2d06f8eff8e99d4e594c21b51947daf562856fbcec905d1",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/creak3.ogg"
+  },
+  "sound/footstep_wood_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "5f1c252942a220d658121bd9417448cd19649ded9fff2ff15f6e50899373ce8e",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/footstep_wood_000.ogg"
+  },
+  "sound/footstep_wood_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "e4f68e1c9fd55b4dc8ca89ed2bbab6f200171bc54bdc18aa96b80d8e7336f462",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/footstep_wood_001.ogg"
+  },
+  "sound/footstep_wood_002.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "9ff095b05cee5eec40b081defe3f0eef7232bb16d4865ce03b9f6dbab875cfdd",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/footstep_wood_002.ogg"
+  },
+  "sound/footstep_wood_003.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "2a68a083daa9eda08fed0ea5da5280dfbe0de226196c576be02f95259dd139d9",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/footstep_wood_003.ogg"
+  },
+  "sound/handleSmallLeather.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "ae3cbf695aa0a8b98b5a80a835be5a3ccbd5446a24db2235cd4c3cd6fc92ed96",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/handleSmallLeather.ogg"
+  },
+  "sound/impactGlass_medium_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "9252d50bfb85edb17d6073c4a7806e10cdb9de56d3dbfc93a4b9727146d2df6d",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactGlass_medium_000.ogg"
+  },
+  "sound/impactGlass_medium_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "d3d806cb3012c9ddd87010b30295ccb74d6d8b690077d19e67afd09a9d8feb03",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactGlass_medium_001.ogg"
+  },
+  "sound/impactMetal_heavy_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "e07045693e4a2b3d165c424e3dab4c781d9ff8880a386880ac89a51315d7f831",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactMetal_heavy_000.ogg"
+  },
+  "sound/impactMetal_heavy_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "83554049f81f4db9209379e103c30bfa63f65c42189a03f300b045c2c82e23ae",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactMetal_heavy_001.ogg"
+  },
+  "sound/impactMetal_light_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "33b5e6e37c6e9d54e07bf5a89b12c76e879f40c1ea83cdd82714df1d6f9fec6d",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactMetal_light_000.ogg"
+  },
+  "sound/impactMetal_light_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "fba69c467ddd85da7b1d82e259f936b876d9ba6a3d6f1b24bdd10468e46bfe08",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactMetal_light_001.ogg"
+  },
+  "sound/impactPlank_medium_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "8403cd7a043f0391574c88c55dd205743725b5363d2407f6de145f201690b68f",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactPlank_medium_000.ogg"
+  },
+  "sound/impactPlank_medium_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "d7c304319f8beac616231b62041fa8da74045b62d7155965516efb9b19303df4",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactPlank_medium_001.ogg"
+  },
+  "sound/impactPlate_medium_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "b670d30452983369771081319c268475edaaafe782bf4e8d70bd7eef09d8823c",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactPlate_medium_000.ogg"
+  },
+  "sound/impactPlate_medium_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "68ba7701b71ef620f498f3038e832157d71ac8db7ad59424545890b250ceb24e",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactPlate_medium_001.ogg"
+  },
+  "sound/impactSoft_heavy_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "49e7ca88743fca974bb8676ea138b751cfd8f9033b5e7af8736c2a215d6edbc1",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactSoft_heavy_000.ogg"
+  },
+  "sound/impactSoft_heavy_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "4d0096364ba9e46119d2ff6df493fdc101bd2e1efae061da5e5f77a53b3fdcb6",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactSoft_heavy_001.ogg"
+  },
+  "sound/impactWood_heavy_000.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "15ff82332f342c30e469215539e1cc57e11b221aa2cf7e11e811d313a9927f3d",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactWood_heavy_000.ogg"
+  },
+  "sound/impactWood_heavy_001.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "f1b07a53ac10c615fff9ba470511fdeb722b5902e1a8520759fc20ad6f546015",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_impactsounds/Audio/impactWood_heavy_001.ogg"
+  },
+  "sound/metalClick.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "9851a69d0c613e13bceef08060ecc4148f098ef487927cbebe270d642398a3b3",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/metalClick.ogg"
+  },
+  "sound/metalLatch.ogg": {
+    "license": "CC0-1.0",
+    "sha256": "ba9ba60b172b3ebc131a940f25793cd2e207aca7af73dc80d637277f060f1708",
+    "url": "https://cc0-sounds.exi.software/sounds/kenney_rpgaudio/Audio/metalLatch.ogg"
+  },
+  "sound/sandau.mp3": {
+    "license": "CC0-1.0",
+    "sha256": "64b4321b734fbd361c6ea48d2918dc01ef8a67c032a4f297ece4c5cf5c90c202",
+    "url": "https://cdn.freesound.org/previews/198/198470_3692213-hq.mp3"
+  }
+}

@@ -12,6 +12,15 @@ class UPointLightComponent;
 /** A round seen in the air: a line that fades out. */
 struct FLFFightTracer
 {
+	struct FContact
+	{
+		ELFProp Prop;
+		float Seconds;
+	};
+	TArray<FContact, TInlineAllocator<4>> Contacts;
+	int32 NextContact = 0;
+	/** Called once with the committed plan after its points have been aligned with the gun. */
+	void MarkContacts(const FLFFightEvent& Fired);
 	TArray<FVector> Points;
 	FLinearColor Color = FLinearColor::White;
 	float Thickness = 3.0f;

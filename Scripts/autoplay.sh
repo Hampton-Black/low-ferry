@@ -1,7 +1,10 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell
+#   bell waits behind cover for Pike's drawing hand, then tries the bank through the lamp.
+#   ferry checks the walk-up, cover, lamp, winch and both gates. Use -LFBlockout for comparison.
+#   Set LF_AUDIO=1 to save the game mix as mix.wav offline, without using speakers.
 #   keys and deck exercise the real input bindings.
 #   animation defaults to B. Use -LFAnim=A for the original. Add -LFCompare to deck to verify T and R.
 # Output lands in Saved/AutoPlay/<script>/ (PNG files and result.json).
@@ -33,7 +36,9 @@ trap 'stop_started; echo "AUTOPLAY FAILED: interrupted"; exit 1' INT TERM
 
 SCRIPT="${1:?usage: Scripts/autoplay.sh <script>}"
 shift
-if [ "$SCRIPT" = "deck" ]; then
+if [ "$SCRIPT" = "bell" ]; then
+	set -- -LFDeck "$@"
+elif [ "$SCRIPT" = "deck" ]; then
 	set -- -LFDeck -AutoPlayRealInput "$@"
 fi
 OUT="$PROJ_DIR/Saved/AutoPlay/$SCRIPT"
@@ -86,8 +91,15 @@ case "$OPERATOR" in
 		;;
 esac
 
+AUDIO="-nosound"
+if [ "${LF_AUDIO:-0}" = "1" ]; then
+	# Unreal's offline mixer starts at 1/30 second per frame. Keep the pictures at its pace.
+	AUDIO="-NonRealtimeAudio -LFRecordMix"
+	set -- "-ExecCmds=t.MaxFPS 30" "$@"
+fi
+
 "$UE_EDITOR" "$UPROJECT" -game -windowed -ResX="${LF_RESX:-1280}" -ResY="${LF_RESY:-720}" \
-	-AutoPlay="$SCRIPT" $OFFSCREEN $EXPECT_AI -nosound -unattended -nosplash -abslog="$LOG" "$@" > "$LOG_DIR/autoplay-$SCRIPT.stdout.txt" 2>&1 &
+	-AutoPlay="$SCRIPT" $OFFSCREEN $EXPECT_AI $AUDIO -unattended -nosplash -abslog="$LOG" "$@" > "$LOG_DIR/autoplay-$SCRIPT.stdout.txt" 2>&1 &
 PID=$!
 
 # The game quits by itself. Stop it only if it runs far past any sensible length.

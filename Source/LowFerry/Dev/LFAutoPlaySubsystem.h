@@ -51,7 +51,7 @@ public:
 	 * Saves a screenshot from a camera placed at From and looking at LookAt, then
 	 * gives the view back to the player. For overviews the player's own eyes can't show.
 	 */
-	void ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt);
+	void ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt, float Fov = 90.0f);
 
 	/** Records a failure. The run carries on so later screenshots still exist. */
 	void Fail(const FString& Message);
@@ -71,6 +71,8 @@ public:
 private:
 	bool Tick(float DeltaSeconds);
 	void Finish();
+	void WriteMix();
+	bool bRecordingMix = false;
 	FString GetOutputDir() const;
 
 	FTSTicker::FDelegateHandle TickHandle;

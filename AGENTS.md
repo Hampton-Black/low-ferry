@@ -1,6 +1,6 @@
 # Working on Low Ferry
 
-A small Unreal Engine 5.9 demo: one night in a stranded ferry town, five rounds, and a town that forgets whoever you kill. C++ gameplay with a rigged hero and revolver in `Content/Gunslinger`. The design is [docs/specs/2026-12-27-low-ferry-demo.md](docs/specs/2026-12-27-low-ferry-demo.md); its last section, "Settled after the design check", wins over earlier ones.
+A small Unreal Engine 5.9 demo: one night in a stranded ferry town, five rounds, and a town that forgets whoever you kill. C++ gameplay with a rigged hero and revolver in `Content/Gunslinger` and a dressed deck in `Content/Ferry`. The design is [docs/specs/2026-12-27-low-ferry-demo.md](docs/specs/2026-12-27-low-ferry-demo.md); its last section, "Settled after the design check", wins over earlier ones.
 
 ## Commands
 
@@ -10,7 +10,7 @@ Run these from the project root. They need Unreal 5.9 at `/Users/Shared/Epic Gam
 | - | - | - |
 | Build | `Scripts/build.sh` | `BUILD OK` or the first errors |
 | Run the unit tests (no window) | `Scripts/test.sh` | `TESTS OK: N passed, 0 failed` or the failures |
-| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `haldane`, `deck`, `night-kill`, `night-bounce`, `night-shot`, `keys`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
+| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `ferry`, `bell -Seed=2`, `animation`, `haldane`, `deck`, `night-kill`, `night-bounce`, `night-shot`, `keys`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
 | Play it yourself | `Scripts/play.sh` (builds first if the source is newer than the compiled game) | a game window |
 | Check the live Operator (the owner runs this, with his key) | `Scripts/check_operator.sh` | `OPERATOR OK` or `OPERATOR FAILED` with the status and Venice's error |
 
@@ -22,13 +22,13 @@ Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever hap
 | - | - | - |
 | `Source/LowFerry/Rules` | The night's record, the shot solver, the deck as a table of shapes, the whole gunfight, the rules of the phone call | No. Unreal Core types only. |
 | `Source/LowFerry/Story` | Every written word, as functions of the night's record | No. |
-| `Source/LowFerry/World` | The town, built from engine shapes when the level loads | Yes |
+| `Source/LowFerry/World` | Town, ferry set and deck audio. `LFDeckLayout` supplies the collision shapes | Yes |
 | `Source/LowFerry/Fight` | Puts the fight rules on screen | Yes |
 | `Source/LowFerry/UI` | The screen, in Slate | Yes |
 | `Source/LowFerry/Operator` | Venice AI over HTTP, and the call on screen | Yes |
 | `Source/LowFerry/Game`, `Player` | The beats of the night, the controller, Haldane | Yes |
 | `Source/LowFerry/Dev` | The runner that plays the game by itself | Yes |
-| `Source/LowFerry/Tests` | Unit tests for `Rules`, `Story` and the Venice bytes | No |
+| `Source/LowFerry/Tests` | Unit tests for `Rules`, `Story`, ferry impact timing and the Venice bytes | No |
 
 ## Rules of the house
 
@@ -38,7 +38,7 @@ Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever hap
 - **Original setting.** No name, place or line from any published book.
 - **Numbers live in `Rules/LFTuning.h`.** Nowhere else.
 - **No timers, no time dilation.** Count real seconds in `Tick`. The slow-motion is the men's clocks inside `FLFFightSim`.
-- **Project assets.** Milestone 2 adds Haldane, his motions and his revolver. Keep the rest in engine basic shapes, Slate and world text. Further changes are a decision for the owner.
+- **Project assets.** Milestone 2 adds Haldane, his motions and his revolver. Milestone 3 adds the ferry, its surroundings and deck audio. See [the art kit](SourceArt/Ferry/README.md) for rebuilds. The original deck is available with `-LFBlockout`. Keep the rest in engine basic shapes, Slate and world text. Further changes are a decision for the owner.
 - **The Venice key** comes from the environment or `.env`. Never log it, print it, commit it or put it on a command line. It is sent only over https, or to the stand-in on this machine.
 
 ## Traps on this Mac

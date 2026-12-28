@@ -66,6 +66,7 @@ public:
 	void PressFire();
 
 	bool HasHaldane() const { return Haldane != nullptr; }
+	int32 FootContact() const;
 	bool IsHeroVisible() const;
 	bool IsAnimationB() const;
 	bool CanCompareAnimations() const;
