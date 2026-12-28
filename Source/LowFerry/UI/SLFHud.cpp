@@ -1043,7 +1043,7 @@ namespace LFHudPrivate
 				.ColorAndOpacity(OffWhite)
 				.LineHeightPercentage(1.3f)
 				.AutoWrapText(true)
-				.Text(FText::FromString(TEXT("Stand still. Q or Right Mouse to slow time. Move to cancel.\nLeft Mouse or Space to fire. Aim at metal to bank a shot.\nHold Shift to bend toward a man whose secret you know.\nShoot the lamp or winch, then call out with F while still.")))
+				.Text(FText::FromString(TEXT("WASD to walk. Hold Shift to run.\nQ or Right Mouse to slow time. Move to cancel.\nLeft Mouse or Space to fire. Aim at metal to bank a shot.\nHold Shift to bend toward a man whose secret you know.\nShoot the lamp or winch, then call out with F while still.")))
 			];
 		static const TCHAR* const Labels[] = { TEXT("Combat"), TEXT("Stillness"), TEXT("Breath"), TEXT("Ricochet assist"), TEXT("Warning window") };
 		for (int32 Key = 6; Key <= 10; ++Key)
@@ -1236,6 +1236,7 @@ namespace LFHudPrivate
 		{
 			if (M->AimedName.IsEmpty() || !M->bHasRound) return FText::FromString(TEXT("bend"));
 			if (!M->bCanBend) return FText::FromString(TEXT("bend blocked"));
+			if (M->bReleaseShift) return FText::FromString(TEXT("release and hold again to bend"));
 			return FText::FromString(FString::Printf(TEXT("%s %s"), M->bBending ? TEXT("bending to") : TEXT("hold to bend to"), *M->AimedName));
 		});
 		const TAttribute<FSlateColor> BendInk = TAttribute<FSlateColor>::CreateLambda([M]() -> FSlateColor { return M->bCanBend ? Accent : DimInk; });
@@ -1732,6 +1733,40 @@ void SLFHud::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		[
 			Hud::MakeBannerColumn(M)
+		]
+
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Top)
+		.Padding(24.f, 22.f, 0.f, 0.f)
+		[
+			SNew(SBorder)
+			.BorderImage(White)
+			.BorderBackgroundColor(Hud::PanelBlack)
+			.Visibility_Lambda([M]()
+			{
+				return !M->AnimationLabel.IsEmpty() && !M->bCardOpen && !M->bCallOpen && !M->bSpeechOpen
+					? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+			})
+			.Padding(FMargin(14.f, 9.f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.Font(St.Hint)
+					.ColorAndOpacity(Hud::Accent)
+					.Text_Lambda([M]() { return FText::FromString(M->AnimationLabel); })
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 0.f)
+				[
+					SNew(STextBlock)
+					.Font(St.Legend)
+					.ColorAndOpacity(Hud::OffWhite)
+					.Text_Lambda([M]() { return FText::FromString(M->bAnimationCompare
+						? TEXT("T  Switch take      R  Replay deck") : TEXT("R  Replay deck")); })
+				]
+			]
 		]
 
 		+ SOverlay::Slot()

@@ -1,7 +1,9 @@
 #include "Dev/LFAutoPlaySubsystem.h"
 
+#include "Camera/CameraActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
@@ -15,6 +17,9 @@
 #include "LowFerry.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
 #include "Operator/LFOperatorCall.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
@@ -3300,7 +3305,7 @@ namespace LFAutoPlayScriptsPrivate
 	 * him, measured against where the camera faces; then lets go and checks he stops.
 	 * Forward and Right are 1, 0 or -1.
 	 */
-	FLFAutoStep HoldMoveKey(const FKey& Key, const FString& KeyName, double Forward, double Right, bool bMeasured = false)
+	FLFAutoStep HoldMoveKey(const FKey& Key, const FString& KeyName, double Forward, double Right, FKey RunKey = EKeys::Invalid, FKey Diagonal = EKeys::Invalid)
 	{
 		struct FState
 		{
@@ -3311,8 +3316,8 @@ namespace LFAutoPlayScriptsPrivate
 		TSharedRef<FState> State = MakeShared<FState>();
 
 		FLFAutoStep Step;
-		Step.Name = TEXT("walk with ") + KeyName;
-		Step.Run = [State, Key, KeyName, Forward, Right, bMeasured](ULFAutoPlaySubsystem& Auto, double) -> bool
+		Step.Name = TEXT("move with ") + KeyName;
+		Step.Run = [State, Key, KeyName, Forward, Right, RunKey, Diagonal](ULFAutoPlaySubsystem& Auto, double) -> bool
 		{
 			const ALFPlayerCharacter* Player = Auto.GetPlayer();
 			const ALFPlayerController* Controller = PC(Auto);
@@ -3326,7 +3331,8 @@ namespace LFAutoPlayScriptsPrivate
 			{
 				Auto.Check(!Controller->IsScreenTaken(), FString::Printf(TEXT("something has the screen, so %s cannot be tried for walking"), *KeyName));
 				State->From = Player->GetFeetLocation();
-				if (bMeasured) SendKey(Auto, EKeys::LeftControl, true);
+				if (RunKey.IsValid()) SendKey(Auto, RunKey, true);
+				if (Diagonal.IsValid()) SendKey(Auto, Diagonal, true);
 				State->Mark = Now;
 				State->Phase = 1;
 				SendKey(Auto, Key, true);
@@ -3343,16 +3349,33 @@ namespace LFAutoPlayScriptsPrivate
 				const FVector Wanted = (Facing.Vector() * Forward + FRotationMatrix(Facing).GetUnitAxis(EAxis::Y) * Right).GetSafeNormal2D();
 				const double Along = FVector::DotProduct(Moved.GetSafeNormal2D(), Wanted);
 				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key %s: moved %.0f cm, %.2f of it the way the key should go"), *KeyName, Moved.Size2D(), Along);
-				if (bMeasured)
+				const double Speed = Player->GetVelocity().Size2D();
+				const float Expected = RunKey.IsValid() ? LFTuning::PlayerSpeed : LFTuning::WalkSpeed;
+				Auto.Note(RunKey.IsValid() ? TEXT("run_cm_s") : TEXT("walk_cm_s"), FMath::RoundToInt32(Speed));
+				Auto.Check(FMath::IsNearlyEqual(Speed, double(Expected), 2.0), FString::Printf(
+					TEXT("%s reached %.0f cm/s, expected %.0f"), *KeyName, Speed, Expected));
+				Auto.Check(Moved.Size2D() > (RunKey.IsValid() ? 120.0 : 85.0), FString::Printf(TEXT("holding %s for 0.8 s moved the player only %.0f cm"), *KeyName, Moved.Size2D()));
+				Auto.Check(Along > 0.9, FString::Printf(TEXT("holding %s moved the player the wrong way (%.2f along the way it should go, 1 is right)"), *KeyName, Along));
+				if (RunKey.IsValid())
 				{
-					Auto.Check(FMath::IsNearlyEqual(Player->GetVelocity().Size2D(), double(LFTuning::WalkSpeed), 2.0), TEXT("Ctrl walk speed mismatch"));
-					SendKey(Auto, EKeys::LeftControl, false);
+					SendKey(Auto, RunKey, false);
+					State->Mark = Now;
+					State->Phase = 2;
+					return false;
 				}
-				Auto.Check(Moved.Size2D() > (bMeasured ? 85.0 : 120.0), FString::Printf(TEXT("holding %s for 0.8 s moved the player only %.0f cm"), *KeyName, Moved.Size2D()));
-				Auto.Check(Moved.Size2D() <= 120.0 || Along > 0.9, FString::Printf(TEXT("holding %s moved the player the wrong way (%.2f along the way it should go, 1 is right)"), *KeyName, Along));
+			}
+			if (State->Phase == 2)
+			{
+				if (Now - State->Mark < 0.4) return false;
+				Auto.Check(FMath::IsNearlyEqual(Player->GetVelocity().Size2D(), double(LFTuning::WalkSpeed), 2.0),
+					TEXT("releasing Shift while moving did not restore walking"));
+			}
+			if (State->Phase < 3)
+			{
+				if (Diagonal.IsValid()) SendKey(Auto, Diagonal, false);
 				SendKey(Auto, Key, false);
 				State->Mark = Now;
-				State->Phase = 2;
+				State->Phase = 3;
 				return false;
 			}
 			if (Now - State->Mark < 0.6)
@@ -3863,8 +3886,10 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(HoldMoveKey(EKeys::A, TEXT("A"), 0.0, -1.0));
 		Out.Add(HoldMoveKey(EKeys::D, TEXT("D"), 0.0, 1.0));
 
-		Out.Add(HoldMoveKey(EKeys::W, TEXT("Ctrl+W"), 1.0, 0.0, true));
-		Out.Add(HoldMoveKey(EKeys::S, TEXT("Ctrl+S"), -1.0, 0.0, true));
+		Out.Add(HoldMoveKey(EKeys::W, TEXT("W+D"), 1.0, 1.0, EKeys::Invalid, EKeys::D));
+		Out.Add(HoldMoveKey(EKeys::S, TEXT("S+A"), -1.0, -1.0, EKeys::Invalid, EKeys::A));
+		Out.Add(HoldMoveKey(EKeys::W, TEXT("Left Shift+W"), 1.0, 0.0, EKeys::LeftShift));
+		Out.Add(HoldMoveKey(EKeys::S, TEXT("Right Shift+S"), -1.0, 0.0, EKeys::RightShift));
 
 		// Looking: the mouse, through the same door as the keys.
 		Out.Add(MoveMouse(EKeys::MouseX, TEXT("mouse to the right"), true));
@@ -3981,8 +4006,26 @@ namespace LFAutoPlayScriptsPrivate
 			}
 		}));
 
-		// Bending and calling, on the man whose secret is known: Left Shift, then F.
+		// Keep Shift down as he stops. A bend needs a new press after a sprint.
+		Out.Add(Do(TEXT("start a short run during recovery"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			SendKey(Auto, EKeys::LeftShift, true);
+			SendKey(Auto, EKeys::W, true);
+		}));
+		Out.Add(Wait(TEXT("run a step"), 0.14));
+		Out.Add(ReleaseKey(EKeys::W, TEXT("W")));
 		Out.Add(GoStillWithKey(EKeys::Q, TEXT("Q"), AtTeague));
+		Out.Add(ExpectOfKey(TEXT("holding sprint into Stillness keeps the straight shot"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (!KeysFightIsLive(Auto)) return false;
+			const FLFHudModel& Screen = PC(Auto)->Hud();
+			return Screen.bStill && Screen.bReleaseShift && !Screen.bBending && !Director(Auto)->GetSim().Preview().bBent;
+		}));
+		Out.Add(ReleaseKey(EKeys::LeftShift, TEXT("Left Shift")));
+		Out.Add(ExpectOfKey(TEXT("Shift is ready for a fresh bend"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return PC(Auto) && !PC(Auto)->Hud().bReleaseShift;
+		}));
 		Out.Add(BendWithShift(ELFMan::Teague, TEXT("keys_bending_at_teague")));
 		Out.Add(CallWithF(ELFMan::Teague));
 		Out.Add(ReleaseKey(EKeys::LeftShift, TEXT("Left Shift")));
@@ -4161,6 +4204,174 @@ namespace LFAutoPlayScriptsPrivate
 		}));
 	}
 
+	// Optional silent comparison footage. Record real, undilated rendered frames
+	// relative to each gameplay event so the two takes can be aligned off-line.
+	struct FArmReel
+	{
+		const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("LFReel"));
+		FDelegateHandle Listener;
+		int32 Event = 0;
+		int32 Written = 0;
+		double Start = 0.0;
+		double Requested = 0.0;
+		bool bFailed = false;
+
+		void Write(int32 Width, int32 Height, const TArray<FColor>& Pixels)
+		{
+			const FString Filename = FPaths::ProjectSavedDir() / TEXT("AutoPlay/animation") /
+				FString::Printf(TEXT("take_%d_%07d_%dx%d.bgra"), Event, FMath::RoundToInt32(Requested * 1000000.), Width, Height);
+			const auto Bytes = MakeArrayView(reinterpret_cast<const uint8*>(Pixels.GetData()), Pixels.Num() * int32(sizeof(FColor)));
+			if (FFileHelper::SaveArrayToFile(Bytes, *Filename)) ++Written;
+			else bFailed = true;
+		}
+		~FArmReel()
+		{
+			if (Listener.IsValid()) UGameViewportClient::OnScreenshotCaptured().Remove(Listener);
+		}
+	};
+
+	/** Compare two animation passes without moving the camera or altering a single fight clock. */
+	void BuildAnimation(FSteps& Out)
+	{
+		// PNG compression holds the script while the world keeps moving. Schedule every
+		// frame relative to its own gameplay event and report the actual sample time.
+		const auto Reel = MakeShared<FArmReel>();
+		auto OnEvent = [&Out, Reel](FLFAutoStep Event)
+		{
+			Event.Run = [Reel, Run = MoveTemp(Event.Run)](ULFAutoPlaySubsystem& Auto, double Seconds)
+			{
+				if (!Run(Auto, Seconds)) return false;
+				++Reel->Event;
+				Reel->Start = FPlatformTime::Seconds();
+				Reel->Requested = -1.0;
+				if (Reel->bEnabled && !Reel->Listener.IsValid())
+				{
+					Reel->Listener = UGameViewportClient::OnScreenshotCaptured().AddSP(Reel, &FArmReel::Write);
+				}
+				return true;
+			};
+			Out.Add(MoveTemp(Event));
+		};
+		auto Capture = [&Out, Reel](const FString& Name, double At)
+		{
+			Out.Add(Until(TEXT("capture ") + Name, At + 5.0, [Reel, Name, At](ULFAutoPlaySubsystem& Auto)
+			{
+				const double Elapsed = FPlatformTime::Seconds() - Reel->Start;
+				if (Reel->bEnabled && Elapsed - Reel->Requested >= 1.0 / 80.0 && !FScreenshotRequest::IsScreenshotRequested())
+				{
+					Reel->Requested = Elapsed;
+					FScreenshotRequest::RequestScreenshot(false);
+				}
+				if (Elapsed < At) return false;
+				const ALFPlayerCharacter* Player = Auto.GetPlayer();
+				const FVector Feet = Player->GetFeetLocation();
+				const FVector Tip = Player->WeaponTip();
+				Auto.Note(Name + TEXT("_ms"), FMath::RoundToInt(Elapsed * 1000));
+				Auto.Note(Name + TEXT("_tip_mm"), FMath::RoundToInt((Tip.Z - Feet.Z) * 10));
+				Auto.Note(Name + TEXT("_elbow_mm"), FMath::RoundToInt((Player->HeroBone(TEXT("lowerarm_r")).Z - Feet.Z) * 10));
+				if (Player->IsWeaponInHand())
+				{
+					const double Reach = FVector::Dist(Tip, Player->HeroBone(TEXT("hand_r")));
+					Auto.Check(Reach > 25.0 && Reach < 45.0, TEXT("grip lost during ") + Name);
+				}
+				if (!Reel->bEnabled) Auto.Shot(Name);
+				return true;
+			}));
+		};
+
+		Out.Add(FightCamera(false));
+		Out.Add(Wait(TEXT("warm up the character"), 2.0));
+		Out.Add(Do(TEXT("check the requested performance"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			FString Variant;
+			FParse::Value(FCommandLine::Get(), TEXT("LFAnim="), Variant);
+			if (Variant.IsEmpty()) Variant = TEXT("B");
+			Variant.ToUpperInline();
+			Auto.Check(Variant == TEXT("A") || Variant == TEXT("B"), TEXT("unknown animation, use -LFAnim=A or -LFAnim=B"));
+			const bool bUsingB = Auto.GetPlayer()->IsAnimationB();
+			Auto.Note(TEXT("animation_b"), bUsingB ? 1 : 0);
+			const bool bUsingCosindra = bUsingB && Auto.GetPlayer()->UsesQuickDrawClip();
+			Auto.Note(TEXT("cosindra_draw"), bUsingCosindra ? 1 : 0);
+			Auto.Check(Variant != TEXT("B") || bUsingCosindra, TEXT("B requires a loaded Cosindra draw"));
+			Auto.Check(bUsingB == (Variant == TEXT("B")), TEXT("requested animation is not running"));
+			CheckHaldane(Auto, false);
+			if (Session(Auto)) Auto.Note(TEXT("seed"), Session(Auto)->GetFightSeed());
+		}));
+		Out.Add(WalkHaldane(TEXT("walk"), 1.0, 0.0));
+		Out.Add(Expect(TEXT("boots stop"), [](ULFAutoPlaySubsystem& Auto) { return Auto.GetPlayer()->GetVelocity().Size2D() < 2.0; }));
+		Out.Add(Do(TEXT("start the ordinary deck fight"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (!NeedNight(Auto)) return;
+			Rec(Auto).TakeJob();
+			for (int32 Index = 0; Index < LFManCount; ++Index) Rec(Auto).LearnSecret(LFManAt(Index));
+			GM(Auto)->StartFight();
+		}));
+		Out.Add(Until(TEXT("frame the draw beneath the fade"), 10.0, [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (!Director(Auto) || !Director(Auto)->IsFightOn() || !PC(Auto)) return false;
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			const FVector Target = Player->GetFeetLocation() + Player->GetActorForwardVector() * 28.0 + FVector(0, 0, 128);
+			const FVector Lens = Target + Player->GetActorRightVector() * 162.0;
+			ACameraActor* Camera = Auto.GetGameWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Lens, (Target - Lens).Rotation());
+			if (Auto.Check(Camera != nullptr, TEXT("could not start the animation camera"))) PC(Auto)->SetViewTarget(Camera);
+			return true;
+		}));
+		OnEvent(WaitFightOn());
+		Out.Add(TakeTheFight(false));
+		Capture(TEXT("reach"), 0.11);
+		Capture(TEXT("draw"), 0.25);
+		Capture(TEXT("present"), 0.40);
+		Capture(TEXT("ready"), 0.68);
+		OnEvent(Do(TEXT("raise the gun"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			if (ALFFightDirector* Fight = Director(Auto)) Fight->ScriptHold(true, false);
+		}));
+		Capture(TEXT("lift"), 0.15);
+		Capture(TEXT("aim"), 0.65);
+		OnEvent(ShootLamp(FString()));
+		Capture(TEXT("recoil"), 0.045);
+		Capture(TEXT("settle"), 0.19);
+		Capture(TEXT("recock"), 0.36);
+		Capture(TEXT("recover"), 0.62);
+		Out.Add(Do(TEXT("one shot through the lamp"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			Auto.Check(Rec(Auto).bLampOut && Rec(Auto).RoundsFired() == 1, TEXT("changed the warning shot"));
+		}));
+		OnEvent(CallMan(ELFMan::Teague));
+		Capture(TEXT("lower"), 0.19);
+		Capture(TEXT("call"), 0.43);
+		if (Reel->bEnabled) Capture(TEXT("release"), 0.80);
+		Out.Add(Do(TEXT("speech costs no round"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckFate(Auto, ELFMan::Teague, ELFManFate::BackedDown);
+			CheckEqual(Auto, Rec(Auto).LiveRounds(), 4, TEXT("rounds after the first surrender"));
+		}));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Marrow));
+		Out.Add(ShootWinch(FString()));
+		Out.Add(CallMan(ELFMan::Reese));
+		OnEvent(WaitFightWon());
+		Out.Add(LeaveTheFight());
+		Capture(TEXT("holster"), 0.33);
+		Capture(TEXT("seat"), 0.77);
+		Capture(TEXT("rest"), 1.37);
+		Out.Add(Do(TEXT("check the identical outcome"), [Reel](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, false);
+			for (int32 Index = 0; Index < LFManCount; ++Index) CheckFate(Auto, LFManAt(Index), ELFManFate::BackedDown);
+			CheckEqual(Auto, Rec(Auto).LiveRounds(), 3, TEXT("remaining rounds"));
+			if (Reel->bEnabled)
+			{
+				Auto.Check(!Reel->bFailed && Reel->Written > 0, TEXT("failed to save animation frames"));
+				Auto.Note(TEXT("reel_frames"), Reel->Written);
+			}
+			Auto.Note(TEXT("shots_fired"), Rec(Auto).RoundsFired());
+			Auto.Note(TEXT("men_dead"), Rec(Auto).MenDead());
+		}));
+	}
+
 	/** Quick rehearsal using the playable pawn, actual inputs and both camera positions. */
 	void BuildDeck(FSteps& Out)
 	{
@@ -4195,11 +4406,65 @@ namespace LFAutoPlayScriptsPrivate
 			CheckFate(Auto, ELFMan::Teague, ELFManFate::Disarmed);
 		}));
 		Snap(Out, TEXT("listening"));
+		if (!FParse::Param(FCommandLine::Get(), TEXT("LFCompare"))) return;
+
+		// Start with one spent chamber so a live switch and a replay can be told apart.
+		FString Requested;
+		FParse::Value(FCommandLine::Get(), TEXT("LFAnim="), Requested);
+		const bool bStartB = !Requested.Equals(TEXT("A"), ESearchCase::IgnoreCase);
+		const TSharedRef<int32> Seed = MakeShared<int32>(0);
+		Tap(Out, EKeys::V, TEXT("V"));
+		Out.Add(Expect(TEXT("back to the shoulder camera"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return !Auto.GetPlayer()->IsFirstPerson();
+		}));
+		Out.Add(Do(TEXT("check the starting animation"), [Seed, bStartB](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			Auto.Check(Auto.GetPlayer()->IsAnimationB() == bStartB, TEXT("wrong starting animation"));
+			Auto.Check(Auto.GetPlayer()->UsesQuickDrawClip(), TEXT("Cosindra draw missing from A/B rehearsal"));
+			if (Auto.Check(Session(Auto) != nullptr, TEXT("missing session before replay"))) *Seed = Session(Auto)->GetFightSeed();
+		}));
+		Tap(Out, EKeys::T, TEXT("T"));
+		Out.Add(ExpectOfKey(TEXT("T switches animation"), [bStartB](ULFAutoPlaySubsystem& Auto)
+		{
+			return Auto.GetPlayer()->IsAnimationB() != bStartB;
+		}));
+		Out.Add(Do(TEXT("the switch keeps the gun in hand and the spent case"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			CheckEqual(Auto, Rec(Auto).LiveRounds(), 4, TEXT("live rounds after T"));
+			CheckEqual(Auto, Rec(Auto).RoundsFired(), 1, TEXT("shots after T"));
+			CheckFate(Auto, ELFMan::Teague, ELFManFate::Disarmed);
+			Auto.Note(TEXT("after_switch_b"), Auto.GetPlayer()->IsAnimationB() ? 1 : 0);
+		}));
+		Snap(Out, TEXT("after_switch"));
+		Tap(Out, EKeys::R, TEXT("R"));
+		Out.Add(Expect(TEXT("R starts the same fight with a fresh cylinder"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return KeysFightIsLive(Auto) && !PC(Auto)->IsFading() && Rec(Auto).RoundsFired() == 0
+				&& Rec(Auto).MenStanding() == LFManCount && Auto.GetPlayer()->IsWeaponInHand();
+		}, 15.0));
+		Out.Add(Do(TEXT("the replay kept the new animation and original seed"), [Seed, bStartB](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			Auto.Check(Auto.GetPlayer()->IsAnimationB() != bStartB, TEXT("R lost the selected animation"));
+			CheckEqual(Auto, Session(Auto) ? Session(Auto)->GetFightSeed() : -1, *Seed, TEXT("replay seed"));
+			CheckEqual(Auto, Rec(Auto).LiveRounds(), LFStartingRounds, TEXT("live rounds after R"));
+			Auto.Note(TEXT("after_replay_b"), Auto.GetPlayer()->IsAnimationB() ? 1 : 0);
+			Auto.Note(TEXT("replay_seed"), *Seed);
+		}));
+		Snap(Out, TEXT("after_replay"));
 	}
 }
 
 bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 {
+	if (ScriptName == TEXT("animation"))
+	{
+		LFAutoPlayScriptsPrivate::BuildAnimation(Out);
+		return true;
+	}
 	if (ScriptName == TEXT("haldane"))
 	{
 		LFAutoPlayScriptsPrivate::BuildHaldane(Out);

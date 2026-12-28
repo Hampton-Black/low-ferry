@@ -108,6 +108,8 @@ namespace LFTuning
 	inline constexpr float ShotAfterglowSeconds = 0.19f;
 	inline constexpr float RecoilSeconds = 0.25f;
 	inline constexpr float LowerToSpeakSeconds = 0.80f;
+	inline constexpr float TakeBlendSeconds = 0.12f;
+	inline constexpr float CapturedLowerSeconds = 0.43f;
 	inline constexpr float DrawSeconds = 0.50f;
 	inline constexpr float HolsterSeconds = 1.20f;
 	inline constexpr float RaiseSeconds = 0.30f;

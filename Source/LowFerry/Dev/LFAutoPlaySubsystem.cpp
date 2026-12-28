@@ -87,7 +87,7 @@ void ULFAutoPlaySubsystem::Shot(const FString& Name)
 	PendingShot = GetOutputDir() / FString::Printf(TEXT("%02d_%s.png"), ShotCount, *Name);
 	ShotWaitFrames = 0;
 	// Side-on rig inspections need an unobscured face, grip and belt. Player views keep the HUD.
-	const bool bShowUI = ScriptName != TEXT("haldane") || !OverviewCamera.IsValid();
+	const bool bShowUI = ScriptName != TEXT("animation") && (ScriptName != TEXT("haldane") || !OverviewCamera.IsValid());
 	FScreenshotRequest::RequestScreenshot(PendingShot, bShowUI, /*bAddFilenameSuffix*/ false);
 	UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY shot %s"), *PendingShot);
 }

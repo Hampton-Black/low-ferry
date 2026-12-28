@@ -1172,6 +1172,7 @@ void ALFFightDirector::UpdateHud()
 		Hud.CallHint.Reset();
 		Hud.bCanBend = false;
 		Hud.bBending = false;
+		Hud.bReleaseShift = false;
 		Hud.bLineValid = true;
 		Hud.bShowCrosshair = false;
 		Hud.ManWords.Reset();
@@ -1223,6 +1224,8 @@ void ALFFightDirector::UpdateHud()
 	Hud.bHasRound = bLive && Record->LiveRounds() > 0;
 	Hud.bCanBend = bStill && Hud.bHasRound && Sim.CanBend();
 	Hud.bBending = bKnownManAimed && bBendHeld && Hud.bHasRound;
+	const ALFPlayerCharacter* Hero = GameMode->GetLFPlayer();
+	Hud.bReleaseShift = Hud.bCanBend && !bScripted && Hero && Hero->NeedsShiftRelease();
 	const FLFShotPlan& Plan = Sim.Preview();
 	Hud.bLineValid = !bStill || (Hud.bHasRound && Plan.bValid && !Sim.LostSelection());
 	if (bStill)

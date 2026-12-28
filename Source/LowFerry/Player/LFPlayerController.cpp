@@ -19,6 +19,7 @@
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
 #include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
 #include "InputMappingContext.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -277,6 +278,17 @@ void ALFPlayerController::SetupInputComponent()
 		Input->BindAction(Setting, ETriggerEvent::Started, this, &ALFPlayerController::OnCombatSetting, 6 + Index);
 	}
 
+	if (FParse::Param(FCommandLine::Get(), TEXT("LFCompare")) && FParse::Param(FCommandLine::Get(), TEXT("LFDeck")))
+	{
+		UInputAction* SwitchTake = MakeKeyAction(TEXT("IA_SwitchAnimation"));
+		UiContext->MapKey(SwitchTake, EKeys::T);
+		Input->BindAction(SwitchTake, ETriggerEvent::Started, this, &ALFPlayerController::OnSwitchAnimation);
+
+		UInputAction* Replay = MakeKeyAction(TEXT("IA_ReplayDeck"));
+		UiContext->MapKey(Replay, EKeys::R);
+		Input->BindAction(Replay, ETriggerEvent::Started, this, &ALFPlayerController::OnReplayDeck);
+	}
+
 	// Escape and P: the pause card, open and shut.
 	UInputAction* Pause = MakeKeyAction(TEXT("IA_Pause"));
 	UiContext->MapKey(Pause, EKeys::Escape);
@@ -285,6 +297,36 @@ void ALFPlayerController::SetupInputComponent()
 
 	// BeginPlay does this too. Whichever comes second changes nothing.
 	LFPlayerControllerPrivate::AddScreenKeys(*this, UiContext);
+}
+
+void ALFPlayerController::UpdateAnimationLabel()
+{
+	const ALFPlayerCharacter* Player = Cast<ALFPlayerCharacter>(GetPawn());
+	if (!Player) return;
+	HudModel->bAnimationCompare = Player->CanCompareAnimations();
+	if (!HudModel->bAnimationCompare) HudModel->AnimationLabel = TEXT("A    /    Take B unavailable");
+	else if (!Player->IsAnimationB()) HudModel->AnimationLabel = TEXT("A    /    Original");
+	else HudModel->AnimationLabel = Player->UsesQuickDrawClip() ? TEXT("B    /    Cosindra + Rokoko") : TEXT("B    /    Rokoko");
+}
+
+void ALFPlayerController::OnSwitchAnimation()
+{
+	ALFPlayerCharacter* Player = Cast<ALFPlayerCharacter>(GetPawn());
+	ULFSessionSubsystem* Session = GetGameInstance()->GetSubsystem<ULFSessionSubsystem>();
+	if (IsScreenTaken() || !Session || !Session->bCompareAnimations || !Player || !Player->CanCompareAnimations()) return;
+	Session->bAnimationB = !Player->IsAnimationB();
+	Player->SelectAnimation(Session->bAnimationB);
+	UpdateAnimationLabel();
+	Session->LogEvent(Session->bAnimationB ? TEXT("animation_b") : TEXT("animation_a"));
+}
+
+void ALFPlayerController::OnReplayDeck()
+{
+	ULFSessionSubsystem* Session = GetGameInstance()->GetSubsystem<ULFSessionSubsystem>();
+	if (IsScreenTaken() || !Session || !Session->bCompareAnimations || !GetWorld()) return;
+	Session->LogEvent(TEXT("animation_replay"));
+	const FString Map = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
+	UGameplayStatics::OpenLevel(this, FName(*Map));
 }
 
 void ALFPlayerController::Tick(float DeltaSeconds)
@@ -296,6 +338,12 @@ void ALFPlayerController::Tick(float DeltaSeconds)
 	if (!HudModel.IsValid())
 	{
 		return;
+	}
+
+	if (HudModel->AnimationLabel.IsEmpty() && GetGameInstance())
+	{
+		const ULFSessionSubsystem* Session = GetGameInstance()->GetSubsystem<ULFSessionSubsystem>();
+		if (Session && Session->bCompareAnimations) UpdateAnimationLabel();
 	}
 
 	// --- The fade ---

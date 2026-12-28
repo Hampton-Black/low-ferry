@@ -122,6 +122,8 @@ bool ULFHaldane::Build(ALFPlayerCharacter& Player)
 	if (!Weapon || !Drum || !Spur || !Bow || !LiveMesh || !SpentMesh) return false;
 
 	Owner = &Player;
+	FLFArmMotion::Load(TEXT("Rokoko.lfarm"), 1, MakeArrayView(Rokoko));
+	FLFArmMotion::Load(TEXT("Cosindra.lfarm"), 2, MakeArrayView(Cosindra));
 	const FReferenceSkeleton& Rig = Skin->GetRefSkeleton();
 	IndexFinger = Rig.FindBoneIndex(TEXT("index_01_r"));
 	Thumb = Rig.FindBoneIndex(TEXT("thumb_01_r"));
@@ -176,6 +178,15 @@ bool ULFHaldane::Build(ALFPlayerCharacter& Player)
 	return true;
 }
 
+void ULFHaldane::SelectTake(bool bTakeB)
+{
+	bSelectedB = bTakeB && HasTakeB();
+	if (Clock == 0) TakeWeight = bSelectedB ? 1.f : 0.f;
+	if (bTakeB && !bSelectedB) UE_LOG(LogTemp, Warning, TEXT("Rokoko arm tracks unavailable. Continuing with A."));
+	UE_LOG(LogTemp, Display, TEXT("Haldane animation %s, draw %s"), bSelectedB ? TEXT("B / Rokoko") : TEXT("A / original"),
+		bSelectedB && HasDrawClip() ? TEXT("Cosindra") : TEXT("procedural"));
+}
+
 void ULFHaldane::Show(bool bSeen)
 {
 	Body->SetOwnerNoSee(!bSeen);
@@ -219,6 +230,7 @@ void ULFHaldane::Fire(const TArray<FVector>& Path, int32 Chamber)
 
 void ULFHaldane::Speak()
 {
+	CallFrom = Rokoko[0].Sample(Raise);
 	SinceCall = 0;
 	SinceShot = SinceEmpty = 10;
 }
@@ -329,14 +341,49 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 	const float Glance = FMath::SmoothStep(0.0f, 0.3f, CheckTime) * (1 - FMath::SmoothStep(0.55f, 1.0f, CheckTime));
 	const float Breath = FMath::Sin(Clock * (2 * UE_PI / LFTuning::AimLoopSeconds));
 	const float Aim = FMath::SmoothStep(0.f, 1.f, Raise);
-	const float Grip = FMath::SmoothStep(0.f, Contact, DrawAlpha);
+	// A is the committed Milestone 2 gesture. B blends captured arm trajectories before
+	// the same grip constraint. Neither branch waits for a clip on a committed shot.
+	const float B = FMath::SmoothStep(0.f, 1.f, TakeWeight);
+	const float Quick = HasDrawClip() ? B : 0;
+	const float DrawT = FMath::Clamp((DrawAlpha - Contact) / (1.f - Contact), 0.f, 1.f);
+	const FLFArmKey Lead = Cosindra[0].Sample(DrawAlpha / Contact);
+	const FLFArmKey PullOut = Cosindra[1].Sample(DrawT);
+	const float Grip = FMath::Lerp(FMath::SmoothStep(0.f, Contact, DrawAlpha), Lead.X, 0.65f * Quick);
+	FLFArmKey Lift = Rokoko[0].Sample(Raise);
+	if (SinceCall < LFTuning::CapturedLowerSeconds)
+	{
+		// A name can interrupt a half-lift. Start the descent at the actual wrist,
+		// elbow and shoulder pose, even if the barrel got there before the hand.
+		const float T = SinceCall / LFTuning::CapturedLowerSeconds;
+		Lift = Rokoko[1].Sample(T);
+		const float Keep = 1.f - FMath::SmoothStep(0.f, 0.45f, T);
+		Lift.X *= CallFrom.X;
+		Lift.Z *= CallFrom.Z;
+		Lift.Pitch *= CallFrom.Pitch;
+		Lift.Side = Lift.Side * CallFrom.X + CallFrom.Side * Keep;
+		Lift.Yaw = Lift.Yaw * CallFrom.X + CallFrom.Yaw * Keep;
+		Lift.Elbow = Lift.Elbow * CallFrom.X + CallFrom.Elbow * Keep;
+		Lift.Lean = Lift.Lean * CallFrom.X + CallFrom.Lean * Keep;
+		Lift.Finger = Lift.Finger * CallFrom.X + CallFrom.Finger * Keep;
+	}
+	// Accelerate the impact and leave more of the quarter-second for the follow-through.
+	const FLFArmKey FirePose = Rokoko[2].Sample(1.f - FMath::Square(1.f - FMath::Min(Shot, 1.f)));
+	const float ReachB = Lift.X;
+	const float AimBody = FMath::Lerp(Aim, ReachB, B);
+	// The source turns into a fully extended shot. Keep the near shoulder
+	// behind the wrist until the barrel is clear of Haldane's belt.
+	const float ShoulderTurn = FMath::SmoothStep(0.22f, 0.63f, DrawT);
+	const float DrawYaw = Quick * FMath::Clamp(Lead.Yaw + ShoulderTurn * PullOut.Yaw, -14.f, 14.f);
+	const float Twist = DrawYaw + B * (Lift.Yaw + FirePose.Yaw) * 0.58f;
+	const float Tilt = B * (-Lift.Lean - FirePose.Lean) + Quick * FMath::Clamp(-Lead.Lean - ShoulderTurn * PullOut.Lean, -4.f, 4.f);
 	const FVector Direction = Owner->GetActorQuat().UnrotateVector(Sight);
 	const FRotator Look = Direction.Rotation();
 	const float Pitch = FMath::Clamp(float(Look.Pitch), -78.f, 78.f);
 
 	// Lead a turn with the head. Keep his gaze up through a call and let it drop on an empty click.
-	const FRotator Back(Aim * (Pitch * 0.22 - 3 + Breath * 0.40) + Kick * 2 - Speak * 2, FeetLag + Turn * 0.4 - Aim * 12, 0);
-	const FRotator Head(Aim * Pitch * 0.36 - Glance * 18, Turn * 0.6 + Aim * 12 + Glance * 17, 0);
+	const FRotator Back(AimBody * (Pitch * 0.22 - 3 + Breath * 0.40) + Kick * 2 * (1 - B) - Speak * 2 + Tilt,
+		FeetLag + Turn * 0.4 - AimBody * (12 + B * 9) + Twist, -B * 2.5f * AimBody);
+	const FRotator Head(AimBody * Pitch * 0.36 - Glance * 18 - Tilt * 0.7, Turn * 0.6 + AimBody * (12 + B * 9) + Glance * 17 - Twist, 0);
 	for (int32 I = 0; I < Local.Num(); ++I)
 	{
 		ToActor(I);
@@ -362,7 +409,40 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 		const FRotator Along(Pitch, Look.Yaw, 0);
 		const FVector Reach = Shoulder + Along.Vector() * (62 - 7 * Kick) + FVector(0, -5, 1 + Kick * 6 + Sway);
 		const FTransform Raised(FRotator(Pitch + Kick * 24 + Sway, Look.Yaw, -4 * Kick), Reach);
-		Gun = Mix(Gun, Mix(Ready, Raised, Aim * (1 - Glance)), Present);
+		const FTransform Original = Mix(Gun, Mix(Ready, Raised, Aim * (1 - Glance)), Present);
+		if (B > 0.f)
+		{
+			// The hand leads the barrel. Preserve the captured differences in extension,
+			// height and rotation, with a common hard point at full aim.
+			const FVector AtRest(30 - Speak * 14 - Glance * 2, 25 + Speak * 3, 109 - Speak * 17 + Glance * 23 + 0.7 * Breath);
+			const FVector Extended = Shoulder + Along.Vector() * 61.5 + FVector(0, -6, 3 + Sway);
+			FVector At = FMath::Lerp(AtRest, Extended, ReachB * (1 - Glance));
+			At.Z = FMath::Lerp(AtRest.Z, Extended.Z, Lift.Z * (1 - Glance));
+			At.Y += Lift.Side;
+			At += Along.RotateVector(FVector(FirePose.X, FirePose.Side, FirePose.Z));
+			const float Angle = FMath::Lerp(-44.f - 24.f * Speak + 38.f * Glance,
+				Pitch + Sway, Lift.Pitch * (1 - Glance));
+			const FTransform Carry(FRotator(Angle + FirePose.Pitch, FMath::Lerp(-3., Look.Yaw, ReachB),
+				-Glance * 58 - FirePose.Elbow), At);
+			FTransform Captured = Mix(Gun, Carry, Present);
+			if (HasDrawClip())
+			{
+				// The leather dictates clearance, even when the source hand lifts late.
+				const float LiftOut = FMath::SmoothStep(0.f, 0.46f, DrawT) *
+					FMath::Lerp(0.65f, 1.f, FMath::Clamp(PullOut.Z, 0.f, 1.f));
+				const float Leave = FMath::SmoothStep(0.40f, 1.f, DrawT);
+				const float Forward = FMath::Clamp(PullOut.X, 0.f, 1.f) * FMath::SmoothStep(0.28f, 0.76f, DrawT);
+				const float RotateOut = FMath::Clamp(PullOut.Pitch, 0.f, 1.f) * FMath::SmoothStep(0.35f, 0.68f, DrawT);
+				const FVector ClearAt = Belt.GetLocation() - Belt.GetUnitAxis(EAxis::X) * (21.5 * LiftOut);
+				FVector Flight = FMath::Lerp(ClearAt, At, Forward);
+				Flight.Y += FMath::SmoothStep(0.20f, 0.47f, DrawT) *
+					(FMath::Clamp(PullOut.Side, -2.f, 6.f) + 4 * LiftOut * (1 - Leave));
+				Flight.Z = FMath::Lerp(ClearAt.Z, At.Z, Leave);
+				Captured = FTransform(FQuat::Slerp(Belt.GetRotation(), Carry.GetRotation(), RotateOut), Flight);
+			}
+			Gun = Mix(Original, Captured, B);
+		}
+		else Gun = Original;
 	}
 
 	// Solve a two-link arm in actor space. Both Manny right arm bones run along local -X.
@@ -376,7 +456,11 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 		const FVector Axis = Offset.GetSafeNormal();
 		const double D = FMath::Clamp(Offset.Size(), FMath::Abs(Arm - Forearm) + 1, Arm + Forearm - 0.6);
 		const FVector Wrist = Shoulder + Axis * D;
-		const FVector Pole(-1.0 + Aim * 0.72, 0.72, -1.0);
+		const float Flare = B * (Lift.Elbow + FirePose.Elbow) + Quick * (Lead.Elbow + PullOut.Elbow);
+		// Keep the elbow behind the grip while the forearm folds tight.
+		// A downward bend target here can align with the wrist and flip the arm.
+		const float Fold = Quick * (1.f - FMath::SmoothStep(0.34f, 0.78f, DrawT));
+		const FVector Pole(-1.0 + AimBody * 0.72 - Fold, 0.72 + FMath::Clamp(Flare * 0.08f, -0.38f, 0.67f), -1.0 + Fold);
 		const FVector Out = FVector::VectorPlaneProject(Pole, Axis).GetSafeNormal();
 		const double Project = (Arm * Arm + D * D - Forearm * Forearm) / (2 * D);
 		const FVector Elbow = Shoulder + Axis * Project + Out * FMath::Sqrt(FMath::Max(0., Arm * Arm - Project * Project));
@@ -403,7 +487,8 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 		};
 		const FQuat Palm = WristInGrip.GetRotation();
 		Curl(IndexFinger, Palm * FQuat(Motion[17].Pose[Parent[IndexFinger]]),
-			FRotator(-Grip * (8 + 8 * Pull), -Grip * (4 + 12 * Pull), 0));
+			FRotator(-Grip * (8 + 8 * Pull) + Grip * B * FMath::Clamp(Lift.Finger + FirePose.Finger, -6.f, 6.f),
+				-Grip * (4 + 12 * Pull), 0));
 		Curl(Thumb, Palm, FRotator(ThumbRock * 16, ThumbRock * 8, 0));
 		if (InHand()) Gun.AddToTranslation(Wrist - Target.GetLocation());
 	}
@@ -425,6 +510,7 @@ void ULFHaldane::Advance(float Seconds)
 	const bool bCovered = Controller && Controller->IsFading();
 	const bool bStill = bDraw && Director && Director->IsFightOn() && Director->GetSim().Player().bStill;
 	Clock += Seconds;
+	TakeWeight = FMath::FInterpConstantTo(TakeWeight, bSelectedB ? 1.f : 0.f, Seconds, 1.f / LFTuning::TakeBlendSeconds);
 	SinceShot += Seconds;
 	SinceCall += Seconds;
 	SinceEmpty += Seconds;

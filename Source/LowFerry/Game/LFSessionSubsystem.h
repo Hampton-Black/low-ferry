@@ -42,6 +42,10 @@ public:
 	/** Session preferences survive the last door. Each fight takes its own snapshot. */
 	FLFCombatSettings Combat;
 
+	// Presentation only. A replay should start with the same take and fight seed.
+	bool bAnimationB = true;
+	bool bCompareAnimations = false;
+
 	// --- The play log ---------------------------------------------------------
 	//
 	// One JSON object per line, appended and flushed at once, in

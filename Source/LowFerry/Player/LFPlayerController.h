@@ -107,6 +107,9 @@ private:
 	/** Escape or P: opens the pause card, or closes it. Does nothing while speech is open. */
 	void OnPauseKey();
 	void OnCombatSetting(int32 FunctionKey);
+	void OnSwitchAnimation();
+	void OnReplayDeck();
+	void UpdateAnimationLabel();
 	void ShowCombatSettings();
 	void UpdatePrompt();
 	void UpdateMoveLock();

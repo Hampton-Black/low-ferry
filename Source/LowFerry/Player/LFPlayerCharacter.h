@@ -17,7 +17,7 @@ struct FLFFightKeys
 {
 	/** Right mouse button or Q is down. */
 	bool bStillHeld = false;
-	/** Left Shift is down. */
+	/** Shift is held for a bend, without having been used to run. */
 	bool bBendHeld = false;
 	/** A move key is down, or the player is still sliding faster than LFTuning::StillMaxSpeed. */
 	bool bMoving = false;
@@ -61,11 +61,16 @@ public:
 
 	/** Reads the fight keys and clears the two "pressed since the last read" flags. */
 	FLFFightKeys ReadFightKeys();
+	bool NeedsShiftRelease() const { return bRanWithShift; }
 	/** Pulls the trigger: the next ReadFightKeys reports a fire press. Ignored while something else has the screen. */
 	void PressFire();
 
 	bool HasHaldane() const { return Haldane != nullptr; }
 	bool IsHeroVisible() const;
+	bool IsAnimationB() const;
+	bool CanCompareAnimations() const;
+	bool UsesQuickDrawClip() const;
+	void SelectAnimation(bool bTakeB);
 	bool IsWeaponInHand() const;
 	FVector HeroBone(FName Name) const;
 	FVector WeaponTip() const;
@@ -88,7 +93,7 @@ private:
 	void OnToggleCamera();
 	void OnInteract();
 	void OnStill(const FInputActionValue& Value);
-	void OnBend(const FInputActionValue& Value);
+	void OnShift(const FInputActionValue& Value);
 	void OnFire();
 	void OnCall();
 	void BuildFigure();
@@ -118,6 +123,8 @@ private:
 
 	FLFFightKeys Keys;
 	bool bMoveKeyDown = false;
+	bool bShiftHeld = false;
+	bool bRanWithShift = false;
 	bool bFirstPerson = false;
 	/** The third-person camera has been pushed in close behind him (a wall at his back), so his figure is hidden. */
 	bool bCameraClose = false;

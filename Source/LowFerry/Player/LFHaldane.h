@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "Player/LFArmMotion.h"
 #include "LFHaldane.generated.h"
 
 class ALFPlayerCharacter;
@@ -35,6 +36,10 @@ public:
 	void Speak();
 	void Empty();
 
+	void SelectTake(bool bTakeB);
+	bool IsTakeB() const { return bSelectedB; }
+	bool HasTakeB() const { return !Rokoko[0].Keys.IsEmpty(); }
+	bool HasDrawClip() const { return !Cosindra[0].Keys.IsEmpty(); }
 	bool InHand() const;
 	bool IsSeen() const;
 	FVector Bone(FName Name) const;
@@ -68,6 +73,11 @@ private:
 
 	// Idle, eight walks, eight runs, the right-hand grip and two pivots.
 	FLFHaldaneMotion Motion[20];
+	FLFArmMotion Rokoko[3];   // raise, lower, recoil
+	FLFArmMotion Cosindra[2]; // reach, draw
+	bool bSelectedB = false;
+	float TakeWeight = 0;
+	FLFArmKey CallFrom;
 	TArray<int32> Parent;
 	TArray<FTransform> Local;
 	TArray<FTransform> Pose;

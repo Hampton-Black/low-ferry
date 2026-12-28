@@ -315,6 +315,10 @@ void ULFSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	BaseSeed = LFSessionPrivate::DefaultSeed;
 	FParse::Value(FCommandLine::Get(), TEXT("Seed="), BaseSeed);
 	const TCHAR* Args = FCommandLine::Get();
+	FString Take;
+	FParse::Value(Args, TEXT("LFAnim="), Take);
+	bAnimationB = !Take.Equals(TEXT("A"), ESearchCase::IgnoreCase);
+	bCompareAnimations = FParse::Param(Args, TEXT("LFCompare")) && FParse::Param(Args, TEXT("LFDeck"));
 	if (FParse::Param(Args, TEXT("LFClassic"))) Combat = FLFCombatSettings::Classic();
 	if (FParse::Param(Args, TEXT("LFNoAssist"))) Combat.bAssist = false;
 	if (FParse::Param(Args, TEXT("LFShortWarning"))) Combat.bLongWarning = false;

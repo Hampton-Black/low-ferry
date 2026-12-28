@@ -2,15 +2,17 @@
 
 28 December 2026 · Implementation notes for [Haldane and the revolver](2026-12-28-03-haldane-animation.md)
 
+The [Milestone 2.5 comparison](2026-12-28-06-animation-comparison.md) promoted take B to the default. Use `-LFAnim=A` for the original performance described here.
+
 ## Try the performance
 
-Walk into town with Left Ctrl and W. Let go of Ctrl to run. Stop and look over one shoulder. Small turns should leave the boots planted. A larger turn should lift a foot and let the hips catch up.
+Walk into town with W. Hold either Shift key to run and release it to walk again. Stop and look over one shoulder. Small turns should leave the boots planted. A larger turn should lift a foot and let the hips catch up.
 
 Run `Scripts/play.sh -LFDeck` for the fight. All four secrets are known. Stay in third person for the draw. Hold Q, sight the lamp, and fire. On the next breath, look at a listening man and press F. The shot kicks upward. When he speaks, Haldane lets his arm fall and keeps his gaze up. Finish the encounter and watch him guide the gun back into the leather. Switch with V during any of those beats. The first-person view deliberately hides his body, hat and weapon.
 
 ## What the pawn owns
 
-- The existing capsule, movement, input, game mode and cameras still run the game. Left Ctrl reduces movement input to a 165 cm/s walk, including diagonals. The normal maximum remains 420 cm/s.
+- The existing capsule, movement, input, game mode and cameras still run the game. The default walk is 165 cm/s, including diagonals. Holding Shift raises the speed to 420 cm/s. A Shift press used to run cannot select a bend until released and pressed again.
 - `ULFHaldane` poses a single 89-node mesh. A relaxed idle, two stationary turns and eight directions each of walking and running come from Epic's Game Animation Sample. Each travelling loop has four strides. The distance travelled drives phase. A head and spine layer leads turns. These are sampled clips, with no running sample pawn, motion matching database or hidden mannequin.
 - A two-bone arm solve closes the right hand around one articulated prop. The holster and stowed gun share the right thigh's motion. Once the hand closes, the muzzle clears the opening before the wrist rotates forward. The thumb, hammer, trigger and cylinder move during recovery. A click on empty tips the wrist for a glance. There is no reload.
 - `FLFFightSim` owns every shot. The first segment of its committed plan sets the wrist angle immediately, including on a quick shot during the draw. The tracer and flash can start at the visible barrel. The solver's origin, contacts, recovery and consequences are unchanged. Character and weapon components have no collision.

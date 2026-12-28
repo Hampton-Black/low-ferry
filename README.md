@@ -47,6 +47,14 @@ For comparisons at launch, add `-LFClassic`, `-LFNoAssist`, `-LFShortWarning`, `
 
 Trial slows enemy clocks to 2%. Letting go or moving costs 0.3 seconds to recover. Firing costs 1.5 seconds. Calling or running out of breath costs 2.5 seconds. The original 7° cone for a call or a bend widens to 12°. After three successful calls on one warning, the remaining man steadies. A disarm leaves all three calls available. The bell and chain reflect, the lamp breaks and the winch trips once. Both warning props on a single shot count as one warning.
 
+### Compare Haldane's revolver animations
+
+Haldane now uses **B (Cosindra + Rokoko)** by default. Add `-LFAnim=A` to start with the original performance.
+
+Run `Scripts/play.sh -LFDeck -LFCompare -Seed=2` and stay in third person. **T** switches takes during play. **R** restarts the encounter with the selected take, the same seed and a fresh cylinder. These shortcuts only apply to the comparison rehearsal.
+
+See [the animation comparison](docs/specs/2026-12-28-06-animation-comparison.md) for the movements to watch, source files and repeatable checks.
+
 ### Two things to try on deck
 
 - As Teague draws, go still and look for the glint on the inner end of the winch by the gangway. Slide the reticle until the readout shows a disarm. If he stops drawing, move your aim again. The lost selection cannot spend a round.
@@ -56,7 +64,7 @@ Trial slows enemy clocks to 2%. Letting go or moving costs 0.3 seconds to recove
 
 | Key | What it does |
 | - | - |
-| W A S D, mouse | Move and look. Hold Left Ctrl while moving for a slower walk. |
+| W A S D, mouse | Walk and look. Hold either Shift key to run. Release Shift to walk again. |
 | E | Talk, read, open |
 | V | Switch between third person and first person |
 | Enter or Space | Next line |
@@ -69,7 +77,7 @@ On the deck, once the fight starts:
 | - | - |
 | Hold Right Mouse or Q | Stand still and hold your breath. The world crawls and you see where the round will go. Trial gives you ten seconds. In toggle mode, tap once to enter and again to cancel. |
 | Left Mouse or Space | Fire along the line you see |
-| Hold Shift | Bend the round around cover, if you know the man's secret |
+| Hold Shift | In Stillness, bend the round around cover if you know the man's secret. After running, release Shift and press it again to bend. |
 | F | Call out a man who is rattled and whose secret you know. A call to a steady man uses the breath without changing his mind. |
 
 Everything in the fight can be done from the keyboard (Q and Space), so a trackpad is enough.
@@ -118,9 +126,11 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `night-bounce` | Skips the town, wins on bounces alone, lets the phone ring once, then answers and keeps the rounds |
 | `night-shot` | Stands in the open and is shot three times, then empties the gun: both ways the fight starts over |
 | `haldane` | Checks the rig and footsteps, one visible gun, both cameras, chamber counts, two warning shots, four surrenders and reholstering. Includes side views with the HUD hidden. |
+| `animation` | Checks both source clips, plays five gestures in profile and saves sixteen frames. Use `-LFAnim=A` for the original. |
+| `deck -LFCompare` | Fires, switches with T and verifies that R restarts with the same seed and selected take |
 | `deck` | Starts a rehearsal, checks the assisted winch disarm in both cameras and fires via Space |
 | `smoke` | Checks startup |
-| `keys` | Checks settings F6–F10, then presses the real keys and moves the real mouse: walking, looking, V, P and Escape, E, Enter, Space, Right Mouse, Q, Left Mouse, Shift and F |
+| `keys` | Checks settings F6–F10, then presses the real keys and moves the real mouse: walking, running, looking, V, P and Escape, E, Enter, Space, Right Mouse, Q, Left Mouse, Shift and F |
 
 These runs talk to a stand-in for the Operator (`Scripts/standin_operator.py`), so they cost nothing and repeat exactly. `LF_OPERATOR` picks another: `bad` (a stand-in that misbehaves; the default for `night-kill`), `fault/1` to `fault/6` (one chosen fault every time), `slow` (never answers in time), `none` (no key at all, written lines only) or `live` (the real one, with your key). The script stops with `AUTOPLAY FAILED` if the stand-in cannot start.
 

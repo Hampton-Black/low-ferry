@@ -44,6 +44,8 @@ struct FLFHudModel
 	/** True during the fight: the cylinder is drawn brighter. */
 	bool bGunDrawn = false;
 	int32 Night = 1;
+	FString AnimationLabel;
+	bool bAnimationCompare = false;
 
 	// --- Prompt, bottom centre: "E   Talk to Captain Bray" -------------------
 	/** Empty for none. */
@@ -94,6 +96,7 @@ struct FLFHudModel
 	FString CallHint;
 	bool bCanBend = false;
 	bool bBending = false;
+	bool bReleaseShift = false;
 	/** False when a bend was asked for and no curve is clear: the crosshair shows it. */
 	bool bLineValid = true;
 	bool bShowCrosshair = false;

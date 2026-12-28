@@ -35,7 +35,7 @@ namespace LFPlayerCharacterPrivate
 	inline constexpr int32 ActCamera = 2;
 	inline constexpr int32 ActInteract = 3;
 	inline constexpr int32 ActStill = 4;
-	inline constexpr int32 ActBend = 5;
+	inline constexpr int32 ActShift = 5;
 	inline constexpr int32 ActFire = 6;
 	inline constexpr int32 ActCall = 7;
 	inline constexpr int32 ActCount = 8;
@@ -151,6 +151,7 @@ void ALFPlayerCharacter::BeginPlay()
 	if (const ULFSessionSubsystem* Session = GameInstance ? GameInstance->GetSubsystem<ULFSessionSubsystem>() : nullptr)
 	{
 		bFirstPerson = Session->PrefersFirstPerson();
+		SelectAnimation(Session->bAnimationB);
 	}
 	SetFirstPerson(bFirstPerson);
 	// Holstered everywhere but the deck: the fight draws it.
@@ -287,7 +288,7 @@ FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
 	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
 	{
 		Out.bStillHeld = Keys.bStillHeld;
-		Out.bBendHeld = Keys.bBendHeld;
+		Out.bBendHeld = bShiftHeld && !bRanWithShift;
 		Out.bFirePressed = Keys.bFirePressed;
 		Out.bCallPressed = Keys.bCallPressed;
 	}
@@ -295,6 +296,15 @@ FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
 	Keys.bFirePressed = false;
 	Keys.bCallPressed = false;
 	return Out;
+}
+
+bool ALFPlayerCharacter::IsAnimationB() const { return Haldane && Haldane->IsTakeB(); }
+bool ALFPlayerCharacter::CanCompareAnimations() const { return Haldane && Haldane->HasTakeB(); }
+bool ALFPlayerCharacter::UsesQuickDrawClip() const { return Haldane && Haldane->HasDrawClip(); }
+
+void ALFPlayerCharacter::SelectAnimation(bool bTakeB)
+{
+	if (Haldane) Haldane->SelectTake(bTakeB);
 }
 
 bool ALFPlayerCharacter::IsHeroVisible() const { return Haldane && Haldane->IsSeen(); }
@@ -390,7 +400,7 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		MakeAction(TEXT("IA_Camera"), false);
 		MakeAction(TEXT("IA_Interact"), false);
 		MakeAction(TEXT("IA_Still"), false);
-		MakeAction(TEXT("IA_Bend"), false);
+		MakeAction(TEXT("IA_Shift"), false);
 		MakeAction(TEXT("IA_Fire"), false);
 		MakeAction(TEXT("IA_Call"), false);
 
@@ -420,7 +430,8 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		MappingContext->MapKey(Actions[Local::ActStill], EKeys::RightMouseButton);
 		// A trackpad cannot hold one button and click the other, so stillness has a key as well.
 		MappingContext->MapKey(Actions[Local::ActStill], EKeys::Q);
-		MappingContext->MapKey(Actions[Local::ActBend], EKeys::LeftShift);
+		MappingContext->MapKey(Actions[Local::ActShift], EKeys::LeftShift);
+		MappingContext->MapKey(Actions[Local::ActShift], EKeys::RightShift);
 		// Space fires too, in the fight: the controller owns that key (it also moves speech on) and calls PressFire.
 		MappingContext->MapKey(Actions[Local::ActFire], EKeys::LeftMouseButton);
 		MappingContext->MapKey(Actions[Local::ActCall], EKeys::F);
@@ -449,7 +460,7 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 
 	const UInputAction* Move = Actions[Local::ActMove];
 	const UInputAction* Still = Actions[Local::ActStill];
-	const UInputAction* Bend = Actions[Local::ActBend];
+	const UInputAction* Shift = Actions[Local::ActShift];
 
 	Input->BindAction(Move, ETriggerEvent::Triggered, this, &ALFPlayerCharacter::OnMove);
 	Input->BindAction(Move, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnMoveStopped);
@@ -462,9 +473,9 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(Still, ETriggerEvent::Started, this, &ALFPlayerCharacter::OnStill);
 	Input->BindAction(Still, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnStill);
 	Input->BindAction(Still, ETriggerEvent::Canceled, this, &ALFPlayerCharacter::OnStill);
-	Input->BindAction(Bend, ETriggerEvent::Started, this, &ALFPlayerCharacter::OnBend);
-	Input->BindAction(Bend, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnBend);
-	Input->BindAction(Bend, ETriggerEvent::Canceled, this, &ALFPlayerCharacter::OnBend);
+	Input->BindAction(Shift, ETriggerEvent::Started, this, &ALFPlayerCharacter::OnShift);
+	Input->BindAction(Shift, ETriggerEvent::Completed, this, &ALFPlayerCharacter::OnShift);
+	Input->BindAction(Shift, ETriggerEvent::Canceled, this, &ALFPlayerCharacter::OnShift);
 
 	Input->BindAction(Actions[Local::ActFire], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnFire);
 	Input->BindAction(Actions[Local::ActCall], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnCall);
@@ -478,13 +489,10 @@ void ALFPlayerCharacter::OnMove(const FInputActionValue& Value)
 		return;
 	}
 
-	FVector2D Axis = Value.Get<FVector2D>();
-	const APlayerController* PC = Cast<APlayerController>(GetController());
-	if (PC && PC->IsInputKeyDown(EKeys::LeftControl))
-	{
-		// A deliberate walk works on diagonals too. Shift still belongs to the bend.
-		Axis = Axis.GetSafeNormal() * (LFTuning::WalkSpeed / LFTuning::PlayerSpeed);
-	}
+	// A sprint that ends in Stillness must not silently select a lethal bend.
+	if (bShiftHeld) bRanWithShift = true;
+	const float Speed = bShiftHeld ? LFTuning::PlayerSpeed : LFTuning::WalkSpeed;
+	const FVector2D Axis = Value.Get<FVector2D>().GetSafeNormal() * (Speed / LFTuning::PlayerSpeed);
 	const FRotator Yaw(0.0, GetControlRotation().Yaw, 0.0);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Axis.X);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Axis.Y);
@@ -537,9 +545,10 @@ void ALFPlayerCharacter::OnStill(const FInputActionValue& Value)
 	}
 }
 
-void ALFPlayerCharacter::OnBend(const FInputActionValue& Value)
+void ALFPlayerCharacter::OnShift(const FInputActionValue& Value)
 {
-	Keys.bBendHeld = Value.Get<bool>();
+	bShiftHeld = Value.Get<bool>();
+	bRanWithShift = bShiftHeld && bMoveKeyDown;
 }
 
 void ALFPlayerCharacter::PressFire()
