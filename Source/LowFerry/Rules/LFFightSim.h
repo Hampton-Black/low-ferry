@@ -1,0 +1,258 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Math/RandomStream.h"
+#include "Rules/LFDeckLayout.h"
+#include "Rules/LFNightRecord.h"
+#include "Rules/LFShotScene.h"
+#include "Rules/LFShotSolver.h"
+#include "Rules/LFTypes.h"
+
+/** What a man is doing. */
+enum class ELFManState : uint8
+{
+	/** Crouched behind his cover. A straight line cannot reach him. */
+	Hiding,
+	/** Still behind cover, showing what he is about to do. See ELFManIntent. */
+	Telegraphing,
+	/** Leaned out of cover with his gun up. Open to a straight line. */
+	LeanedOut,
+	/** Running to his next cover. Open to a straight line. */
+	Running,
+	/** Lost his nerve: he runs back one cover if he can, then crouches there. Does not shoot. */
+	Rattled,
+	/** Walking off the deck with no gun: he backed down or was disarmed. Cannot be shot or called. */
+	Leaving,
+	/** Off the deck. */
+	Gone,
+	/** Killed. */
+	Down
+};
+
+/** What a telegraphing man is about to do. */
+enum class ELFManIntent : uint8
+{
+	None,
+	/** "drawing": he will lean out and shoot. His gun hand can be hit while he draws. */
+	Shoot,
+	/** "eyeing the rail": he will run to his next cover. */
+	Run
+};
+
+/** One man, as the rules see him. */
+struct FLFManSim
+{
+	ELFMan Who = ELFMan::Teague;
+	ELFManState State = ELFManState::Hiding;
+	ELFManIntent Intent = ELFManIntent::None;
+	/** Game seconds left in the current state. Unused for Gone and Down. */
+	float TimeLeft = 0.0f;
+	/** Game seconds left of being rattled. Only meaningful in the Rattled state. */
+	float RattledLeft = 0.0f;
+	/** Which cover of his lane he is at, or running toward. */
+	int32 Cover = 0;
+	/** Shots taken (or, for Wick, aimed) from the current cover. */
+	int32 ShotsFromCover = 0;
+	/** True once this lean-out has had its shot. */
+	bool bFiredThisLean = false;
+	/** Where his feet are now. */
+	FVector Feet = FVector::ZeroVector;
+	/** While Running, Rattled-and-retreating or Leaving: where he is headed. */
+	FVector MoveTo = FVector::ZeroVector;
+	bool bMoving = false;
+	bool bArmed = true;
+
+	bool IsCrouched() const { return State == ELFManState::Hiding || State == ELFManState::Telegraphing || (State == ELFManState::Rattled && !bMoving); }
+	/** Still part of the fight: can be shot, called and bent to. */
+	bool IsInFight() const { return State != ELFManState::Leaving && State != ELFManState::Gone && State != ELFManState::Down; }
+	FVector Chest() const { return Feet + FVector(0.0, 0.0, IsCrouched() ? LFDeck::ChestCrouched : LFDeck::ChestStanding); }
+};
+
+/** Why the player stopped being still. */
+enum class ELFStillEnd : uint8
+{
+	Fired,
+	Called,
+	LetGo,
+	Moved,
+	OutOfBreath,
+	/** The fight ended or restarted underneath them. */
+	FightChanged
+};
+
+/** The player's side of the fight. */
+struct FLFPlayerFightState
+{
+	bool bStill = false;
+	/** Real seconds of breath left. Full when not still. */
+	float BreathLeft = 0.0f;
+	/** Real seconds before the player can go still again. 0 when ready. */
+	float RecoveryLeft = 0.0f;
+	/** True if, at any point in the current breath, the straight or bent line would have killed a man. */
+	bool bBreathHadKillLine = false;
+};
+
+/** What the game feeds the fight every frame. */
+struct FLFFightInput
+{
+	/** The camera's position and unit look direction. */
+	FVector AimOrigin = FVector::ZeroVector;
+	FVector AimDirection = FVector::ForwardVector;
+	/** Where rounds leave the gun. */
+	FVector Muzzle = FVector::ZeroVector;
+	/** Where the men aim: the player's chest. */
+	FVector Chest = FVector::ZeroVector;
+	/** The still key is down. */
+	bool bStillHeld = false;
+	/** The bend key is down. */
+	bool bBendHeld = false;
+	/** The player is trying to move. */
+	bool bMoving = false;
+	/** The fire key went down this frame. */
+	bool bFirePressed = false;
+	/** The call-out key went down this frame. */
+	bool bCallPressed = false;
+};
+
+enum class ELFFightEventType : uint8
+{
+	/** The player went still. */
+	WentStill,
+	/** The player stopped being still. StillEnd says why. */
+	LeftStill,
+	/** A round was fired. Plan is the line it flew. Shot is what was filed in the record. */
+	Fired,
+	/** The fire key was pressed while still, but there is no live round or no valid line. */
+	DryFire,
+	/** The player called a secret. Man is who heard it. bFlag is true if he backed down. */
+	Called,
+	/** Man lost his nerve. */
+	ManRattled,
+	/** Man's nerve came back. */
+	ManSteadied,
+	ManBackedDown,
+	ManDisarmed,
+	ManKilled,
+	/** Man reached the gangway and is off the deck. */
+	ManGone,
+	LampOut,
+	WinchTripped,
+	/** Man shot at the player. From/To is the line. bFlag is true if it hit the player. */
+	ManFired,
+	/** Wick leaned out, aimed and did not fire. */
+	ManHeldFire,
+	/** The player was hit. Count is hits taken so far. */
+	PlayerHit,
+	/** The fight is about to start over. Reason: 0 = third hit, 1 = empty and stuck. */
+	RestartPending,
+	/** The fight started over. */
+	Restarted,
+	/** Nobody is left standing. The fight is over. */
+	Won
+};
+
+struct FLFFightEvent
+{
+	ELFFightEventType Type = ELFFightEventType::WentStill;
+	int32 Man = -1;
+	bool bFlag = false;
+	int32 Count = 0;
+	ELFStillEnd StillEnd = ELFStillEnd::LetGo;
+	FVector From = FVector::ZeroVector;
+	FVector To = FVector::ZeroVector;
+	FLFShotPlan Plan;
+	FLFShotRecord Shot;
+};
+
+/**
+ * The whole gunfight as plain rules: the four men, the player's breath, every shot and call,
+ * and when the fight is won or starts over. It never touches the game world, so a unit test
+ * can play a complete fight, and a scripted play-through sees the same fight every time.
+ *
+ * The game calls Tick once a frame with real seconds and the player's input, draws what the
+ * getters report, and plays back the events.
+ *
+ * Time: while the player is still the men's clocks run at LFTuning::StillTimeScale.
+ * The breath, the recovery and the restart beat always run in real seconds.
+ *
+ * See docs/specs/2026-12-27-low-ferry-demo.md, "The gunfight" and "Settled after the design check".
+ */
+class FLFFightSim
+{
+public:
+	/**
+	 * Starts the fight. Record must be in the Fight phase and must outlive the sim.
+	 * Every man starts Hiding at cover 0 of his lane with a full LFTuning::HideMaxSeconds to wait.
+	 * All rolls come from one FRandomStream seeded with Seed.
+	 */
+	void Begin(FLFNightRecord& InRecord, int32 InSeed);
+
+	/** Advances the fight by RealDeltaSeconds of real time. Does nothing once the fight is won. */
+	void Tick(float RealDeltaSeconds, const FLFFightInput& Input);
+
+	/** True once the fight is won. The record is then in the Aftermath phase. */
+	bool IsWon() const { return bWon; }
+	/** True during the short beat before the fight starts over. Input is ignored. */
+	bool IsRestartPending() const { return RestartLeft > 0.0f; }
+
+	/** 1 normally, LFTuning::StillTimeScale while the player is still. */
+	float TimeScale() const;
+
+	const FLFPlayerFightState& Player() const { return PlayerState; }
+	const FLFManSim& Man(ELFMan Who) const { return Men[LFIndex(Who)]; }
+	const FLFManSim& Man(int32 Index) const { return Men[Index]; }
+
+	/**
+	 * The line the round would fly right now. Only meaningful while the player is still.
+	 * Straight unless the bend key is held and CanBend() is true, in which case it is the bent line.
+	 * Holding bend with no known man in the aim gives the straight line.
+	 */
+	const FLFShotPlan& Preview() const { return PreviewPlan; }
+
+	/** The man in the fight nearest the aim, within LFTuning::AimConeDegrees, or -1. Cover does not matter. */
+	int32 AimedMan() const { return AimedManIndex; }
+	/** Still, a man is aimed at and his secret is known. (Calling a man who is not rattled is allowed and does nothing.) */
+	bool CanCall() const;
+	/** Still, a man is aimed at, his secret is known and a curve to him is clear. */
+	bool CanBend() const;
+
+	/** The word shown over a man's head while the player is still: "drawing", "eyeing the rail", "waiting", "rattled", or "" if he is out of the fight. */
+	const TCHAR* ManWord(int32 Index) const;
+
+	/** Everything a round can meet right now: LFDeck::StaticShapes() followed by each man's shapes. */
+	const FLFShotScene& Scene() const { return CurrentScene; }
+
+	/** Returns the events since the last call, oldest first, and forgets them. */
+	TArray<FLFFightEvent> DrainEvents();
+
+	/** How many times this fight has started (1 on the first try). */
+	int32 Attempt() const;
+
+private:
+	FLFNightRecord* Record = nullptr;
+	FRandomStream Random;
+	int32 Seed = 0;
+	FLFManSim Men[LFManCount];
+	FLFPlayerFightState PlayerState;
+	FLFShotScene CurrentScene;
+	FLFShotPlan PreviewPlan;
+	int32 AimedManIndex = -1;
+	bool bWon = false;
+	float RestartLeft = 0.0f;
+	int32 RestartReason = 0;
+	TArray<FLFFightEvent> Events;
+
+	// The implementer may add private members and helpers below this line.
+	void ResetMen();
+	void RebuildScene();
+	void UpdateAim(const FLFFightInput& Input);
+	void TickPlayer(float RealDeltaSeconds, const FLFFightInput& Input);
+	void TickMan(FLFManSim& Man, float GameDeltaSeconds, const FLFFightInput& Input);
+	void Fire(const FLFFightInput& Input);
+	void Call(const FLFFightInput& Input);
+	void RattleAll();
+	void Rattle(FLFManSim& Man);
+	void EndStill(ELFStillEnd Why);
+	void CheckEnd();
+	FLFFightEvent& Emit(ELFFightEventType Type, int32 Man = -1);
+};
