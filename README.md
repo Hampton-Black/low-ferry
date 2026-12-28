@@ -9,7 +9,7 @@ The setting, the names and every line are original. The design is in [docs/specs
 ## What you need
 
 - A Mac with Unreal Engine 5.9 installed from the Epic launcher (the scripts look in `/Users/Shared/Epic Games/UE_5.9`; set `UE_ROOT` if yours is elsewhere) and Xcode.
-- Nothing else. The game has no art assets: the town is built from engine shapes when the level loads.
+- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The town and other characters still use engine shapes. A checkout without the character assets falls back to the grey figure.
 
 ## Build and play
 
@@ -18,6 +18,10 @@ Scripts/play.sh
 ```
 
 Opens the game in a window. If the game has not been compiled yet, or the source has changed since, it builds first (a few minutes on a fresh clone) and only starts once the build prints `BUILD OK`.
+
+For a short character playtest, start `Scripts/play.sh -LFDeck` in third person. Let him draw, hold Q, fire at the lamp, then aim at a listening man on the next breath and press F. Watch the muzzle lift on a shot and drop when he speaks. V switches cameras. The hero and gun are hidden in first person.
+
+For the original block figure use `Scripts/play.sh -LFGrey`. Both versions use the same input, collision and combat rules. See the [character integration notes](docs/specs/2026-12-28-05-haldane-playtest.md) for the asset sources, motion setup and checks.
 
 To build without playing:
 
@@ -52,7 +56,7 @@ Trial slows enemy clocks to 2%. Letting go or moving costs 0.3 seconds to recove
 
 | Key | What it does |
 | - | - |
-| W A S D, mouse | Walk and look |
+| W A S D, mouse | Move and look. Hold Left Ctrl while moving for a slower walk. |
 | E | Talk, read, open |
 | V | Switch between third person and first person |
 | Enter or Space | Next line |
@@ -113,6 +117,7 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `night-kill` | Kills Teague with a bent round, sees him forgotten, buys him back |
 | `night-bounce` | Skips the town, wins on bounces alone, lets the phone ring once, then answers and keeps the rounds |
 | `night-shot` | Stands in the open and is shot three times, then empties the gun: both ways the fight starts over |
+| `haldane` | Checks the rig and footsteps, one visible gun, both cameras, chamber counts, two warning shots, four surrenders and reholstering. Includes side views with the HUD hidden. |
 | `deck` | Starts a rehearsal, checks the assisted winch disarm in both cameras and fires via Space |
 | `smoke` | Checks startup |
 | `keys` | Checks settings F6–F10, then presses the real keys and moves the real mouse: walking, looking, V, P and Escape, E, Enter, Space, Right Mouse, Q, Left Mouse, Shift and F |
@@ -129,7 +134,7 @@ A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` i
 
 ## Known limits
 
-- The people and the town are blocky placeholder figures made of engine shapes. There is no art.
+- Haldane has a fitted rig and a separate revolver. The other people and the town are grey-box placeholders.
 - There is no sound at all: no gunshots, no bell, no ringing phone. Everything is told on screen.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
 - The input tests stop in the fight. Typing on the phone is proven only by playing.

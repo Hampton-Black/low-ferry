@@ -31,6 +31,7 @@ void ULFAutoPlaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	FParse::Value(FCommandLine::Get(), TEXT("AutoPlay="), ScriptName);
+	bProfile = FParse::Param(FCommandLine::Get(), TEXT("LFProfile"));
 
 	// The keys script presses real keys, so the game must bind them as it does for a person.
 	// The controller and the pawn read this switch when they are made, which is after this.
@@ -85,7 +86,9 @@ void ULFAutoPlaySubsystem::Shot(const FString& Name)
 	++ShotCount;
 	PendingShot = GetOutputDir() / FString::Printf(TEXT("%02d_%s.png"), ShotCount, *Name);
 	ShotWaitFrames = 0;
-	FScreenshotRequest::RequestScreenshot(PendingShot, /*bInShowUI*/ true, /*bAddFilenameSuffix*/ false);
+	// Side-on rig inspections need an unobscured face, grip and belt. Player views keep the HUD.
+	const bool bShowUI = ScriptName != TEXT("haldane") || !OverviewCamera.IsValid();
+	FScreenshotRequest::RequestScreenshot(PendingShot, bShowUI, /*bAddFilenameSuffix*/ false);
 	UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY shot %s"), *PendingShot);
 }
 
@@ -152,7 +155,19 @@ bool ULFAutoPlaySubsystem::Tick(float DeltaSeconds)
 	// Wait for the map and the player's pawn.
 	if (!GetGameWorld() || !GetPlayer())
 	{
+		LastProfileTick = 0.0;
 		return true;
+	}
+	if (bProfile)
+	{
+		const double Now = FPlatformTime::Seconds();
+		if (LastProfileTick > 0.0)
+		{
+			// The frame that requested a PNG can stall on readback and compression.
+			if (WarmupFramesLeft > 0) --WarmupFramesLeft;
+			else if (PendingShot.IsEmpty()) FrameTimesMs.Add((Now - LastProfileTick) * 1000.0);
+		}
+		LastProfileTick = Now;
 	}
 	if (!bStarted)
 	{
@@ -229,6 +244,23 @@ bool ULFAutoPlaySubsystem::Tick(float DeltaSeconds)
 void ULFAutoPlaySubsystem::Finish()
 {
 	bFinished = true;
+
+	if (bProfile)
+	{
+		const int32 Count = FrameTimesMs.Num();
+		Note(TEXT("frame_count"), Count);
+		if (Count > 0)
+		{
+			double SumMs = 0.0;
+			for (const double Ms : FrameTimesMs) SumMs += Ms;
+			FrameTimesMs.Sort();
+			const double MeanMs = SumMs / Count;
+			const double P95Ms = FrameTimesMs[FMath::CeilToInt(Count * 0.95) - 1];
+			Note(TEXT("frame_us_mean"), FMath::RoundToInt(MeanMs * 1000.0));
+			Note(TEXT("frame_us_p95"), FMath::RoundToInt(P95Ms * 1000.0));
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY frame time over %d frames: mean %.3f ms, p95 %.3f ms"), Count, MeanMs, P95Ms);
+		}
+	}
 
 	const bool bOk = Failures.Num() == 0;
 	FString Json = FString::Printf(TEXT("{\"script\":\"%s\",\"ok\":%s,\"steps\":%d,\"shots\":%d,\"failures\":["),

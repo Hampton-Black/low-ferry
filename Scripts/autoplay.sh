@@ -1,7 +1,7 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane
 #   keys and deck exercise the real input bindings.
 # Output lands in Saved/AutoPlay/<script>/ (PNG files and result.json).
 # It renders off screen, so no window appears. Set LF_VISIBLE=1 to watch it.

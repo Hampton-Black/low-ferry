@@ -108,4 +108,16 @@ namespace LFTuning
 	inline constexpr float ShotAfterglowSeconds = 0.19f;
 	inline constexpr float RecoilSeconds = 0.25f;
 	inline constexpr float LowerToSpeakSeconds = 0.80f;
+	inline constexpr float DrawSeconds = 0.50f;
+	inline constexpr float HolsterSeconds = 1.20f;
+	inline constexpr float RaiseSeconds = 0.30f;
+	inline constexpr float RecockSeconds = 0.50f;
+	inline constexpr float EmptySeconds = 1.0f;
+	inline constexpr float AimLoopSeconds = 6.0f;
+	inline constexpr float PlayerSpeed = 420.0f;
+	inline constexpr float WalkSpeed = 165.0f;
+	inline constexpr float PivotSeconds = 0.64f;
+	inline constexpr float PivotDegrees = 38.0f;
+	inline constexpr float JogStartSpeed = 190.0f;
+	inline constexpr float JogFullSpeed = 350.0f;
 }

@@ -1,0 +1,91 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "LFHaldane.generated.h"
+
+class ALFPlayerCharacter;
+class UPoseableMeshComponent;
+class UStaticMeshComponent;
+struct FLFNightRecord;
+struct FReferenceSkeleton;
+
+/** Sampled parent-relative rotations. Only the pelvis translates. Travel belongs to the capsule. */
+struct FLFHaldaneMotion
+{
+	float Stride = 0;
+	TArray<FVector3f> Pelvis;
+	TArray<FQuat4f> Pose;
+	void Sample(float Phase, float Weight, TArray<FTransform>& Out) const;
+};
+
+/** The visible performance on the existing pawn. Nothing here can spend a round or change the view. */
+UCLASS()
+class ULFHaldane : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	bool Build(ALFPlayerCharacter& Player);
+	void Advance(float Seconds);
+	void Show(bool bSeen);
+	void Draw(bool bOut);
+	void Restart();
+	void Fire(const TArray<FVector>& Path, int32 Chamber);
+	void Speak();
+	void Empty();
+
+	bool InHand() const;
+	bool IsSeen() const;
+	FVector Bone(FName Name) const;
+	FVector Tip() const;
+
+private:
+	bool LoadMotion(const FReferenceSkeleton& Rig);
+	void Move(float Seconds);
+	void Perform(const FLFNightRecord& Night);
+	void SetCylinder(const FLFNightRecord& Night, float Cock);
+	void ToActor(int32 Index);
+
+	UPROPERTY()
+	TObjectPtr<ALFPlayerCharacter> Owner;
+	UPROPERTY()
+	TObjectPtr<UPoseableMeshComponent> Body;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Frame;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Cylinder;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Trigger;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Hammer;
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> Brass;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> LiveMesh;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> SpentMesh;
+
+	// Idle, eight walks, eight runs, the right-hand grip and two pivots.
+	FLFHaldaneMotion Motion[20];
+	TArray<int32> Parent;
+	TArray<FTransform> Local;
+	TArray<FTransform> Pose;
+	TArray<int32> Fingers;
+	TArray<int32> Twists;
+	int32 IndexFinger = 0, Thumb = 0;
+	int32 Upper = 0, Lower = 0, Hand = 0, Thigh = 0, Spine = 0, Neck = 0;
+	FTransform GunInLeather;
+	FVector Sight = FVector::ForwardVector;
+	FVector Committed = FVector::ForwardVector;
+	float Clock = 0, Step = 0, Travel = 0, Run = 0, Bearing = 0, Turn = 0;
+	double LastYaw = 0;
+	float FeetLag = 0, PivotAngle = 0, PivotTime = 1;
+	float DrawAlpha = 0, Raise = 0, Tremor = 0;
+	float SinceShot = 10, SinceCall = 10, SinceEmpty = 10;
+	int32 LastSlot = 0;
+	bool bDraw = false;
+	bool bProfile = false;
+	int32 Samples = 0;
+	double Cost = 0;
+};

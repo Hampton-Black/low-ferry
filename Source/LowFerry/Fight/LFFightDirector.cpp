@@ -54,7 +54,10 @@ namespace LFFightDirectorPrivate
 			return;
 		}
 		const FRotator Facing(0.0, Controller->GetControlRotation().Yaw, 0.0);
-		const FVector Shift = FRotationMatrix(Facing).GetUnitAxis(EAxis::Y) * 16.0 - FVector(0.0, 0.0, 24.0);
+		const ALFPlayerCharacter* Hero = Cast<ALFPlayerCharacter>(Controller->GetPawn());
+		const FVector Shift = Hero && Hero->IsHeroVisible() && Hero->IsWeaponInHand()
+			? Hero->WeaponTip() - Points[0]
+			: FRotationMatrix(Facing).GetUnitAxis(EAxis::Y) * 16.0 - FVector(0.0, 0.0, 24.0);
 		if (!bBent)
 		{
 			Points[0] += Shift;
@@ -872,6 +875,7 @@ void ALFFightDirector::HandleEvents()
 		case ELFFightEventType::Fired:
 		{
 			const bool bClassic = Sim.Settings().bClassic;
+			if (Player) Player->PlayShot(Event.Plan.Points, Event.Shot.Chamber);
 			TArray<FVector> Seen = Event.Plan.Points;
 			Dir::DrawFromTheGun(GetWorld(), Event.Plan.bBent, Seen);
 			AddTracer(Seen, Dir::TracerOurs, 5.0f, bClassic ? nullptr : &Event);
@@ -882,7 +886,7 @@ void ALFFightDirector::HandleEvents()
 
 			if (MuzzleFlash)
 			{
-				const FVector Muzzle = Seen.Num() > 0 ? (bClassic ? Event.Plan.Points[0] : Seen[0])
+				const FVector Muzzle = Seen.Num() > 0 ? (bClassic && (!Player || !Player->IsHeroVisible()) ? Event.Plan.Points[0] : Seen[0])
 					: (Player ? Player->GetMuzzleLocation() : GetActorLocation());
 				MuzzleFlash->SetWorldLocation(Muzzle);
 				MuzzleFlash->SetVisibility(true);
@@ -913,6 +917,7 @@ void ALFFightDirector::HandleEvents()
 		case ELFFightEventType::DryFire:
 		{
 			const bool bEmpty = Record && Record->LiveRounds() == 0;
+			if (Player && bEmpty) Player->PlayEmpty();
 			if (IsBannerFree() && !Event.bFlag)
 			{
 				Say(bEmpty ? TEXT("Empty.") : TEXT("No way round."), 2.0f, 0.6f);
@@ -948,6 +953,7 @@ void ALFFightDirector::HandleEvents()
 
 		case ELFFightEventType::Called:
 		{
+			if (Player) Player->PlayCall();
 			if (!Sim.Settings().bClassic)
 			{
 				LowerLeft = LFTuning::LowerToSpeakSeconds;

@@ -1,6 +1,8 @@
 #include "Dev/LFAutoPlaySubsystem.h"
 
+#include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
 #include "Game/LFGameMode.h"
@@ -3298,7 +3300,7 @@ namespace LFAutoPlayScriptsPrivate
 	 * him, measured against where the camera faces; then lets go and checks he stops.
 	 * Forward and Right are 1, 0 or -1.
 	 */
-	FLFAutoStep HoldMoveKey(const FKey& Key, const FString& KeyName, double Forward, double Right)
+	FLFAutoStep HoldMoveKey(const FKey& Key, const FString& KeyName, double Forward, double Right, bool bMeasured = false)
 	{
 		struct FState
 		{
@@ -3310,7 +3312,7 @@ namespace LFAutoPlayScriptsPrivate
 
 		FLFAutoStep Step;
 		Step.Name = TEXT("walk with ") + KeyName;
-		Step.Run = [State, Key, KeyName, Forward, Right](ULFAutoPlaySubsystem& Auto, double) -> bool
+		Step.Run = [State, Key, KeyName, Forward, Right, bMeasured](ULFAutoPlaySubsystem& Auto, double) -> bool
 		{
 			const ALFPlayerCharacter* Player = Auto.GetPlayer();
 			const ALFPlayerController* Controller = PC(Auto);
@@ -3324,6 +3326,7 @@ namespace LFAutoPlayScriptsPrivate
 			{
 				Auto.Check(!Controller->IsScreenTaken(), FString::Printf(TEXT("something has the screen, so %s cannot be tried for walking"), *KeyName));
 				State->From = Player->GetFeetLocation();
+				if (bMeasured) SendKey(Auto, EKeys::LeftControl, true);
 				State->Mark = Now;
 				State->Phase = 1;
 				SendKey(Auto, Key, true);
@@ -3340,7 +3343,12 @@ namespace LFAutoPlayScriptsPrivate
 				const FVector Wanted = (Facing.Vector() * Forward + FRotationMatrix(Facing).GetUnitAxis(EAxis::Y) * Right).GetSafeNormal2D();
 				const double Along = FVector::DotProduct(Moved.GetSafeNormal2D(), Wanted);
 				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key %s: moved %.0f cm, %.2f of it the way the key should go"), *KeyName, Moved.Size2D(), Along);
-				Auto.Check(Moved.Size2D() > 120.0, FString::Printf(TEXT("holding %s for 0.8 s moved the player only %.0f cm"), *KeyName, Moved.Size2D()));
+				if (bMeasured)
+				{
+					Auto.Check(FMath::IsNearlyEqual(Player->GetVelocity().Size2D(), double(LFTuning::WalkSpeed), 2.0), TEXT("Ctrl walk speed mismatch"));
+					SendKey(Auto, EKeys::LeftControl, false);
+				}
+				Auto.Check(Moved.Size2D() > (bMeasured ? 85.0 : 120.0), FString::Printf(TEXT("holding %s for 0.8 s moved the player only %.0f cm"), *KeyName, Moved.Size2D()));
 				Auto.Check(Moved.Size2D() <= 120.0 || Along > 0.9, FString::Printf(TEXT("holding %s moved the player the wrong way (%.2f along the way it should go, 1 is right)"), *KeyName, Along));
 				SendKey(Auto, Key, false);
 				State->Mark = Now;
@@ -3855,6 +3863,9 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(HoldMoveKey(EKeys::A, TEXT("A"), 0.0, -1.0));
 		Out.Add(HoldMoveKey(EKeys::D, TEXT("D"), 0.0, 1.0));
 
+		Out.Add(HoldMoveKey(EKeys::W, TEXT("Ctrl+W"), 1.0, 0.0, true));
+		Out.Add(HoldMoveKey(EKeys::S, TEXT("Ctrl+S"), -1.0, 0.0, true));
+
 		// Looking: the mouse, through the same door as the keys.
 		Out.Add(MoveMouse(EKeys::MouseX, TEXT("mouse to the right"), true));
 		Out.Add(MoveMouse(EKeys::MouseY, TEXT("mouse up"), false));
@@ -3984,6 +3995,172 @@ namespace LFAutoPlayScriptsPrivate
 		Snap(Out, TEXT("keys_done"));
 	}
 
+	/** Measure boot travel relative to the pawn. Sliding the capsule with a frozen pose must fail. */
+	FLFAutoStep WalkHaldane(const FString& Name, double Forward, double Right)
+	{
+		struct FStride
+		{
+			FVector Origin, Direction, FirstBoot;
+			double Travel = 0.0;
+			bool bStarted = false;
+		};
+		TSharedRef<FStride> Stride = MakeShared<FStride>();
+		FLFAutoStep Step;
+		Step.Name = TEXT("walk: ") + Name;
+		Step.Run = [Stride, Name, Forward, Right](ULFAutoPlaySubsystem& Auto, double Seconds)
+		{
+			ALFPlayerCharacter* Player = Auto.GetPlayer();
+			const FVector Boot = Player->GetActorTransform().InverseTransformPosition(Player->HeroBone(TEXT("foot_l")));
+			if (!Stride->bStarted)
+			{
+				Stride->bStarted = true;
+				Stride->Origin = Player->GetFeetLocation();
+				Stride->Direction = Player->GetActorForwardVector() * Forward + Player->GetActorRightVector() * Right;
+				Stride->FirstBoot = Boot;
+			}
+			Stride->Travel = FMath::Max(Stride->Travel, FVector::Dist(Boot, Stride->FirstBoot));
+			if (Seconds < 0.85)
+			{
+				Player->AddMovementInput(Stride->Direction, 0.55f, /*bForce*/ true);
+				return false;
+			}
+			Auto.Note(Name + TEXT("_boot_cm"), FMath::RoundToInt(Stride->Travel));
+			Auto.Check(Stride->Travel > 4.0, TEXT("left boot did not animate"));
+			Auto.Check(FVector::DotProduct(Player->GetFeetLocation() - Stride->Origin, Stride->Direction) > 45.0,
+				TEXT("player did not move in the intended direction"));
+			Auto.Shot(Name);
+			return true;
+		};
+		return Step;
+	}
+
+	void CheckHaldane(ULFAutoPlaySubsystem& Auto, bool bInHand)
+	{
+		const ALFPlayerCharacter* Player = Auto.GetPlayer();
+		const bool bVisible = !Player->IsFirstPerson();
+		Auto.Check(Player->HasHaldane(), TEXT("Haldane is missing"));
+		Auto.Check(Player->IsHeroVisible() == bVisible, TEXT("wrong hero visibility for this camera"));
+		Auto.Check(Player->IsWeaponInHand() == bInHand, bInHand ? TEXT("gun not drawn") : TEXT("gun not holstered"));
+		TInlineComponentArray<UStaticMeshComponent*> Parts(Player);
+		int32 VisibleGuns = 0, Live = 0, Spent = 0;
+		for (const UStaticMeshComponent* Part : Parts)
+		{
+			if (Part->IsVisible() && Part->GetStaticMesh())
+			{
+				const FName MeshName = Part->GetStaticMesh()->GetFName();
+				if (MeshName == TEXT("SM_Cartridge")) ++Live;
+				if (MeshName == TEXT("SM_Case")) ++Spent;
+			}
+			if (Part->IsVisible() && !Part->bHiddenInGame && !Part->bOwnerNoSee && Part->GetStaticMesh()
+				&& Part->GetStaticMesh()->GetFName() == TEXT("SM_Revolver"))
+			{
+				++VisibleGuns;
+			}
+		}
+		CheckEqual(Auto, Live, Rec(Auto).LiveRounds(), TEXT("visible cartridges"));
+		CheckEqual(Auto, Spent, Rec(Auto).RoundsFired(), TEXT("visible spent cases"));
+		CheckEqual(Auto, VisibleGuns, bVisible ? 1 : 0, TEXT("revolvers visible to the player"));
+	}
+
+	/** Put the inspection camera on his gun side. ShotFrom returns control to the pawn after the image. */
+	FLFAutoStep GunSide(const FString& Name)
+	{
+		return Do(TEXT("gun side: ") + Name, [Name](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			const FVector Look = Player->GetFeetLocation() + Player->GetActorForwardVector() * 28.0 + FVector(0, 0, 128);
+			Auto.ShotFrom(Name, Look + Player->GetActorRightVector() * 162.0, Look);
+		});
+	}
+
+	/** Start in town, then use the same setup as -LFDeck. Keep the normal fade, shot solver and surrender rules. */
+	void BuildHaldane(FSteps& Out)
+	{
+		Out.Add(FightCamera(false));
+		Arrive(Out);
+		Out.Add(Do(TEXT("check the standing figure"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			CheckHaldane(Auto, false);
+			const FVector Feet = Player->GetFeetLocation();
+			const double HeadHeight = Player->HeroBone(TEXT("head")).Z - Feet.Z;
+			Auto.Check(HeadHeight > 125.0 && HeadHeight < 210.0, TEXT("hero height or rig origin is wrong"));
+			Auto.ShotFrom(TEXT("idle"), Feet + Player->GetActorForwardVector() * 175.0 + Player->GetActorRightVector() * 135.0
+				+ FVector(0, 0, 112), Feet + FVector(0, 0, 95));
+		}));
+		Out.Add(WalkHaldane(TEXT("walk"), 1.0, 0.0));
+		Out.Add(Expect(TEXT("the player stops walking"), [](ULFAutoPlaySubsystem& Auto) { return Auto.GetPlayer()->GetVelocity().Size2D() < 2.0; }));
+		Snap(Out, TEXT("stop"));
+		Out.Add(WalkHaldane(TEXT("sidestep"), 0.0, 1.0));
+		Out.Add(Wait(TEXT("feet settle"), 0.4));
+		Out.Add(WalkHaldane(TEXT("backpedal"), -1.0, 0.0));
+		Out.Add(Wait(TEXT("feet settle"), 0.4));
+		Out.Add(Do(TEXT("go to the deck"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (!NeedNight(Auto)) return;
+			Rec(Auto).TakeJob();
+			for (int32 Index = 0; Index < LFManCount; ++Index) Rec(Auto).LearnSecret(LFManAt(Index));
+			GM(Auto)->StartFight();
+		}));
+		Out.Add(WaitFightOn());
+		Out.Add(TakeTheFight(false));
+		Out.Add(Wait(TEXT("reach for the grip"), 0.12));
+		Out.Add(GunSide(TEXT("draw")));
+		Out.Add(Expect(TEXT("the gun reaches his hand"), [](ULFAutoPlaySubsystem& Auto) { return Auto.GetPlayer()->IsWeaponInHand(); }));
+		Out.Add(Do(TEXT("hold still on the lamp"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (ALFFightDirector* Fight = Director(Auto)) Fight->ScriptHold(true, false);
+		}));
+		Out.Add(Wait(TEXT("extend the arm"), 0.65));
+		Out.Add(Do(TEXT("check aim and grip"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			const FVector Wrist = Player->HeroBone(TEXT("hand_r"));
+			const double Barrel = FVector::Dist(Player->WeaponTip(), Wrist);
+			Auto.Note(TEXT("wrist_to_muzzle_cm"), FMath::RoundToInt(Barrel));
+			Auto.Check(Barrel > 8.0 && Barrel < 60.0, TEXT("muzzle is not in reach of his right hand"));
+			Auto.Check(Wrist.Z - Player->GetFeetLocation().Z > 100.0 && FVector::DotProduct(
+				Player->WeaponTip() - Wrist, Player->GetActorForwardVector()) > 5.0, TEXT("revolver not raised and pointing forward"));
+			Auto.Check(Director(Auto) && Director(Auto)->GetSim().Player().bStill, TEXT("did not hold still"));
+			Auto.Shot(TEXT("aim_shoulder"));
+		}));
+		Out.Add(GunSide(TEXT("aim_side")));
+		Out.Add(FightCamera(true));
+		Snap(Out, TEXT("aim_first"));
+		Out.Add(Do(TEXT("first person visibility"), [](ULFAutoPlaySubsystem& Auto) { CheckHaldane(Auto, true); }));
+		Out.Add(FightCamera(false));
+		Out.Add(ShootLamp(FString()));
+		Out.Add(GunSide(TEXT("recoil")));
+		Out.Add(Do(TEXT("check warning shot"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, true);
+			Auto.Check(Rec(Auto).bLampOut && Rec(Auto).RoundsFired() == 1, TEXT("lamp did not fall to a single round"));
+		}));
+		Out.Add(CallMan(ELFMan::Teague));
+		Out.Add(Wait(TEXT("lower for the call"), 0.12));
+		Out.Add(GunSide(TEXT("call")));
+		Out.Add(Do(TEXT("check surrender"), [](ULFAutoPlaySubsystem& Auto) { CheckFate(Auto, ELFMan::Teague, ELFManFate::BackedDown); }));
+		Out.Add(FightCamera(true));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Marrow));
+		Out.Add(ShootWinch(FString()));
+		Out.Add(FightCamera(false));
+		Out.Add(CallMan(ELFMan::Reese));
+		Out.Add(WaitFightWon());
+		Out.Add(LeaveTheFight());
+		Out.Add(Wait(TEXT("return to the belt"), 0.24));
+		Out.Add(GunSide(TEXT("holster")));
+		Out.Add(Wait(TEXT("hand clears the grip"), 1.0));
+		Out.Add(Do(TEXT("check aftermath"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckHaldane(Auto, false);
+			CheckEqual(Auto, Rec(Auto).MenDead(), 0, TEXT("men dead"));
+			CheckEqual(Auto, Rec(Auto).LiveRounds(), 3, TEXT("remaining rounds"));
+			Auto.Shot(TEXT("holstered"));
+		}));
+	}
+
 	/** Quick rehearsal using the playable pawn, actual inputs and both camera positions. */
 	void BuildDeck(FSteps& Out)
 	{
@@ -4005,6 +4182,7 @@ namespace LFAutoPlayScriptsPrivate
 				const FLFHudModel& Screen = PC(Auto)->Hud();
 				return Screen.bAssistedShot && Screen.bDisarm && Screen.bWarning && !Screen.bLethal;
 			}));
+			if (!bFirst) Out.Add(Wait(TEXT("let the revolver clear the holster"), 0.75));
 			Snap(Out, bFirst ? TEXT("bank_first") : TEXT("bank_shoulder"));
 			if (!bFirst) LetGoOfStill(Out, EKeys::Q, TEXT("Q"));
 		}
@@ -4022,6 +4200,11 @@ namespace LFAutoPlayScriptsPrivate
 
 bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 {
+	if (ScriptName == TEXT("haldane"))
+	{
+		LFAutoPlayScriptsPrivate::BuildHaldane(Out);
+		return true;
+	}
 	if (ScriptName == TEXT("deck"))
 	{
 		LFAutoPlayScriptsPrivate::BuildDeck(Out);

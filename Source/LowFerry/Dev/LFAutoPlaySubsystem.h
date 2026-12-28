@@ -79,6 +79,11 @@ private:
 	/** The notes for result.json: keys and their values, side by side. */
 	TArray<FString> NoteKeys;
 	TArray<int32> NoteValues;
+	/** -LFProfile measures real time between playable frames after startup. */
+	bool bProfile = false;
+	int32 WarmupFramesLeft = 30;
+	double LastProfileTick = 0.0;
+	TArray<double> FrameTimesMs;
 	FString ScriptName;
 	FString PendingShot;
 	FString DeferredShot;

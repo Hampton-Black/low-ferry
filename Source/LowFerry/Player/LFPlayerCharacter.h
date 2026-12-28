@@ -5,6 +5,7 @@
 #include "LFPlayerCharacter.generated.h"
 
 class UCameraComponent;
+class ULFHaldane;
 class USpringArmComponent;
 class UInputAction;
 class UInputMappingContext;
@@ -63,7 +64,16 @@ public:
 	/** Pulls the trigger: the next ReadFightKeys reports a fire press. Ignored while something else has the screen. */
 	void PressFire();
 
-	/** Shows or hides the revolver in his hand. */
+	bool HasHaldane() const { return Haldane != nullptr; }
+	bool IsHeroVisible() const;
+	bool IsWeaponInHand() const;
+	FVector HeroBone(FName Name) const;
+	FVector WeaponTip() const;
+	void PlayShot(const TArray<FVector>& Path, int32 Chamber);
+	void PlayCall();
+	void PlayEmpty();
+
+	/** Draw from the right hip or guide the revolver home. */
 	void SetGunDrawn(bool bDrawn);
 	/** Drives the visible revolver only. The control rotation and rules muzzle stay fixed. */
 	void SetGunPose(float Recoil, float Lower);
@@ -96,6 +106,9 @@ private:
 	TObjectPtr<UInputMappingContext> MappingContext;
 	UPROPERTY()
 	TArray<TObjectPtr<UInputAction>> Actions;
+
+	UPROPERTY()
+	TObjectPtr<ULFHaldane> Haldane;
 
 	/** The blocky body, hidden from the player's own first-person view. */
 	UPROPERTY()

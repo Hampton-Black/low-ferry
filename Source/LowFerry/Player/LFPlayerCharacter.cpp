@@ -20,6 +20,8 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "Player/LFPlayerController.h"
+#include "Player/LFHaldane.h"
+#include "Misc/CommandLine.h"
 #include "Rules/LFDeckLayout.h"
 #include "Rules/LFTuning.h"
 #include "Story/LFStory.h"
@@ -110,7 +112,7 @@ ALFPlayerCharacter::ALFPlayerCharacter()
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationRoll = false;
 	GetCharacterMovement()->bOrientRotationToMovement = false;
-	GetCharacterMovement()->MaxWalkSpeed = 420.0f;
+	GetCharacterMovement()->MaxWalkSpeed = LFTuning::PlayerSpeed;
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.0f;
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
@@ -134,7 +136,16 @@ void ALFPlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
-	BuildFigure();
+	if (!FParse::Param(FCommandLine::Get(), TEXT("LFGrey")))
+	{
+		Haldane = NewObject<ULFHaldane>(this);
+		if (!Haldane->Build(*this))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Haldane asset set missing or incompatible. Using the grey figure."));
+			Haldane = nullptr;
+		}
+	}
+	if (!Haldane) BuildFigure();
 	// The camera chosen with V on an earlier night carries over.
 	const UGameInstance* GameInstance = GetGameInstance();
 	if (const ULFSessionSubsystem* Session = GameInstance ? GameInstance->GetSubsystem<ULFSessionSubsystem>() : nullptr)
@@ -149,6 +160,7 @@ void ALFPlayerCharacter::BeginPlay()
 void ALFPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (Haldane) Haldane->Advance(GetWorld()->DeltaRealTimeSeconds);
 
 	namespace Local = LFPlayerCharacterPrivate;
 
@@ -226,6 +238,7 @@ void ALFPlayerCharacter::SetFirstPerson(bool bInFirstPerson)
 void ALFPlayerCharacter::ApplyFigureSeen()
 {
 	const bool bHideFromSelf = bFirstPerson || bCameraClose;
+	if (Haldane) Haldane->Show(!bHideFromSelf);
 	for (UStaticMeshComponent* Part : FigureParts)
 	{
 		if (Part)
@@ -284,6 +297,26 @@ FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
 	return Out;
 }
 
+bool ALFPlayerCharacter::IsHeroVisible() const { return Haldane && Haldane->IsSeen(); }
+bool ALFPlayerCharacter::IsWeaponInHand() const { return Haldane && Haldane->InHand(); }
+FVector ALFPlayerCharacter::HeroBone(FName Name) const { return Haldane ? Haldane->Bone(Name) : GetActorLocation(); }
+FVector ALFPlayerCharacter::WeaponTip() const { return Haldane ? Haldane->Tip() : GetMuzzleLocation(); }
+
+void ALFPlayerCharacter::PlayShot(const TArray<FVector>& Path, int32 Chamber)
+{
+	if (Haldane) Haldane->Fire(Path, Chamber);
+}
+
+void ALFPlayerCharacter::PlayCall()
+{
+	if (Haldane) Haldane->Speak();
+}
+
+void ALFPlayerCharacter::PlayEmpty()
+{
+	if (Haldane) Haldane->Empty();
+}
+
 void ALFPlayerCharacter::SetGunPose(float Recoil, float Lower)
 {
 	if (GunPart)
@@ -297,6 +330,7 @@ void ALFPlayerCharacter::SetGunPose(float Recoil, float Lower)
 
 void ALFPlayerCharacter::SetGunDrawn(bool bDrawn)
 {
+	if (Haldane) Haldane->Draw(bDrawn);
 	SetGunPose(0.0f, 0.0f);
 	if (GunPart)
 	{
@@ -317,6 +351,7 @@ void ALFPlayerCharacter::PlaceAt(const FVector& Feet, double YawDegrees)
 	{
 		MyController->SetControlRotation(Facing);
 	}
+	if (Haldane) Haldane->Restart();
 }
 
 UInputAction* ALFPlayerCharacter::MakeAction(const TCHAR* Name, bool bAxis2D, bool bAxisBool)
@@ -443,7 +478,13 @@ void ALFPlayerCharacter::OnMove(const FInputActionValue& Value)
 		return;
 	}
 
-	const FVector2D Axis = Value.Get<FVector2D>();
+	FVector2D Axis = Value.Get<FVector2D>();
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	if (PC && PC->IsInputKeyDown(EKeys::LeftControl))
+	{
+		// A deliberate walk works on diagonals too. Shift still belongs to the bend.
+		Axis = Axis.GetSafeNormal() * (LFTuning::WalkSpeed / LFTuning::PlayerSpeed);
+	}
 	const FRotator Yaw(0.0, GetControlRotation().Yaw, 0.0);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Axis.X);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Axis.Y);
