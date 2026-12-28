@@ -1,0 +1,54 @@
+# Working on Low Ferry
+
+A small Unreal Engine 5.9 demo: one night in a stranded ferry town, five rounds, and a town that forgets whoever you kill. C++ only, no project assets. The design is [docs/specs/2026-12-27-low-ferry-demo.md](docs/specs/2026-12-27-low-ferry-demo.md); its last section, "Settled after the design check", wins over earlier ones.
+
+## Commands
+
+Run these from the project root. They need Unreal 5.9 at `/Users/Shared/Epic Games/UE_5.9` (or set `UE_ROOT`).
+
+| To | Run | It prints |
+| - | - | - |
+| Build | `Scripts/build.sh` | `BUILD OK` or the first errors |
+| Run the unit tests (no window) | `Scripts/test.sh` | `TESTS OK: N passed, 0 failed` or the failures |
+| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `night-kill`, `night-bounce`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
+| Play it yourself | `Scripts/play.sh` | a game window |
+
+Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever happened.
+
+## Where things live
+
+| Folder | What is in it | May it touch the game world? |
+| - | - | - |
+| `Source/LowFerry/Rules` | The night's record, the shot solver, the deck as a table of shapes, the whole gunfight, the rules of the phone call | No. Unreal Core types only. |
+| `Source/LowFerry/Story` | Every written word, as functions of the night's record | No. |
+| `Source/LowFerry/World` | The town, built from engine shapes when the level loads | Yes |
+| `Source/LowFerry/Fight` | Puts the fight rules on screen | Yes |
+| `Source/LowFerry/UI` | The screen, in Slate | Yes |
+| `Source/LowFerry/Operator` | Venice AI over HTTP, and the call on screen | Yes |
+| `Source/LowFerry/Game`, `Player` | The beats of the night, the controller, Haldane | Yes |
+| `Source/LowFerry/Dev` | The runner that plays the game by itself | Yes |
+| `Source/LowFerry/Tests` | Unit tests for `Rules`, `Story` and the Venice bytes | No |
+
+## Rules of the house
+
+- **One record.** `FLFNightRecord` is the only place a fact about the night lives. Everything else reads it. If the town and the phone could ever disagree, that is a bug in this rule, not in the town.
+- **Rules own the facts; the AI only speaks from them.** The Operator's move is checked, her line is checked, and nothing she or the player says can bring anyone back. Only a cartridge does.
+- **The town never names a forgotten man.** `LowFerry.Story.Forgetting` searches every line for every ending. Keep it passing when you touch any text.
+- **Original setting.** No name, place or line from any published book.
+- **Numbers live in `Rules/LFTuning.h`.** Nowhere else.
+- **No timers, no time dilation.** Count real seconds in `Tick`. The slow-motion is the men's clocks inside `FLFFightSim`.
+- **No project assets.** Engine basic shapes, Slate, world text. If that changes, it is a decision for the owner.
+- **The Venice key** comes from the environment or `.env`. Never log it, print it, commit it or put it on a command line.
+
+## Traps on this Mac
+
+- Build with the script. It passes `-NoHotReload` (another Unreal editor is often open; without the flag the game loads a stale module) and throttles the compile.
+- Never stop Unreal with `pkill` or `killall`: the owner's own editor may be running. Stop only a process you started, by its id.
+- One heavy Unreal process at a time. The machine has 18 GB.
+- The build merges `.cpp` files, so two files' private helpers can collide. Put file-local helpers in a namespace named after the file.
+- The game starts on the engine's own empty map, `/Engine/Maps/Entry`. Never save that map from the editor.
+- Logs go where `-abslog` says (the scripts put them in `Saved/Logs`), not where Unreal's documentation says.
+
+## Writing
+
+Commit subjects are plain sentence case with no prefix. Comments say what a thing is for. Specs go in `docs/specs/YYYY-MM-DD-name.md`.
