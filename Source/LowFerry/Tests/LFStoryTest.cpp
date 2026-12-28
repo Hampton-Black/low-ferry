@@ -243,6 +243,42 @@ namespace LFStoryTestPrivate
 		return bOk;
 	}
 
+	/**
+	 * Picks the phone up and marks the offer as made, which is what the call does before a
+	 * trade or "keep your rounds" can be chosen.
+	 */
+	bool PickUpToTheOffer(FLFNightRecord& Record)
+	{
+		if (!Record.PickUpPhone())
+		{
+			return false;
+		}
+		Record.bOfferMade = true;
+		return true;
+	}
+
+	bool HasLineContaining(const TArray<FString>& Lines, const TCHAR* Wanted)
+	{
+		for (const FString& Line : Lines)
+		{
+			if (Line.Contains(Wanted, ESearchCase::CaseSensitive))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** One line of the call said by the Operator, written or generated. */
+	FLFCallLine OperatorCallLine(const FString& Text, bool bFromAI)
+	{
+		FLFCallLine Line;
+		Line.Speaker = ELFCallSpeaker::Operator;
+		Line.Text = Text;
+		Line.bFromAI = bFromAI;
+		return Line;
+	}
+
 	/** Searches everything the town can show for the words that would give a forgotten man away. */
 	struct FLFStoryForgettingSearch
 	{
@@ -282,6 +318,19 @@ namespace LFStoryTestPrivate
 			if (bAnyoneForgotten)
 			{
 				++StatesWithSomeoneForgotten;
+
+				// Pointing at the gap without a forbidden word is still remarking on it.
+				const TCHAR* const Pointers[] = { TEXT("that name"), TEXT("only ever been me") };
+				for (const TCHAR* Pointer : Pointers)
+				{
+					for (const FString& Line : Town)
+					{
+						if (Line.Contains(Pointer, ESearchCase::IgnoreCase))
+						{
+							Violations.AddUnique(FString::Printf(TEXT("%s: the town points at the gap with \"%s\": %s"), *Where, Pointer, *Line));
+						}
+					}
+				}
 			}
 
 			const FString Sign = LFStory::WorldText(ELFReadable::PopulationSign, Record);
@@ -306,6 +355,7 @@ namespace LFStoryTestPrivate
 		Out.Add(LFStory::OperatorOffer(Record));
 		Out.Add(LFStory::OperatorNoRounds(Record));
 		Out.Add(LFStory::OperatorStillHere());
+		Out.Add(LFStory::OperatorStillHereNoPrice());
 		Out.Add(LFStory::OperatorTakeYourTime());
 		for (int32 Who = 0; Who <= static_cast<int32>(ELFReturned::OtherLine); ++Who)
 		{
@@ -408,7 +458,7 @@ bool FLFStoryForgettingTest::RunTest(const FString& Parameters)
 			// The rounds are kept.
 			{
 				FLFNightRecord Kept = Fought;
-				TestTrue(TEXT("the phone can be picked up"), Kept.PickUpPhone());
+				TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Kept));
 				Search.Check(Kept, Night + TEXT(", on the phone"));
 				TestTrue(TEXT("the rounds can be kept"), Kept.KeepRounds());
 				Search.Check(Kept, Night + TEXT(", rounds kept"));
@@ -421,7 +471,7 @@ bool FLFStoryForgettingTest::RunTest(const FString& Parameters)
 			for (const ELFReturned Who : Options)
 			{
 				FLFNightRecord Traded = Fought;
-				TestTrue(TEXT("the phone can be picked up"), Traded.PickUpPhone());
+				TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Traded));
 				TestTrue(FString::Printf(TEXT("\"%s\": a cartridge buys %s"), *Night, *LFStory::TradeOptionLabel(Who)), Traded.Trade(Who));
 				Search.Check(Traded, Night + TEXT(", traded for ") + LFStory::TradeOptionLabel(Who));
 				++CallEndings;
@@ -472,6 +522,27 @@ bool FLFStoryForgettingTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("\"Teague's\" counts as \"Teague\""), T::ContainsWholeWord(TEXT("That is TEAGUE'S coat."), TEXT("Teague")));
 	}
 
+	// The search reads the prompts, the fight's own lines and every fixed screen line, not only speech.
+	{
+		FLFNightRecord Gone;
+		TestTrue(TEXT("a night with only Odell Pike dead can be played"), T::FightToOne(Gone, ELFMan::Pike, ELFManFate::Dead));
+		TArray<FString> Town;
+		LFStory::AllTownText(Gone, Town);
+		for (int32 LineIndex = 0; LineIndex < LFScreenLineCount; ++LineIndex)
+		{
+			const FString Fixed = LFStory::ScreenLine(static_cast<ELFScreenLine>(LineIndex));
+			TestTrue(FString::Printf(TEXT("the search reads the screen line \"%s\""), *Fixed), T::HasLine(Town, *Fixed));
+		}
+		TestTrue(TEXT("the search reads a townsperson's prompt"), T::HasLine(Town, TEXT("Talk to Hester Pike")));
+		TestTrue(TEXT("the search reads a living man's prompt"), T::HasLine(Town, TEXT("Talk to Wick Marrow")));
+		TestTrue(TEXT("the search reads the line for a man backing down"), T::HasLine(Town, TEXT("Wick Marrow drops his gun and walks.")));
+		TestTrue(TEXT("the search reads the line for a man disarmed"), T::HasLine(Town, TEXT("The gun is out of Wick's hand.")));
+		TestTrue(TEXT("the search reads the line for a secret learned"), T::HasLine(Town, TEXT("You know something about Wick now.")));
+		TestTrue(TEXT("the search reads the well"), T::HasLineContaining(Town, TEXT("The town well.")));
+		TestTrue(TEXT("the search reads the ticket hut"), T::HasLineContaining(Town, TEXT("ticket hut")));
+		TestFalse(TEXT("the search leaves the machines out: they are not in town"), T::HasLineContaining(Town, TEXT("The machine is")));
+	}
+
 	return true;
 }
 
@@ -499,6 +570,8 @@ bool FLFStoryBrayTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the job is the well"), T::ContainsWholeWord(Said, TEXT("well")));
 		TestTrue(TEXT("he comes at dark"), T::ContainsWholeWord(Said, TEXT("dark")));
 		TestTrue(TEXT("he comes with three hired men"), Said.Contains(TEXT("three hired men"), ESearchCase::CaseSensitive));
+		TestTrue(TEXT("Bray sent for Haldane by wire"), Said.Contains(TEXT("the gun I wired for"), ESearchCase::CaseSensitive));
+		TestTrue(TEXT("Ines agrees he was wired for"), T::Joined(LFStory::Talk(ELFTownsperson::Ines, Record).Lines).Contains(TEXT("wired for"), ESearchCase::CaseSensitive));
 		for (const FLFSpeech& Speech : Job.Lines)
 		{
 			TestEqualSensitive(TEXT("Bray's lines are spoken by Captain Bray"), Speech.Speaker, FString(TEXT("Captain Bray")));
@@ -542,6 +615,7 @@ bool FLFStoryBrayTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("after the fight Bray does not ask if you are ready"), After.bOffersReady);
 		TestFalse(TEXT("after the fight Bray gives no secret"), After.bGivesSecret);
 		TestTrue(TEXT("with Teague alive Bray still has a brother"), T::ContainsWholeWord(SaidWhenHere, TEXT("brother")));
+		TestTrue(TEXT("with Teague alive Bray says he is behind her bar, where he stands"), SaidWhenHere.Contains(TEXT("behind my bar"), ESearchCase::CaseSensitive));
 	}
 	{
 		FLFNightRecord Gone;
@@ -553,14 +627,17 @@ bool FLFStoryBrayTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("with Teague forgotten Bray does not ask if you are ready"), After.bOffersReady);
 		TestFalse(TEXT("with Teague forgotten Bray never had a brother"), T::ContainsWholeWord(SaidWhenForgotten, TEXT("brother")));
 		TestTrue(TEXT("with Teague forgotten Nat is still at the bar"), T::ContainsWholeWord(SaidWhenForgotten, TEXT("Nat")));
+		TestFalse(TEXT("with Teague forgotten Bray does not remark on being alone"), SaidWhenForgotten.Contains(TEXT("only ever"), ESearchCase::IgnoreCase));
+		TestFalse(TEXT("with Teague forgotten Bray still knows who came up her gangway"), SaidWhenForgotten.Contains(TEXT("Whoever"), ESearchCase::IgnoreCase));
 
 		const FString NatSays = T::Joined(LFStory::Talk(ELFTownsperson::Nat, Gone).Lines);
 		TestTrue(TEXT("with Teague forgotten Nat is waiting to be collected"), NatSays.Contains(TEXT("waiting to be collected"), ESearchCase::CaseSensitive));
 
-		TestTrue(TEXT("the phone can be picked up"), Gone.PickUpPhone());
+		TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Gone));
 		TestTrue(TEXT("Teague can be bought back"), Gone.Trade(ELFReturned::Teague));
 		SaidWhenReturned = T::Joined(LFStory::Talk(ELFTownsperson::Bray, Gone).Lines);
 		TestTrue(TEXT("with Teague returned Bray has a brother again"), T::ContainsWholeWord(SaidWhenReturned, TEXT("brother")));
+		TestTrue(TEXT("with Teague returned Bray says he is behind the bar, where he stands"), SaidWhenReturned.Contains(TEXT("behind the bar"), ESearchCase::CaseSensitive));
 	}
 	{
 		FLFNightRecord AllGone;
@@ -736,7 +813,7 @@ bool FLFStoryTalkToManTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("%s is forgotten once dead"), Name), Record.IsForgotten(Man));
 			TestEqual(FString::Printf(TEXT("%s has nothing to say while forgotten"), Name), LFStory::TalkToMan(Man, Record).Num(), 0);
 
-			TestTrue(TEXT("the phone can be picked up"), Record.PickUpPhone());
+			TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Record));
 			TestEqual(FString::Printf(TEXT("%s has nothing to say while the call is going on"), Name), LFStory::TalkToMan(Man, Record).Num(), 0);
 			TestTrue(FString::Printf(TEXT("%s can be bought back"), Name), Record.Trade(LFReturnedFor(Man)));
 
@@ -857,7 +934,7 @@ bool FLFStoryNamesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("a live round has no name"), LFStory::CasingName(2, Record).IsEmpty());
 		TestTrue(TEXT("the sixth chamber has no name"), LFStory::CasingName(LFChamberCount - 1, Record).IsEmpty());
 
-		TestTrue(TEXT("the phone can be picked up"), Record.PickUpPhone());
+		TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Record));
 		TestTrue(TEXT("Odell can be bought back"), Record.Trade(ELFReturned::Pike));
 		TestTrue(TEXT("a returned man's casing loses its name"), LFStory::CasingName(1, Record).IsEmpty());
 	}
@@ -921,7 +998,7 @@ bool FLFStoryReadablesTest::RunTest(const FString& Parameters)
 		T::Joined(LFStory::Read(ELFReadable::PopulationSign, AllDead)).Contains(FString::Printf(TEXT("POP. %d"), LFTuning::StartingPopulation - LFManCount), ESearchCase::CaseSensitive));
 	{
 		FLFNightRecord Home = AllHere;
-		TestTrue(TEXT("the phone can be picked up"), Home.PickUpPhone());
+		TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Home));
 		TestTrue(TEXT("the other line can be taken"), Home.Trade(ELFReturned::OtherLine));
 		TestEqualSensitive(TEXT("the sign reads one higher with the other line taken"), LFStory::WorldText(ELFReadable::PopulationSign, Home),
 			FString::Printf(TEXT("LOW FERRY\nPOP. %d"), LFTuning::StartingPopulation + 1));
@@ -1016,7 +1093,7 @@ bool FLFStoryReadablesTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("a dead man's machine holds %s"), *Item), Dead.Contains(*Item, ESearchCase::CaseSensitive));
 
 		FLFNightRecord Bought = AllDead;
-		TestTrue(TEXT("the phone can be picked up"), Bought.PickUpPhone());
+		TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Bought));
 		TestTrue(TEXT("a dead man can be bought back"), Bought.Trade(LFReturnedFor(Man)));
 		const FString Back = T::Joined(LFStory::Read(Machines[Index], Bought));
 		TestTrue(TEXT("a returned man's machine has stopped"), T::ContainsWholeWord(Back, TEXT("stopped")));
@@ -1030,16 +1107,104 @@ bool FLFStoryReadablesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the arrival line has the empty chamber with no casing"), LFStory::ScreenLine(ELFScreenLine::Arrival).Contains(TEXT("no casing"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("the arrival line cannot remember who it was for"), LFStory::ScreenLine(ELFScreenLine::Arrival).Contains(TEXT("can't remember who it was for"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("the arrival line names E and V"), LFStory::ScreenLine(ELFScreenLine::Arrival).Contains(TEXT("E to talk or look"), ESearchCase::CaseSensitive) && LFStory::ScreenLine(ELFScreenLine::Arrival).Contains(TEXT("V to change camera"), ESearchCase::CaseSensitive));
-	TestTrue(TEXT("going still is on Right Mouse"), LFStory::ScreenLine(ELFScreenLine::FightHowToStill).Contains(TEXT("hold Right Mouse to go still"), ESearchCase::CaseSensitive));
-	TestTrue(TEXT("firing is on Left Mouse"), LFStory::ScreenLine(ELFScreenLine::FightHowToFire).Contains(TEXT("Left Mouse to fire"), ESearchCase::CaseSensitive));
+	TestTrue(TEXT("going still is on Right Mouse or Q"), LFStory::ScreenLine(ELFScreenLine::FightHowToStill).Contains(TEXT("hold Right Mouse or Q to go still"), ESearchCase::CaseSensitive));
+	TestTrue(TEXT("firing is on Left Mouse or Space"), LFStory::ScreenLine(ELFScreenLine::FightHowToFire).Contains(TEXT("Left Mouse or Space to fire"), ESearchCase::CaseSensitive));
+	TestTrue(TEXT("the hint says a man has to be rattled to be called out, and what rattles him"),
+		LFStory::ScreenLine(ELFScreenLine::FightHowToFire).Contains(TEXT("F to call out a rattled man: the lamp or the winch rattles them."), ESearchCase::CaseSensitive));
+	TestFalse(TEXT("the hint shown while not still does not tell you to fire"), LFStory::ScreenLine(ELFScreenLine::FightHowToStill).Contains(TEXT("to fire"), ESearchCase::IgnoreCase));
+	TestEqualSensitive(TEXT("a call at a man who is not rattled gets a line"), LFStory::ScreenLine(ELFScreenLine::FightCallNotRattled), FString(TEXT("He hears it and holds. He isn't rattled.")));
+	TestEqualSensitive(TEXT("the reason beside the call key: not rattled"), LFStory::ScreenLine(ELFScreenLine::CallHintNotRattled), FString(TEXT("not rattled")));
+	TestEqualSensitive(TEXT("the reason beside the call key: not known"), LFStory::ScreenLine(ELFScreenLine::CallHintNotKnown), FString(TEXT("you don't know him")));
+	TestEqualSensitive(TEXT("the lamp going out has a line"), LFStory::ScreenLine(ELFScreenLine::LampOut), FString(TEXT("The lamp is out.")));
+	TestEqualSensitive(TEXT("a dead phone has a line"), LFStory::ScreenLine(ELFScreenLine::LineDead), FString(TEXT("The line is dead.")));
+	TestTrue(TEXT("walking off the edge turns you back for the lights"), LFStory::ScreenLine(ELFScreenLine::WalkedOffTheEdge).Contains(TEXT("the lights of town"), ESearchCase::CaseSensitive));
+	{
+		// The hit that puts you down is one more than can be survived, whatever the tuning says.
+		const TCHAR* const Ordinals[] = { TEXT("first"), TEXT("second"), TEXT("third"), TEXT("fourth"), TEXT("fifth"), TEXT("sixth") };
+		const int32 Fatal = LFTuning::HitsSurvived + 1;
+		if (Fatal >= 1 && Fatal <= 6)
+		{
+			TestTrue(TEXT("the restart line counts the hit from the tuning"),
+				LFStory::ScreenLine(ELFScreenLine::FightRestartHit).StartsWith(FString::Printf(TEXT("The %s one puts you down."), Ordinals[Fatal - 1]), ESearchCase::CaseSensitive));
+		}
+	}
 	TestTrue(TEXT("bending is on Shift"), LFStory::ScreenLine(ELFScreenLine::FightHowToFire).Contains(TEXT("Hold Shift to bend"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("calling out is on F"), LFStory::ScreenLine(ELFScreenLine::FightHowToFire).Contains(TEXT("F to call out"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("a telephone is ringing somewhere up the street"), LFStory::ScreenLine(ELFScreenLine::PhoneRinging).Contains(TEXT("telephone is ringing somewhere up the street"), ESearchCase::CaseSensitive));
 	TestEqualSensitive(TEXT("the card's first answer"), LFStory::ScreenLine(ELFScreenLine::CardStepThrough), FString(TEXT("Step through")));
 	TestEqualSensitive(TEXT("the card's second answer"), LFStory::ScreenLine(ELFScreenLine::CardNotYet), FString(TEXT("Not yet")));
-	for (int32 Line = 0; Line <= static_cast<int32>(ELFScreenLine::CardNotYet); ++Line)
+	for (int32 Line = 0; Line < LFScreenLineCount; ++Line)
 	{
 		TestFalse(TEXT("every screen line has words"), LFStory::ScreenLine(static_cast<ELFScreenLine>(Line)).IsEmpty());
+	}
+
+	return true;
+}
+
+// --- Prompts and lines that name a man -----------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFStoryNamedLinesTest, "LowFerry.Story.NamedLines",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FLFStoryNamedLinesTest::RunTest(const FString& Parameters)
+{
+	namespace T = LFStoryTestPrivate;
+
+	TestEqualSensitive(TEXT("the prompt on the Captain"), LFStory::TalkPrompt(ELFTownsperson::Bray), FString(TEXT("Talk to Captain Bray")));
+	TestEqualSensitive(TEXT("the prompt on Tobiah"), LFStory::TalkPrompt(ELFTownsperson::Tobiah), FString(TEXT("Talk to Tobiah")));
+
+	// While the town knows him, each line names him the way the screen always has.
+	{
+		FLFNightRecord Record;
+		TestTrue(TEXT("the deck can be reached"), T::GoToTheDeck(Record, true));
+		TestEqualSensitive(TEXT("a secret learned"), LFStory::SecretLearnedLine(ELFMan::Pike, Record), FString(TEXT("You know something about Odell now.")));
+		TestEqualSensitive(TEXT("a man backing down"), LFStory::ManBacksDownLine(ELFMan::Pike, Record), FString(TEXT("Odell Pike drops his gun and walks.")));
+		TestEqualSensitive(TEXT("a man disarmed"), LFStory::ManDisarmedLine(ELFMan::Pike, Record), FString(TEXT("The gun is out of Odell's hand.")));
+		TestEqualSensitive(TEXT("the prompt on a man"), LFStory::TalkToManPrompt(ELFMan::Reese, Record), FString(TEXT("Talk to Jubal Reese")));
+		TestEqualSensitive(TEXT("Teague backing down"), LFStory::ManBacksDownLine(ELFMan::Teague, Record), FString(TEXT("Teague drops his gun and walks.")));
+	}
+
+	// While he is forgotten none of them names him, and each still has words.
+	{
+		FLFNightRecord AllDead;
+		TestTrue(TEXT("a night with all four dead can be played"), T::FightToAll(AllDead, ELFManFate::Dead));
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			const ELFMan Man = LFManAt(Index);
+			const FString Lines[4] =
+			{
+				LFStory::TalkToManPrompt(Man, AllDead), LFStory::SecretLearnedLine(Man, AllDead),
+				LFStory::ManBacksDownLine(Man, AllDead), LFStory::ManDisarmedLine(Man, AllDead)
+			};
+			const TArray<FString> Forbidden = LFStory::ForbiddenWhenForgotten(Man);
+			for (const FString& Line : Lines)
+			{
+				TestFalse(FString::Printf(TEXT("%s, forgotten, still has a line"), LFStory::ManName(Man)), Line.IsEmpty());
+				for (const FString& Word : Forbidden)
+				{
+					TestFalse(FString::Printf(TEXT("\"%s\" does not say \"%s\" while he is forgotten"), *Line, *Word), T::ContainsWholeWord(Line, Word));
+				}
+			}
+		}
+		TestEqualSensitive(TEXT("a forgotten man's prompt is bare"), LFStory::TalkToManPrompt(ELFMan::Marrow, AllDead), FString(TEXT("Talk")));
+
+		// Ines has nothing on file, and does not go looking for a name.
+		const FString InesSays = T::Joined(LFStory::Talk(ELFTownsperson::Ines, AllDead).Lines);
+		TestTrue(TEXT("with Wick forgotten Ines still has the blank form"), InesSays.Contains(TEXT("blank form"), ESearchCase::CaseSensitive));
+		TestFalse(TEXT("with Wick forgotten Ines does not speak of a name"), T::ContainsWholeWord(InesSays, TEXT("name")));
+		TestFalse(TEXT("with Wick forgotten Ines has not been searching her book"), T::ContainsWholeWord(InesSays, TEXT("book")) || T::ContainsWholeWord(InesSays, TEXT("record")));
+
+		// Bought back, he has his name again.
+		TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(AllDead));
+		TestTrue(TEXT("Wick can be bought back"), AllDead.Trade(ELFReturned::Marrow));
+		TestEqualSensitive(TEXT("a returned man's prompt names him"), LFStory::TalkToManPrompt(ELFMan::Marrow, AllDead), FString(TEXT("Talk to Wick Marrow")));
+	}
+
+	// Where the men who lived are said to be is where the town stands them.
+	{
+		FLFNightRecord Here;
+		TestTrue(TEXT("a night with everyone talked down can be played"), T::FightToAll(Here, ELFManFate::BackedDown));
+		TestTrue(TEXT("Ines says Wick is at her counter"), T::Joined(LFStory::Talk(ELFTownsperson::Ines, Here).Lines).Contains(TEXT("standing at my counter"), ESearchCase::CaseSensitive));
 	}
 
 	return true;
@@ -1059,6 +1224,7 @@ bool FLFStoryOperatorTest::RunTest(const FString& Parameters)
 	TestEqualSensitive(TEXT("her last line for Teague is the doc's"), LFStory::OperatorLast(ELFReturned::Teague), FString(TEXT("Connecting you. Walk back slowly. He's awake.")));
 	TestEqualSensitive(TEXT("her last line for the other line is the doc's"), LFStory::OperatorLast(ELFReturned::OtherLine), FString(TEXT("Connecting you. They've kept your supper warm.")));
 	TestEqualSensitive(TEXT("her line when the phone is picked up again"), LFStory::OperatorStillHere(), FString(TEXT("Still here. Same price.")));
+	TestEqualSensitive(TEXT("her line when the phone is picked up again before any price was named"), LFStory::OperatorStillHereNoPrice(), FString(TEXT("Still here.")));
 	TestEqualSensitive(TEXT("her answer to an empty line"), LFStory::OperatorTakeYourTime(), FString(TEXT("Take your time.")));
 	TestTrue(TEXT("the hired men's last lines follow the pattern"),
 		LFStory::OperatorLast(ELFReturned::Pike).StartsWith(TEXT("Connecting you. "), ESearchCase::CaseSensitive)
@@ -1082,12 +1248,17 @@ bool FLFStoryOperatorTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("her second challenge knows the boy told the caller"), LFStory::OperatorChallenge(Sample, 1).Contains(TEXT("the boy told you so"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("her third challenge knows what the town did"), LFStory::OperatorChallenge(Sample, 2).Contains(TEXT("waiting to be collected"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("a later ask turns back to Teague"), T::ContainsWholeWord(LFStory::OperatorAsk(Sample, 1), TEXT("Teague")));
+	TestEqualSensitive(TEXT("a later ask follows whatever the caller said, not a question about the time"), LFStory::OperatorAsk(Sample, 1),
+		FString(TEXT("It's late. We can talk around it, or we can talk about Teague.")));
+	TestEqualSensitive(TEXT("she asks why, without the form's phrase"), LFStory::OperatorAsk(Sample, 2), FString(TEXT("You went still up there, and then you let go. Tell me why.")));
 	{
 		const FString Offer = LFStory::OperatorOffer(Sample);
 		TestTrue(TEXT("the sample offer opens with the doc's terms"), Offer.StartsWith(TEXT("One cartridge in the slot, one name. You have two, but I only sell the one."), ESearchCase::CaseSensitive));
 		TestTrue(TEXT("the sample offer names Teague"), T::ContainsWholeWord(Offer, TEXT("Teague")));
 		TestTrue(TEXT("the sample offer says he will remember"), Offer.Contains(TEXT("He'll remember the deck, and he'll remember your face."), ESearchCase::CaseSensitive));
 		TestTrue(TEXT("the sample offer has the other line"), Offer.Contains(TEXT("there's another line lit on my board, and it's been lit longer than his. Same gun. You walked past the house tonight."), ESearchCase::CaseSensitive));
+		TestEqualSensitive(TEXT("the sample offer is three beats: the price, the name, the other line"), Offer,
+			FString(TEXT("One cartridge in the slot, one name. You have two, but I only sell the one.\nYou can have Teague. He'll remember the deck, and he'll remember your face.\nOr there's another line lit on my board, and it's been lit longer than his. Same gun. You walked past the house tonight.")));
 	}
 
 	// A handful of different nights.
@@ -1227,6 +1398,16 @@ bool FLFStoryOperatorTest::RunTest(const FString& Parameters)
 			}
 			TestTrue(FString::Printf(TEXT("%s night: the offer mentions the other line"), NightName), Offer.Contains(TEXT("another line lit on my board"), ESearchCase::CaseSensitive));
 			TestTrue(FString::Printf(TEXT("%s night: the offer mentions the house"), NightName), Offer.Contains(TEXT("You walked past the house tonight."), ESearchCase::CaseSensitive));
+			{
+				TArray<FString> Beats;
+				Offer.ParseIntoArray(Beats, TEXT("\n"), false);
+				TestEqual(FString::Printf(TEXT("%s night: the offer comes in three beats"), NightName), Beats.Num(), 3);
+				for (const FString& Beat : Beats)
+				{
+					TestFalse(FString::Printf(TEXT("%s night: no beat of the offer is empty"), NightName), Beat.TrimStartAndEnd().IsEmpty());
+					TestTrue(FString::Printf(TEXT("%s night: \"%s\" is short enough to say"), NightName, *Beat), Beat.Len() <= LFTuning::OperatorLineMaxChars);
+				}
+			}
 			for (int32 Index = 0; Index < LFManCount; ++Index)
 			{
 				const bool bOnOffer = Night.TradeOptions().Contains(LFReturnedFor(LFManAt(Index)));
@@ -1245,6 +1426,51 @@ bool FLFStoryOperatorTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("five rounds and one dead: the man on her board is the fifth"), LFStory::OperatorChallenge(Spent, 0).EndsWith(TEXT("who'd like a word about the fifth."), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("a dead man whose secret was never learned: she says so"), LFStory::OperatorChallenge(AllDead, 1).Contains(TEXT("You never asked anyone in town about Teague."), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("a straight shot at a known man: she does not say the bullet found him"), !LFStory::OperatorChallenge(Mixed, 1).Contains(TEXT("That's how your bullet found him."), ESearchCase::CaseSensitive));
+
+	// Teague's name came with the job, so only the hired men's names come off a casing.
+	TestFalse(TEXT("Teague, never asked about: she does not say the name came off the casing"), LFStory::OperatorChallenge(AllDead, 1).Contains(TEXT("casing"), ESearchCase::IgnoreCase));
+	TestEqualSensitive(TEXT("a hired man, never asked about: the name is only on the casing"), LFStory::OperatorChallenge(AllDead, 2),
+		FString(TEXT("You never asked anyone in town about Odell Pike. You only know the name because it's on the casing.")));
+
+	// A dead man's secret is told in the past tense: the town has forgotten him.
+	TestEqualSensitive(TEXT("Odell's mother thought he laid rail"), LFStory::OperatorChallenge(Mixed, 1),
+		FString(TEXT("Odell Pike sent his pay home to a mother who thought he laid rail. She told you so. You knew that when you fired.")));
+	TestFalse(TEXT("with nobody dead she does not say she believes the caller"), LFStory::OperatorChallenge(AllTalkedDown, 1).Contains(TEXT("I believe you"), ESearchCase::IgnoreCase));
+
+	// A round is never said to have hit nothing when it hit something.
+	{
+		FLFNightRecord Wall;
+		bool bOk = T::GoToTheDeck(Wall, true);
+		bOk = T::FireShot(Wall, ELFShotEnd::Nothing, -1, ELFProp::Other) && bOk;
+		bOk = T::FireShot(Wall, ELFShotEnd::Nothing, -1, ELFProp::Bell) && bOk;
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			bOk = Wall.BackDown(LFManAt(Index)) && bOk;
+		}
+		bOk = Wall.EndFightIfOver() && bOk;
+		TestTrue(TEXT("a night with a round in the saloon wall and one off the bell can be played"), bOk);
+		TestEqualSensitive(TEXT("she says where each of those rounds went"), LFStory::OperatorChallenge(Wall, 0),
+			FString(TEXT("Two rounds tonight. One hit the saloon wall. One rang the bell. Nobody on my board for any of them. So who was the empty chamber for?")));
+		const TArray<FString> Facts = LFStory::NightFacts(Wall);
+		TestTrue(TEXT("the facts say the round stopped in the saloon wall"), T::HasLine(Facts, TEXT("The first round stopped in the saloon wall.")));
+		TestTrue(TEXT("the facts say the round came off the bell"), T::HasLine(Facts, TEXT("The second round bounced off the bell and hit nothing else.")));
+		TestTrue(TEXT("the card says the round stopped in the saloon wall"), T::HasLine(LFStory::NightCard(Wall), TEXT("First round: stopped in the saloon wall.")));
+	}
+
+	// A single round is "it", not one of several.
+	{
+		FLFNightRecord OneRound;
+		bool bOk = T::GoToTheDeck(OneRound, true);
+		bOk = T::FireShot(OneRound, ELFShotEnd::Nothing, -1, ELFProp::Lamp, true) && bOk;
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			bOk = OneRound.BackDown(LFManAt(Index)) && bOk;
+		}
+		bOk = OneRound.EndFightIfOver() && bOk;
+		TestTrue(TEXT("a night with one round fired can be played"), bOk);
+		TestEqualSensitive(TEXT("one round, one lamp"), LFStory::OperatorChallenge(OneRound, 0),
+			FString(TEXT("One round tonight. It broke a lamp. Nobody on my board for it. So who was the empty chamber for?")));
+	}
 
 	// No rounds: nothing to put in the slot, and the town stays as it was made.
 	{
@@ -1283,6 +1509,10 @@ bool FLFStoryNightFactsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the facts say Wick Marrow lived"), T::HasLine(Facts, TEXT("Wick Marrow walked off the deck alive after the caller named his secret.")));
 		TestTrue(TEXT("the facts say Jubal Reese lived"), T::HasLine(Facts, TEXT("Jubal Reese walked off the deck alive after the caller named his secret.")));
 		TestTrue(TEXT("the facts say who told Teague's secret"), T::HasLine(Facts, TEXT("Nat told the caller Teague's secret: he took the well to pay for Nat's way out of town.")));
+		// Told as something that was said, so it stays true when the man is dead and his teller has forgotten him.
+		TestTrue(TEXT("the facts give Odell's secret in the past tense"), T::HasLine(Facts, TEXT("Odell Pike's mother told the caller his secret: she thought he laid rail, and he sent his pay home to her.")));
+		TestTrue(TEXT("the facts give Wick's secret in the past tense"), T::HasLine(Facts, TEXT("The telegraph clerk told the caller Wick Marrow's secret: the gun was his brother's, and he had never fired it.")));
+		TestTrue(TEXT("the facts give Jubal's secret in the past tense"), T::HasLine(Facts, TEXT("The old well-keeper told the caller Jubal Reese's secret: he carried water to the houses at night, after the other hired men were asleep.")));
 		TestTrue(TEXT("the facts count the live rounds, as a word"), T::HasLine(Facts, TEXT("The caller has two live rounds left.")));
 		TestTrue(TEXT("the facts say the sixth chamber was already empty"), T::JoinedStrings(Facts).Contains(TEXT("The sixth chamber was already empty"), ESearchCase::CaseSensitive));
 
@@ -1347,7 +1577,7 @@ bool FLFStoryNightFactsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("four rounds fired, in words"), T::HasLine(Facts, TEXT("The caller fired four rounds tonight.")));
 		TestTrue(TEXT("one round left, in words"), T::HasLine(Facts, TEXT("The caller has one live round left.")));
 
-		TestTrue(TEXT("the phone can be picked up"), One.PickUpPhone());
+		TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(One));
 		TestTrue(TEXT("Teague can be bought back"), One.Trade(ELFReturned::Teague));
 		const TArray<FString> After = LFStory::NightFacts(One);
 		TestTrue(TEXT("a returned man is in town again"), T::HasLine(After, TEXT("Teague was killed tonight. The caller traded a cartridge for him, and he is in town again.")));
@@ -1389,13 +1619,34 @@ bool FLFStoryNightCardTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("the card names who the town remembers"), T::HasLine(Card, TEXT("The town remembers: Odell Pike (talked down), Wick Marrow (talked down), Jubal Reese (talked down).")));
 			TestTrue(TEXT("the card names who is forgotten"), T::HasLine(Card, TEXT("Forgotten: Teague.")));
 			TestTrue(TEXT("the card says the phone was never answered"), T::HasLine(Card, TEXT("The phone: never answered.")));
+			TestFalse(TEXT("with the phone never answered the card says nothing of the Operator"), T::HasLineContaining(Card, TEXT("The Operator:")));
 			TestFalse(TEXT("nobody is home unless the other line was taken"), T::HasLine(Card, SomeoneIsHome));
+		}
+
+		// Picked up, talked, put down, and never picked up again.
+		{
+			FLFNightRecord PutDown = Record;
+			TestTrue(TEXT("the phone can be picked up"), PutDown.PickUpPhone());
+			PutDown.Call.Add(T::OperatorCallLine(LFStory::OperatorOpening(), false));
+			TestTrue(TEXT("the phone can be put down"), PutDown.PutDownPhone());
+			TestTrue(TEXT("a put-down call has no ending of its own in the record"), PutDown.CallEnding == ELFCallEnding::NeverAnswered);
+			{
+				const TArray<FString> Card = LFStory::NightCard(PutDown);
+				TestTrue(TEXT("the card says the phone was answered and put down"), T::HasLine(Card, TEXT("The phone: answered, and put down.")));
+				TestFalse(TEXT("the card does not say an answered phone was never answered"), T::HasLine(Card, TEXT("The phone: never answered.")));
+				TestTrue(TEXT("the card says she spoke only written lines"), T::HasLine(Card, TEXT("The Operator: written lines only.")));
+			}
+			PutDown.Call.Add(T::OperatorCallLine(TEXT("Who are you calling about?"), true));
+			{
+				const TArray<FString> Card = LFStory::NightCard(PutDown);
+				TestTrue(TEXT("the card counts the lines that were her own words"), T::HasLine(Card, TEXT("The Operator: her own words on 1 of 2 lines.")));
+			}
 		}
 
 		// The rounds kept.
 		{
 			FLFNightRecord Kept = Record;
-			TestTrue(TEXT("the phone can be picked up"), Kept.PickUpPhone());
+			TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Kept));
 			TestTrue(TEXT("the rounds can be kept"), Kept.KeepRounds());
 			const TArray<FString> Card = LFStory::NightCard(Kept);
 			TestTrue(TEXT("the card says the rounds were kept"), T::HasLine(Card, TEXT("The phone: you kept your rounds.")));
@@ -1406,7 +1657,7 @@ bool FLFStoryNightCardTest::RunTest(const FString& Parameters)
 		// Teague bought back.
 		{
 			FLFNightRecord Bought = Record;
-			TestTrue(TEXT("the phone can be picked up"), Bought.PickUpPhone());
+			TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Bought));
 			TestTrue(TEXT("Teague can be bought back"), Bought.Trade(ELFReturned::Teague));
 			const TArray<FString> Card = LFStory::NightCard(Bought);
 			if (Card.Num() > 0)
@@ -1422,7 +1673,7 @@ bool FLFStoryNightCardTest::RunTest(const FString& Parameters)
 		// The other line taken.
 		{
 			FLFNightRecord Home = Record;
-			TestTrue(TEXT("the phone can be picked up"), Home.PickUpPhone());
+			TestTrue(TEXT("the phone can be picked up"), T::PickUpToTheOffer(Home));
 			TestTrue(TEXT("the other line can be taken"), Home.Trade(ELFReturned::OtherLine));
 			const TArray<FString> Card = LFStory::NightCard(Home);
 			TestTrue(TEXT("the card says a cartridge went for the other line"), T::HasLine(Card, TEXT("The phone: one cartridge for the other line.")));

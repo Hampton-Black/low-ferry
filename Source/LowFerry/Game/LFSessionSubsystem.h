@@ -8,8 +8,8 @@ struct FLFNightRecord;
 class FJsonObject;
 
 /**
- * What outlives a night: the count of nights, the fight's seed, the play log and the
- * settings for reaching the Operator. Lives on the game instance, so it survives the
+ * What outlives a night: the count of nights, the fight's seed, the camera the player
+ * chose, the play log and the settings for reaching the Operator. Lives on the game instance, so it survives the
  * level reload that the last door causes. It holds plain data only: never a pointer to
  * an actor, a component, a widget or the world.
  */
@@ -27,13 +27,23 @@ public:
 	/** Called when the player steps through the last door, just before the level reloads. */
 	void AdvanceNight() { ++Night; }
 
-	/** The seed for this night's fight: the -Seed=N switch if given (default 1), plus the night number. */
-	int32 GetFightSeed() const { return BaseSeed + Night; }
+	/**
+	 * The seed for the fight: the -Seed=N switch if given (default 2, the seed the first night has
+	 * always had). The same every night, so two nights can be compared fairly. A second try within
+	 * one night differs, because FLFFightSim adds the count of tries to it.
+	 */
+	int32 GetFightSeed() const { return BaseSeed; }
+
+	/** The camera the player chose with V. Kept here so the next night opens the same way. */
+	bool PrefersFirstPerson() const { return bPrefersFirstPerson; }
+	void SetPrefersFirstPerson(bool bFirstPerson) { bPrefersFirstPerson = bFirstPerson; }
 
 	// --- The play log ---------------------------------------------------------
 	//
 	// One JSON object per line, appended and flushed at once, in
-	// Saved/PlayLog/<session start, yyyyMMdd-HHmmss>.jsonl. Every line carries
+	// Saved/PlayLog/<session start, yyyyMMdd-HHmmss>.jsonl. A scripted run or a test run
+	// (-AutoPlay=... or -unattended) writes to Saved/PlayLog/auto/ instead, so the folder
+	// above holds only nights somebody played. Every line carries
 	// "night", "t" (real seconds since the session began) and "event".
 	// The night's summary is one line with event "night_summary".
 
@@ -54,8 +64,11 @@ public:
 	// --- Reaching the Operator ---------------------------------------------------
 	//
 	// Read once at start-up from the process environment, else from a ".env" file in the
-	// project folder (lines of KEY=VALUE; only the three names below are read).
+	// project folder (lines of KEY=VALUE; only the three names below are read). The .env
+	// file is not read at all when the environment has LF_NO_DOTENV set to anything.
 	// The key is never logged, never put in the play log and never shown on screen.
+	// It is dropped for the session (so the call uses written lines) if the base URL is
+	// not https and not this computer, because plain http would send it in the clear.
 
 	bool HasVeniceKey() const { return !VeniceKey.IsEmpty(); }
 	const FString& GetVeniceKey() const { return VeniceKey; }
@@ -68,7 +81,8 @@ private:
 	void LoadVeniceSettings();
 
 	int32 Night = 1;
-	int32 BaseSeed = 1;
+	int32 BaseSeed = 2;
+	bool bPrefersFirstPerson = false;
 	double SessionStart = 0.0;
 	FString LogPath;
 	FString LastSummary;

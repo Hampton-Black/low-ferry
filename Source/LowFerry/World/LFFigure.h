@@ -6,7 +6,6 @@
 class AActor;
 class USceneComponent;
 class UStaticMeshComponent;
-class UTextRenderComponent;
 
 enum class ELFFigurePose : uint8
 {
@@ -31,8 +30,9 @@ struct FLFFigureLook
 
 /**
  * A person made of engine shapes under one root component, so the whole figure can be
- * moved, crouched, laid down, hidden and labelled as one thing. The parts do not collide
- * with anything; what a round can hit is decided by the rules, not by these meshes.
+ * moved, crouched, laid down and hidden as one thing. The parts that are seen do not collide
+ * with anything; what a round can hit is decided by the rules, not by these meshes. A figure
+ * built to stand in the town also has one unseen box the player cannot walk through.
  * The owning actor keeps the components alive.
  */
 struct FLFFigure
@@ -44,8 +44,10 @@ struct FLFFigure
 	UStaticMeshComponent* HatBrim = nullptr;
 	UStaticMeshComponent* HatCrown = nullptr;
 	UStaticMeshComponent* Gun = nullptr;
-	/** Floats above the head. Hidden until SetLabel is given text. */
-	UTextRenderComponent* Label = nullptr;
+	/** The unseen box that stops the player walking through him, or null for a figure that blocks nothing. It blocks only while the figure is visible. */
+	UStaticMeshComponent* Blocker = nullptr;
+	/** The gun has been moved to the hand he draws with: see HoldGunAt. */
+	bool bGunAtHand = false;
 	FLFFigureLook Look;
 	ELFFigurePose Pose = ELFFigurePose::Standing;
 
@@ -55,16 +57,20 @@ struct FLFFigure
 	void SetPose(ELFFigurePose InPose);
 	void SetGunShown(bool bShown);
 	void SetVisible(bool bVisible);
-	/** Empty text hides the label. */
-	void SetLabel(const FString& Text, const FColor& Color);
-	/** Turns the label to face a camera. Call each frame while the label shows. */
-	void FaceLabelTo(const FVector& CameraLocation);
+	/** Puts the gun at a point in the world: the hand the rules say he draws with. Call after SetPose and SetFeet, each frame it applies. */
+	void HoldGunAt(const FVector& WorldPoint);
+	/** Puts the gun back in front of his chest, where it is by default. */
+	void HoldGunAtChest();
 };
 
 namespace LFFigureKit
 {
-	/** Builds a figure owned by Owner, standing at the owner's origin. */
-	FLFFigure Build(AActor* Owner, const FLFFigureLook& Look);
+	/**
+	 * Builds a figure owned by Owner, standing at the owner's origin.
+	 * bBlocksPlayer gives him a body the player cannot walk through, as people in the town have.
+	 * The men in the gunfight are built without one: where they are is the rules' business.
+	 */
+	FLFFigure Build(AActor* Owner, const FLFFigureLook& Look, bool bBlocksPlayer = true);
 
 	/** Each of the four men has his own coat colour so they can be told apart across a dark deck: Teague a long dark red coat, Odell dusty blue, Wick ochre, Jubal grey-green. */
 	FLFFigureLook LookFor(ELFMan Man);

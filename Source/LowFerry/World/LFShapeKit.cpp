@@ -34,6 +34,28 @@ namespace
 		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	}
 
+	/** The engine's unlit material: one colour, sent out as light. */
+	UMaterialInterface* LoadGlowMaterial()
+	{
+		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/EmissiveMeshMaterial.EmissiveMeshMaterial"));
+	}
+
+	/** The shape's own copy of Base, made if it does not have one yet. */
+	UMaterialInstanceDynamic* MaterialFrom(UStaticMeshComponent* Component, UMaterialInterface* Base)
+	{
+		if (!Component || !Base)
+		{
+			return nullptr;
+		}
+		UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
+		if (!Material || Material->Parent != Base)
+		{
+			Material = UMaterialInstanceDynamic::Create(Base, Component);
+			Component->SetMaterial(0, Material);
+		}
+		return Material;
+	}
+
 	USceneComponent* ResolveParent(AActor* Owner, USceneComponent* AttachTo)
 	{
 		return AttachTo ? AttachTo : (Owner ? Owner->GetRootComponent() : nullptr);
@@ -146,17 +168,28 @@ void LFShapeKit::SetColor(UStaticMeshComponent* Component, const FLinearColor& C
 		return;
 	}
 
-	UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
+	UMaterialInstanceDynamic* Material = MaterialFrom(Component, LoadShapeMaterial());
 	if (!Material)
 	{
-		UMaterialInterface* Base = LoadShapeMaterial();
-		if (!Base)
-		{
-			return;
-		}
-		Material = UMaterialInstanceDynamic::Create(Base, Component);
-		Component->SetMaterial(0, Material);
+		return;
 	}
 	Material->SetVectorParameterValue(TEXT("Color"), Color);
 	Material->SetScalarParameterValue(TEXT("Roughness"), 0.85f);
+}
+
+void LFShapeKit::SetGlow(UStaticMeshComponent* Component, const FLinearColor& Color)
+{
+	if (!Component)
+	{
+		return;
+	}
+
+	UMaterialInstanceDynamic* Material = MaterialFrom(Component, LoadGlowMaterial());
+	if (!Material)
+	{
+		// Without the engine's unlit material the shape is at least painted the right colour.
+		SetColor(Component, Color);
+		return;
+	}
+	Material->SetVectorParameterValue(TEXT("Color"), Color);
 }

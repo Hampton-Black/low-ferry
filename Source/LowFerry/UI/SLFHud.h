@@ -26,7 +26,7 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	/** Gives the keyboard to the call's text box (or, while the offer is up, to the panel so number keys work). */
+	/** Gives the keyboard to the call's text box (or, while the offer is up or the call is over, to the panel so number keys and Escape work). */
 	void FocusCall();
 
 	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
@@ -39,4 +39,7 @@ private:
 	int32 SeenDraftSerial = 0;
 	int32 SeenCallLines = 0;
 	TSharedPtr<class SScrollBox> CallScroll;
+	/** The call's lines as built, oldest first, so the oldest can be put away when the panel is full. */
+	TArray<TSharedPtr<SWidget>> CallEntries;
+	int32 CallEntriesPutAway = 0;
 };

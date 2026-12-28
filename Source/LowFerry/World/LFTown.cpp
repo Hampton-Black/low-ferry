@@ -59,6 +59,9 @@ namespace LFTownPrivate
 	constexpr float DeckLampRadius = 3200.0f;
 	const FLinearColor DeckLampColor(1.0f, 0.74f, 0.42f);
 	constexpr float DeckLampGlowIntensity = 400.0f;
+	/** How much brighter than its paint a lit lamp's glass shines, so the lamp is the brightest thing where it hangs. */
+	constexpr float DeckLampGlassGlow = 4.0f;
+	constexpr float WindowLampGlassGlow = 2.0f;
 
 	// Warm lights in town. None of them casts a shadow.
 	const FLinearColor WarmLightColor(1.0f, 0.72f, 0.42f);
@@ -101,6 +104,9 @@ namespace LFTownPrivate
 	const FLinearColor IronColor(0.10f, 0.10f, 0.11f);
 	const FLinearColor PaperColor(0.80f, 0.76f, 0.66f);
 	const FLinearColor SepiaColor(0.55f, 0.46f, 0.34f);
+	/** The people in a photograph: dark shapes on the sepia, and a paler one for a child in front. */
+	const FLinearColor PhotoDarkColor(0.16f, 0.12f, 0.08f);
+	const FLinearColor PhotoMidColor(0.30f, 0.23f, 0.15f);
 	const FLinearColor TinColor(0.58f, 0.58f, 0.56f);
 	const FLinearColor ClothColor(0.80f, 0.78f, 0.70f);
 	const FLinearColor LampLitColor(1.0f, 0.88f, 0.55f);
@@ -436,7 +442,8 @@ namespace LFTownPrivate
 		case ELFProp::Deck:        return DeckPlankColor;
 		case ELFProp::Cover:       return FLinearColor(0.40f, 0.29f, 0.18f);
 		case ELFProp::Wheelhouse:  return FLinearColor(0.78f, 0.76f, 0.70f);
-		case ELFProp::Bell:        return FLinearColor(0.80f, 0.62f, 0.18f);
+		// Dull old brass: it hangs beside the lamp and must not be taken for it.
+		case ELFProp::Bell:        return FLinearColor(0.20f, 0.15f, 0.08f);
 		case ELFProp::Winch:       return IronColor;
 		case ELFProp::AnchorChain: return FLinearColor(0.30f, 0.31f, 0.33f);
 		case ELFProp::Lamp:        return LampLitColor;
@@ -737,7 +744,15 @@ void ALFTown::ApplyLook(ELFLook Look, bool bLampLit)
 	}
 	if (DeckLampGlass)
 	{
-		LFShapeKit::SetColor(DeckLampGlass, bLampLit ? LampLitColor : LampOutColor);
+		// Lit, the glass shines by itself: its own light sits inside it and cannot light its shell.
+		if (bLampLit)
+		{
+			LFShapeKit::SetGlow(DeckLampGlass, LampLitColor * DeckLampGlassGlow);
+		}
+		else
+		{
+			LFShapeKit::SetColor(DeckLampGlass, LampOutColor);
+		}
 	}
 }
 
@@ -893,7 +908,7 @@ void ALFTown::BuildHouses()
 
 		// The lamp on the sill, a small light over it so its glass looks lit, and a light for the room.
 		const FVector LampAt(WindowX, House.Y1 - 0.5 * House.Thick, SillZ + 11.0);
-		AddPart(this, ELFShape::Sphere, LampAt, FVector(22.0, 22.0, 22.0), FRotator::ZeroRotator, LampLitColor, false, false);
+		LFShapeKit::SetGlow(AddPart(this, ELFShape::Sphere, LampAt, FVector(22.0, 22.0, 22.0), FRotator::ZeroRotator, LampLitColor, false, false), LampLitColor * WindowLampGlassGlow);
 		Deco(this, ELFShape::Cylinder, LampAt + FVector(0.0, 0.0, -9.0), FVector(14.0, 14.0, 4.0), TinColor);
 		GlowLight(this, LampAt + FVector(0.0, 0.0, 26.0), WindowLampGlowIntensity, 70.0f, WarmLightColor);
 		GlowLight(this, FVector(WindowX, InsideY - 45.0, 150.0), WindowLampIntensity, WindowLampRadius, WarmLightColor);
@@ -1058,8 +1073,10 @@ void ALFTown::BuildTelegraphOffice()
 	PersonStand[Ines] = FVector(-640.0, 665.0, 0.0);
 	PersonBeside[Ines] = FVector(130.0, 0.0, 0.0);
 
+	// The board is looked at across the counter, from the customers' side: the point sits on the
+	// counter in line with it, so it is in reach of someone who cannot get any nearer.
 	AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::WireBoard),
-		FVector(BoardX, BackWallY - 6.0, 150.0), FVector(BoardX, 880.0, 0.0), TEXT("Look at the wire board"));
+		FVector(BoardX, CounterY, 130.0), FVector(BoardX, 665.0, 0.0), TEXT("Look at the wire board"));
 	AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::ClosetDoor),
 		FVector(ClosetX, BackWallY, 120.0), ClosetStandFeet, TEXT("Try the closet door"));
 }
@@ -1260,7 +1277,6 @@ void ALFTown::BuildFerry()
 	{
 		Gate->SetVisibility(false);
 		IgnoreCamera(Gate);
-		Gate->SetCollisionResponseToChannel(ECC_LFBullet, ECR_Ignore);
 		StagingUnseen.Add(Gate);
 	}
 
@@ -1311,11 +1327,24 @@ void ALFTown::BuildFerry()
 	const double PhotoY = FMath::Min(DoorY + 380.0, ShelvesY1 - 30.0);
 	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 1.5, PhotoY, FloorZ + 150.0), FVector(3.0, 34.0, 27.0), TinColor);
 	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 3.3, PhotoY, FloorZ + 150.0), FVector(1.0, 27.0, 20.0), SepiaColor);
+	// The people in it: two tall shapes and a small one in front. The second tall one is in the
+	// picture only while the town remembers him.
+	const double PhotoFootZ = FloorZ + 141.5;
+	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.0, PhotoY - 3.0, PhotoFootZ + 6.5), FVector(0.6, 5.0, 13.0), PhotoDarkColor);
+	PhotoThirdFigure = Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.0, PhotoY + 5.0, PhotoFootZ + 7.0), FVector(0.6, 5.0, 14.0), PhotoDarkColor);
+	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.4, PhotoY + 0.5, PhotoFootZ + 4.0), FVector(0.6, 3.5, 8.0), PhotoMidColor);
 
 	// The logbook, open on the bar.
 	const double LogbookY = DoorY + FMath::Min(170.0, BarHalf - 30.0);
 	Deco(this, ELFShape::Box, FVector(BarX, LogbookY, FloorZ + 110.0), FVector(26.0, 38.0, 4.0), PaperColor);
 	Deco(this, ELFShape::Box, FVector(BarX, LogbookY, FloorZ + 110.5), FVector(27.0, 1.5, 4.0), WoodDark);
+	// Ink on the right-hand page, as read from the customers' side: the date, then two lines
+	// under it. The first line is on the page only while the town remembers who it is about.
+	const double InkY = LogbookY + 10.0;
+	const double InkZ = FloorZ + 112.1;
+	Deco(this, ELFShape::Box, FVector(BarX + 8.0, InkY - 3.0, InkZ), FVector(0.9, 7.0, 0.4), IronColor);
+	LogbookFirstLine = Deco(this, ELFShape::Box, FVector(BarX + 2.0, InkY, InkZ), FVector(0.9, 14.0, 0.4), IronColor);
+	Deco(this, ELFShape::Box, FVector(BarX - 4.0, InkY - 1.0, InkZ), FVector(0.9, 12.0, 0.4), IronColor);
 
 	// A table and two stools on the side away from the photograph, if the room is wide enough for them.
 	if (WallHalfY >= 450.0)
@@ -1337,7 +1366,8 @@ void ALFTown::BuildFerry()
 	const int32 Bray = PersonIndex(ELFTownsperson::Bray);
 	PersonFeet[Bray] = FVector(WallNorth + 705.0, DoorY, FloorZ);
 	PersonStand[Bray] = FVector(CustomerX, DoorY, FloorZ);
-	PersonBeside[Bray] = FVector(0.0, -150.0, 0.0);
+	// Her brother stands at the end of the bar nearest Nat, which is where she says he is.
+	PersonBeside[Bray] = FVector(0.0, -(BarHalf - 40.0), 0.0);
 
 	// Nat waits at the end of the bar, on the customers' side.
 	const int32 Nat = PersonIndex(ELFTownsperson::Nat);
@@ -1444,7 +1474,7 @@ void ALFTown::BuildLaundromat()
 		// What is going round behind the glass.
 		DrumItems.Add(AddOnPivot(this, Axle, ELFShape::Box, FVector(-6.0, 9.0, 5.8), FVector(17.0, 12.0, 1.6), ColorForMachineItem(Index), false));
 
-		MachineLabels.Add(WorldLabel(this, FString(), FVector(MachineFrontX - 1.2, MachineY, 22.0), 180.0, 6.5f, FColor(45, 50, 55)));
+		MachineLabels.Add(WorldLabel(this, FString(), FVector(MachineFrontX - 1.2, MachineY, 20.0), 180.0, 9.0f, FColor(45, 50, 55)));
 
 		const ELFReadable Machine = static_cast<ELFReadable>(ReadableId(ELFReadable::MachineTeague) + Index);
 		AddPoint(ELFInteractKind::Readable, ReadableId(Machine),
@@ -1484,7 +1514,8 @@ void ALFTown::BuildPeople()
 	{
 		const ELFTownsperson Who = static_cast<ELFTownsperson>(Index);
 		FLFFigure& Figure = TownFigures[Index];
-		Figure = LFFigureKit::Build(this, LFFigureKit::LookFor(Who));
+		// People in town have bodies: the player walks round them, not through them.
+		Figure = LFFigureKit::Build(this, LFFigureKit::LookFor(Who), true);
 		if (Figure.IsBuilt())
 		{
 			Figure.SetFeet(PersonFeet[Index], FacingYaw(PersonFeet[Index], PersonStand[Index]));
@@ -1492,7 +1523,7 @@ void ALFTown::BuildPeople()
 		}
 		AddPoint(ELFInteractKind::Townsperson, Index,
 			PersonFeet[Index] + FVector(0.0, 0.0, 0.72 * Figure.Look.Height), PersonStand[Index],
-			FString::Printf(TEXT("Talk to %s"), LFStory::TownspersonName(Who)));
+			LFStory::TalkPrompt(Who));
 	}
 
 	// The four men. Each has a place beside his person and is hidden until the record says he is here.
@@ -1504,7 +1535,7 @@ void ALFTown::BuildPeople()
 		const FVector Stand = PersonStand[Person] + PersonBeside[Person];
 
 		FLFFigure& Figure = ManFigures[Index];
-		Figure = LFFigureKit::Build(this, LFFigureKit::LookFor(Man));
+		Figure = LFFigureKit::Build(this, LFFigureKit::LookFor(Man), true);
 		if (Figure.IsBuilt())
 		{
 			Figure.SetFeet(Feet, FacingYaw(Feet, Stand));
@@ -1517,7 +1548,7 @@ void ALFTown::BuildPeople()
 	}
 
 	// Whoever the other line brings home.
-	StrangerFigure = LFFigureKit::Build(this, LFFigureKit::LookForStranger());
+	StrangerFigure = LFFigureKit::Build(this, LFFigureKit::LookForStranger(), true);
 	if (StrangerFigure.IsBuilt())
 	{
 		StrangerFigure.SetFeet(StrangerFeet, 125.0);
@@ -1552,6 +1583,17 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 
 	// The winch.
 	ShowAll(WinchChainOut, Record.bWinchTripped);
+
+	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
+	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);
+	if (PhotoThirdFigure)
+	{
+		PhotoThirdFigure->SetVisibility(bTeagueRemembered);
+	}
+	if (LogbookFirstLine)
+	{
+		LogbookFirstLine->SetVisibility(bTeagueRemembered);
+	}
 
 	// The two doors and the chain on the well all change at the same moment: when the fight ends.
 	const int32 Doors = Record.DoorsOpen() ? 1 : 0;
@@ -1665,7 +1707,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 			const bool bHere = LFIsManIndex(Point.Id) && Record.IsHere(LFManAt(Point.Id));
 			Point.bEnabled = bHere;
 			// A man who is not here is never named, in case he is forgotten.
-			Point.Label = bHere ? FString::Printf(TEXT("Talk to %s"), LFStory::ManName(LFManAt(Point.Id))) : FString(TEXT("Talk"));
+			Point.Label = bHere ? LFStory::TalkToManPrompt(LFManAt(Point.Id), Record) : FString(TEXT("Talk"));
 			break;
 		}
 
@@ -1734,8 +1776,9 @@ FTransform ALFTown::GetArrivalTransform() const
 FVector ALFTown::GetLaundromatArrivalFeet() const
 {
 	using namespace LFTownPrivate;
-	// Just inside the door, clear of it.
-	return FVector(LaundromatX, LaundromatY - LaundromatHalfY + 140.0, 0.0);
+	// Far enough into the room that the third-person camera fits between the player and the door
+	// wall behind, and short of the folding table.
+	return FVector(LaundromatX, LaundromatY - LaundromatHalfY + 360.0, 0.0);
 }
 
 double ALFTown::GetLaundromatArrivalYaw() const

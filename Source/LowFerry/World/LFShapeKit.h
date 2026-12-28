@@ -9,9 +9,6 @@ class UStaticMeshComponent;
 class UTextRenderComponent;
 class UPointLightComponent;
 
-/** The channel bullets trace on. Declared in Config/DefaultEngine.ini as "Bullet". */
-#define ECC_LFBullet ECC_GameTraceChannel1
-
 /** Component tags the shot solver reads. */
 namespace LFTags
 {
@@ -60,6 +57,12 @@ namespace LFShapeKit
 
 	UPointLightComponent* AddPointLight(AActor* Owner, const FVector& Location, float Intensity, float Radius, const FLinearColor& Color, USceneComponent* AttachTo = nullptr);
 
-	/** Recolours a shape made by AddShape. */
+	/** Recolours a shape made by AddShape. Also puts back the plain lit look after SetGlow. */
 	void SetColor(UStaticMeshComponent* Component, const FLinearColor& Color);
+
+	/**
+	 * Makes a shape shine by itself in this colour, whatever light falls on it: a lamp's glass.
+	 * Uses the engine's own unlit material. Values over 1 are brighter than white paint in full light.
+	 */
+	void SetGlow(UStaticMeshComponent* Component, const FLinearColor& Color);
 }

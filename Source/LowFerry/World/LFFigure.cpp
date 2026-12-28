@@ -2,9 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/TextRenderComponent.h"
 #include "GameFramework/Actor.h"
-#include "Materials/MaterialInterface.h"
 #include "Rules/LFDeckLayout.h"
 #include "World/LFShapeKit.h"
 
@@ -41,8 +39,8 @@ namespace LFFigurePrivate
 	constexpr double CrouchedLegsDeep = 44.0;
 	constexpr double CrouchedLegsForward = 6.0;
 
-	constexpr double LabelAboveTop = 35.0;
-	constexpr float LabelWorldSize = 26.0f;
+	/** The unseen box that stops the player: this much across, and as tall as the figure. */
+	constexpr double BlockerAcross = 50.0;
 
 	/** A bare pivot on the owner. With no parent it becomes the owner's root. */
 	USceneComponent* AddPivot(AActor* Owner, USceneComponent* Parent)
@@ -143,12 +141,6 @@ namespace LFFigurePrivate
 			// Held out in front of the right side of the chest.
 			Place(Figure.Gun, FVector(CoatDeep * 0.5 + GunLong * 0.5 + 4.0, 22.0, CoatMidZ + 10.0), FVector(GunLong, GunWide, GunTall), Scale);
 		}
-
-		if (Figure.Label)
-		{
-			const double Top = HeadZ + (Figure.HatBrim ? HatTopAboveHead : BareTopAboveHead);
-			Figure.Label->SetRelativeLocation(FVector(0.0, 0.0, (bDown ? 70.0 : Top + LabelAboveTop) * Scale));
-		}
 	}
 }
 
@@ -170,8 +162,8 @@ void FLFFigure::SetPose(ELFFigurePose InPose)
 	LFFigurePrivate::Layout(*this);
 }
 
-// The whole figure is shown or hidden with the components' visible flag; the gun and the
-// label use the separate hidden-in-game flag, so each keeps its own state while the figure is hidden.
+// The whole figure is shown or hidden with the components' visible flag; the gun uses the
+// separate hidden-in-game flag, so it keeps its own state while the figure is hidden.
 
 void FLFFigure::SetGunShown(bool bShown)
 {
@@ -187,48 +179,33 @@ void FLFFigure::SetVisible(bool bVisible)
 	if (Root && Root->GetVisibleFlag() != bVisible)
 	{
 		Root->SetVisibility(bVisible, true);
+		if (Blocker)
+		{
+			// Nobody is stopped by a man who is not there.
+			Blocker->SetCollisionEnabled(bVisible ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+		}
 	}
 }
 
-void FLFFigure::SetLabel(const FString& Text, const FColor& Color)
+void FLFFigure::HoldGunAt(const FVector& WorldPoint)
 {
-	if (!Label)
+	if (Gun)
 	{
-		return;
+		Gun->SetWorldLocation(WorldPoint);
+		bGunAtHand = true;
 	}
-	if (Text.IsEmpty())
-	{
-		Label->SetHiddenInGame(true);
-		return;
-	}
-
-	// Setting text rebuilds it, and this is called every frame while the label shows.
-	if (!Label->Text.ToString().Equals(Text, ESearchCase::CaseSensitive))
-	{
-		Label->SetText(FText::FromString(Text));
-	}
-	if (Label->TextRenderColor != Color)
-	{
-		Label->SetTextRenderColor(Color);
-	}
-	Label->SetHiddenInGame(false);
 }
 
-void FLFFigure::FaceLabelTo(const FVector& CameraLocation)
+void FLFFigure::HoldGunAtChest()
 {
-	if (!Label)
+	if (bGunAtHand)
 	{
-		return;
-	}
-	const FVector ToCamera = CameraLocation - Label->GetComponentLocation();
-	if (ToCamera.SizeSquared2D() > 1.0)
-	{
-		// Text reads from the side its +X faces.
-		Label->SetWorldRotation(FRotator(0.0, FMath::RadiansToDegrees(FMath::Atan2(ToCamera.Y, ToCamera.X)), 0.0));
+		bGunAtHand = false;
+		LFFigurePrivate::Layout(*this);
 	}
 }
 
-FLFFigure LFFigureKit::Build(AActor* Owner, const FLFFigureLook& Look)
+FLFFigure LFFigureKit::Build(AActor* Owner, const FLFFigureLook& Look, bool bBlocksPlayer)
 {
 	FLFFigure Figure;
 	Figure.Look = Look;
@@ -250,21 +227,27 @@ FLFFigure LFFigureKit::Build(AActor* Owner, const FLFFigureLook& Look)
 	}
 	Figure.Gun = LFFigurePrivate::AddPart(Owner, Body, ELFShape::Box, FLinearColor(0.04f, 0.04f, 0.05f));
 
-	Figure.Label = LFShapeKit::AddText(Owner, FString(), Figure.Root->GetComponentLocation(), FRotator::ZeroRotator,
-		LFFigurePrivate::LabelWorldSize, FColor::White, Figure.Root);
-	if (Figure.Label)
+	if (bBlocksPlayer)
 	{
-		// The label hangs on the root, so it stays upright when the body is laid down, and it
-		// keeps its own facing however the figure turns.
-		Figure.Label->SetUsingAbsoluteRotation(true);
-		Figure.Label->SetCastShadow(false);
-		Figure.Label->SetHiddenInGame(true);
-
-		// The stock text material is lit, and these words have to be read on a dark deck.
-		// The engine ships the same material unlit.
-		if (UMaterialInterface* Unlit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/UnlitText.UnlitText")))
+		// One plain box on the root, so it stays upright whatever the body does. It is never drawn,
+		// and it stops the player's body only: the camera, and anything else that asks, passes through.
+		const double Scale = FMath::Max(Look.Height, 1.0) / LFFigurePrivate::DesignHeight;
+		const double Tall = LFFigurePrivate::DesignHeight * Scale;
+		FLFShapeParams Params;
+		Params.Shape = ELFShape::Box;
+		Params.Center = FVector(0.0, 0.0, Tall * 0.5);
+		Params.Size = FVector(LFFigurePrivate::BlockerAcross * Scale, LFFigurePrivate::BlockerAcross * Scale, Tall);
+		Params.bCollide = false;
+		Params.bCastShadow = false;
+		Params.bRelative = true;
+		Figure.Blocker = LFShapeKit::AddShape(Owner, Params, Figure.Root);
+		if (Figure.Blocker)
 		{
-			Figure.Label->SetTextMaterial(Unlit);
+			Figure.Blocker->SetHiddenInGame(true);
+			Figure.Blocker->SetCollisionObjectType(ECC_WorldDynamic);
+			Figure.Blocker->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Figure.Blocker->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+			Figure.Blocker->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		}
 	}
 

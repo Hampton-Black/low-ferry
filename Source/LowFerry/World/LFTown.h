@@ -69,6 +69,8 @@ public:
 	 * - the look: Dusk in Arrive and AskAround, Night from the fight on (Laundromat is set by SetInLaundromat);
 	 * - the deck lamp: lit, or out (its light off and its glass dark) when the record says so;
 	 * - the winch and chain: the chain is shown run out once the winch is tripped;
+	 * - the photograph behind the bar and the logbook on it: three figures and two written lines,
+	 *   or two figures and one line while Teague is forgotten;
 	 * - the chain on the well: on before the fight ends, lying off it afterwards;
 	 * - the buckets: wet-dark, or dry-pale when Jubal Reese is forgotten;
 	 * - Hester's window lamp: always lit;
@@ -158,6 +160,12 @@ private:
 	/** The anchor chain lying run out across the deck. Shown once the winch is tripped. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> WinchChainOut;
+	/** The second grown figure in the photograph behind the bar. Hidden while Teague is forgotten. */
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> PhotoThirdFigure;
+	/** The first written line in the logbook on the bar. Hidden while Teague is forgotten. */
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> LogbookFirstLine;
 	/** Seen and solid only during the fight: the bar across the gangway, the saloon door. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> StagingShown;

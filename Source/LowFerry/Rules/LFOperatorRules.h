@@ -59,19 +59,29 @@ namespace LFOperator
 	FString CleanLine(const FString& Line);
 
 	/**
-	 * The check every generated line must pass before it is shown. Fails, with a reason, if:
+	 * The check every generated line must pass before it is shown. Where it cannot tell whether a
+	 * line is honest it fails the line, and the written line for the move is used. Fails, with a reason, if:
 	 *   - it is empty or longer than LFTuning::OperatorLineMaxChars;
 	 *   - it contains a digit;
+	 *   - it claims a different speaker: contains "haldane:" or "caller:";
+	 *   - it contains a letter outside plain English (she always answers in English);
 	 *   - it contains, as a whole word and ignoring case, the first or last name of one of the four
 	 *     men who is not dead tonight (Record.IsDead), or the name of any townsperson other than
-	 *     Nat, the Captain or Bray, unless her man is dead tonight ("Pike" is allowed whenever Odell is dead);
-	 *   - it contains a number word from "two" to "ten" that is not the word for one of tonight's
-	 *     counts: rounds fired, live rounds left, men dead ("one", "no" and "none" are always allowed);
-	 *   - it contains a promise phrase, ignoring case: "bring him back", "bring her back",
-	 *     "bring them back", "have him back", "have them back", "comes back", "come back",
-	 *     "coming back", "is back", "he's back", "they're back", "returned", "for free", "no charge",
-	 *     "on the house", "both of them", "all of them", "connecting you";
-	 *   - it claims a different speaker: contains "haldane:" or "caller:".
+	 *     Nat, the Captain or Bray, whoever died ("Pike" is allowed whenever Odell is dead);
+	 *   - a number word does not match what it counts. Rounds "left" or "in your gun" must be the live
+	 *     rounds; rounds "fired", "spent" or "tonight" the rounds fired; men, the dead, names or
+	 *     "killed" the men dead (or the men who lived, when the clause says they walked or are alive).
+	 *     "two" to "ten" must be tied to one of those. "one", "none", "nobody" and "no one" are
+	 *     checked only when such a word sits beside them, so "One broke a lamp." passes.
+	 *     "eleven", "twelve", "dozen", "couple", "pair" and larger round numbers always fail;
+	 *   - it contains a promise, ignoring case. By phrase: "for free", "no charge", "on the house",
+	 *     "both of them", "all of them", "connecting you". By word: any form of "return" or
+	 *     "restore", "free", "slot". By pattern: "back" with a form of come, bring, get, send, give,
+	 *     walk or "have", or a dead man's name, in the four words before it in the same sentence,
+	 *     or a form of "be" just before it ("he's back", "will be back"), unless "back" follows
+	 *     "his", "the", "your" and the like ("his back to you"); and "he's yours", "they are yours",
+	 *     "<a dead man> is yours". A refusal that uses those words ("nobody comes back for talk")
+	 *     fails too: her prompt tells her to refuse without them.
 	 */
 	bool CheckLine(const FLFNightRecord& Record, const FString& Line, FString& OutWhyNot);
 
@@ -79,16 +89,21 @@ namespace LFOperator
 	 * The conversation to send to the AI for this turn.
 	 * [0] system: who she is (the Operator at the Low Ferry exchange: calm, dry, short-spoken, hard
 	 *     to fool; she keeps the people the town has forgotten), how she talks (one or two short
-	 *     sentences, under 200 characters, no numerals, never promises anything, never says anyone is
-	 *     coming back: only a cartridge does that), what the call must get right (facts, focus, power),
+	 *     sentences, under 200 characters, no numerals, never promises anything, never uses the words
+	 *     back, return, free or slot), what the call must get right (facts, focus, power),
 	 *     then "What you know about tonight:" followed by LFStory::NightFacts as a list, then
 	 *     "That is all you know. Anything else the caller says, neither confirm nor deny.",
 	 *     then the answer format: a JSON object {"move": "...", "line": "..."}.
-	 * Then the call so far from Record.Call: her lines as "assistant", the caller's as "user",
-	 *     narration left out. Each caller line is wrapped as: The caller says: "<their words>"
-	 *     with any double quotes in their words turned into single quotes.
-	 * The last message is the caller's newest line, in the same wrapping, followed on a new line by
-	 *     "Allowed moves this turn: " and the allowed move words separated by ", ".
+	 * Then the call so far from Record.Call, strictly user, assistant, user and so on, starting and
+	 *     ending with a user message. Each caller line is a user message, wrapped as:
+	 *     The caller says: "<their words>"   with any double quotes in their words turned single.
+	 *     A line of hers that answers a caller line is an assistant message, as she said it.
+	 *     Anything else is put, one per line and in order, at the top of the next user message:
+	 *     narration as   What happened: <text>   and a line of hers with no caller line before it
+	 *     (her opening, "Take your time.") as   You said: "<her words>"
+	 *     So there is exactly one user message for each caller line.
+	 * The last user message ends, on a new line, with "Allowed moves this turn: " and the allowed
+	 *     move words separated by ", ".
 	 */
 	TArray<FLFChatMessage> BuildMessages(const FLFNightRecord& Record, const FLFOperatorTurn& Turn);
 }
@@ -119,8 +134,9 @@ public:
 	 * Picks up the phone (Record.PickUpPhone()). Record must outlive the session.
 	 * First pick-up of the night: narration, then LFStory::OperatorOpening(); state WaitingForCaller.
 	 * A pick-up after a put-down (the record already holds call lines): narration, then
-	 * LFStory::OperatorStillHere(), and straight to the offer (or, with no live round, straight to
-	 * the written no-rounds line and the end of the call).
+	 *   - with no live round: only the written no-rounds line, and the call is over;
+	 *   - with the offer already made: LFStory::OperatorStillHere() ("Still here. Same price."), state OfferUp;
+	 *   - with no offer made yet: LFStory::OperatorStillHereNoPrice() ("Still here."), then the written offer, state OfferUp.
 	 * Returns false and stays Idle if the phone cannot be picked up.
 	 */
 	bool Begin(FLFNightRecord& InRecord);

@@ -143,6 +143,16 @@ namespace LFStoryPrivate
 		return EAfter::Here;
 	}
 
+	/** How many readables there are. MachineReese is the last one in the list. */
+	const int32 ReadableCount = static_cast<int32>(ELFReadable::MachineReese) + 1;
+
+	/** The four machines are in the laundromat, not in town, and may show a dead man's name. */
+	bool IsMachine(ELFReadable What)
+	{
+		return What == ELFReadable::MachineTeague || What == ELFReadable::MachinePike
+			|| What == ELFReadable::MachineMarrow || What == ELFReadable::MachineReese;
+	}
+
 	TArray<ELFMan> DeadMen(const FLFNightRecord& Record)
 	{
 		TArray<ELFMan> Out;
@@ -326,6 +336,11 @@ namespace LFStoryPrivate
 			{
 				Clauses.Add(TEXT("went into the deck"));
 			}
+			else if (LastSolid == ELFProp::Other)
+			{
+				// The only other solid thing on the deck is the saloon's wall.
+				Clauses.Add(TEXT("stopped in the saloon wall"));
+			}
 			else if (Clauses.Num() == 0)
 			{
 				Clauses.Add(TEXT("hit nothing"));
@@ -341,13 +356,14 @@ namespace LFStoryPrivate
 
 	/**
 	 * One round that killed nobody, the way the Operator lists it: "One broke a lamp."
+	 * Subject is "One" when she is picking it out of several and "It" when it was the only round.
 	 * She names nobody here, so it is safe whoever lived.
 	 */
-	FString OperatorRoundSentence(const FLFNightRecord& Record, int32 ShotIndex)
+	FString OperatorRoundSentence(const FLFNightRecord& Record, int32 ShotIndex, const TCHAR* Subject)
 	{
 		if (!Record.Shots.IsValidIndex(ShotIndex))
 		{
-			return FString(TEXT("One hit nothing."));
+			return FString::Printf(TEXT("%s hit nothing."), Subject);
 		}
 		const FLFShotRecord& Shot = Record.Shots[ShotIndex];
 
@@ -375,12 +391,28 @@ namespace LFStoryPrivate
 			{
 				Did.Add(TEXT("went into the woodwork"));
 			}
+			else if (LastSolid == ELFProp::Other)
+			{
+				Did.Add(TEXT("hit the saloon wall"));
+			}
+			else if (Shot.Touched.Contains(ELFProp::Bell))
+			{
+				Did.Add(TEXT("rang the bell"));
+			}
+			else if (Shot.Touched.Contains(ELFProp::AnchorChain))
+			{
+				Did.Add(TEXT("struck the anchor chain"));
+			}
+			else if (Shot.Touched.Contains(ELFProp::Winch))
+			{
+				Did.Add(TEXT("struck the winch"));
+			}
 			else
 			{
 				Did.Add(TEXT("hit nothing"));
 			}
 		}
-		return FString::Printf(TEXT("One %s."), *JoinList(Did, TEXT(" and ")));
+		return FString::Printf(TEXT("%s %s."), Subject, *JoinList(Did, TEXT(" and ")));
 	}
 
 	// --- The Operator's challenges -------------------------------------------
@@ -398,6 +430,9 @@ namespace LFStoryPrivate
 		// Every round is filed, so each can be listed and "the rest" means what it says.
 		const bool bEveryRoundFiled = Record.Shots.Num() == Fired;
 
+		// With a single round she says "It", so the listing does not read as one of several.
+		const TCHAR* Subject = (Fired == 1) ? TEXT("It") : TEXT("One");
+
 		int32 KillShots = 0;
 		int32 FirstKillAt = INDEX_NONE;
 		FString Listed;
@@ -413,7 +448,7 @@ namespace LFStoryPrivate
 			}
 			else
 			{
-				Listed += OperatorRoundSentence(Record, ShotIndex);
+				Listed += OperatorRoundSentence(Record, ShotIndex, Subject);
 				Listed += TEXT(" ");
 			}
 		}
@@ -502,6 +537,11 @@ namespace LFStoryPrivate
 		{
 			if (Record.IsForgotten(Man))
 			{
+				if (Man == ELFMan::Teague)
+				{
+					// The Captain named him when she gave the job, so the casing is not how the caller knows it.
+					return FString(TEXT("You never asked anyone in town about Teague. A name and a job were enough for you."));
+				}
 				return FString::Printf(TEXT("You never asked anyone in town about %s. You only know the name because it's on the casing."), LFStory::ManName(Man));
 			}
 			return FString::Printf(TEXT("You never asked anyone in town about %s. You fired all the same."), LFStory::ManName(Man));
@@ -514,7 +554,7 @@ namespace LFStoryPrivate
 			Opening = TEXT("Teague was buying his boy a way out, and the boy told you so.");
 			break;
 		case ELFMan::Pike:
-			Opening = TEXT("Odell Pike sent his pay home to a mother who thinks he lays rail. She told you so.");
+			Opening = TEXT("Odell Pike sent his pay home to a mother who thought he laid rail. She told you so.");
 			break;
 		case ELFMan::Marrow:
 			Opening = TEXT("Wick Marrow carried his brother's gun and never fired it. The clerk told you so.");
@@ -610,7 +650,7 @@ namespace LFStoryPrivate
 		const TCHAR* Speaker = LFStory::TownspersonName(ELFTownsperson::Bray);
 		if (Record.Phase == ELFPhase::Arrive)
 		{
-			Say(Out.Lines, Speaker, TEXT("You're the gun I wrote for. Haldane. Good."));
+			Say(Out.Lines, Speaker, TEXT("You're the gun I wired for. Haldane. Good."));
 			Say(Out.Lines, Speaker, TEXT("My brother Teague has put a chain on the town well. He sells us our own water by the cup."));
 			Say(Out.Lines, Speaker, TEXT("He comes aboard at dark with three hired men. I want him stopped. That's the job."));
 			Say(Out.Lines, Speaker, TEXT("That's his boy at the end of the bar. Nat. Mind what you say in front of him."));
@@ -658,24 +698,25 @@ namespace LFStoryPrivate
 		switch (AfterStateOf(Record, ELFMan::Teague))
 		{
 		case EAfter::Here:
-			Say(Lines, Speaker, TEXT("He's at the end of my bar with his hands flat on the wood. My brother, and breathing."));
+			Say(Lines, Speaker, TEXT("He's behind my bar with his hands flat on the wood. My brother, and breathing."));
 			Say(Lines, Speaker, TEXT("The chain's off the well. I asked you to stop him, and he's stopped."));
 			break;
 		case EAfter::Returned:
-			Say(Lines, Speaker, TEXT("My brother's at the end of the bar. He hasn't touched his glass, and he watches the door."));
+			Say(Lines, Speaker, TEXT("My brother's behind the bar with me. He hasn't touched his glass, and he watches the door."));
 			Say(Lines, Speaker, TEXT("The chain's off the well. Whatever passed between you two on my deck, the job's done."));
 			break;
 		case EAfter::Forgotten:
 			// She never had one. A hole, not a new story: the trouble and the chain stay, and whose they were is gone.
+			// She says nothing about being alone: that would be remarking on the hole.
 			if (Record.MenForgotten() >= LFManCount)
 			{
 				Say(Lines, Speaker, TEXT("There was trouble on my deck tonight. Now there isn't, and the chain's off the well."));
 			}
 			else
 			{
-				Say(Lines, Speaker, TEXT("It's done. Whoever came up my gangway tonight walked back down it, and the chain's off the well."));
+				Say(Lines, Speaker, TEXT("It's done. The deck's quiet, the gangway's clear, and the chain's off the well."));
 			}
-			Say(Lines, Speaker, TEXT("It's only ever been me on this boat, so the thanks are mine to give. Nat's at the bar yet. Somebody will be along for the child."));
+			Say(Lines, Speaker, TEXT("You have my thanks. Nat's at the bar yet. Somebody will be along for the child."));
 			break;
 		}
 	}
@@ -689,7 +730,7 @@ namespace LFStoryPrivate
 			Say(Lines, Speaker, TEXT("Pa came in off the deck without his gun. He says I'm not going away just yet. I don't mind."));
 			break;
 		case EAfter::Returned:
-			Say(Lines, Speaker, TEXT("Pa's here. He keeps a hand on my shoulder and he won't sit down. He asked which way you went."));
+			Say(Lines, Speaker, TEXT("Pa's here. He keeps looking over at me and he won't sit down. He asked which way you went."));
 			break;
 		case EAfter::Forgotten:
 			Say(Lines, Speaker, TEXT("I'm waiting to be collected. Somebody's coming for me. I can't say who."));
@@ -720,14 +761,14 @@ namespace LFStoryPrivate
 		switch (AfterStateOf(Record, ELFMan::Marrow))
 		{
 		case EAfter::Here:
-			Say(Lines, Speaker, TEXT("Mr. Marrow is standing by my door. He asked what it costs to wire home. I told him the rate hasn't changed."));
+			Say(Lines, Speaker, TEXT("Mr. Marrow is standing at my counter. He asked what it costs to wire home. I told him the rate hasn't changed."));
 			break;
 		case EAfter::Returned:
-			Say(Lines, Speaker, TEXT("Mr. Marrow is standing by my door. He hasn't sent anything. He watches the street, and he asked me your name."));
+			Say(Lines, Speaker, TEXT("Mr. Marrow is standing at my counter. He hasn't sent anything. He watches the street, and he asked me your name."));
 			break;
 		case EAfter::Forgotten:
-			// She has no record of the name, and she does not say it.
-			Say(Lines, Speaker, TEXT("I've been through the book twice. There is no record of that name, sent or received. The form on the board is blank, if you need one."));
+			// She has nothing on file and does not go looking: no "that name", nothing that points at the gap.
+			Say(Lines, Speaker, TEXT("Nothing sent tonight, and nothing received. There's a blank form on the board, if you want to wire anyone."));
 			break;
 		}
 	}
@@ -768,7 +809,8 @@ namespace LFStoryPrivate
 	// --- The Operator's facts ------------------------------------------------
 
 	/**
-	 * A learned secret, and who told it, as one fact. Hester, Ines and Tobiah are given by what they
+	 * A learned secret, and who told it, as one fact. In the past tense, as something that was told:
+	 * it has to stay true once the man is dead and his teller has forgotten him. Hester, Ines and Tobiah are given by what they
 	 * are and not by name: she may not name them while their man is alive, so she is not handed the names.
 	 */
 	const TCHAR* SecretLearnedFact(ELFMan Man)
@@ -778,11 +820,11 @@ namespace LFStoryPrivate
 		case ELFMan::Teague:
 			return TEXT("Nat told the caller Teague's secret: he took the well to pay for Nat's way out of town.");
 		case ELFMan::Pike:
-			return TEXT("Odell Pike's mother told the caller his secret: she thinks he lays rail, and he sends his pay home to her.");
+			return TEXT("Odell Pike's mother told the caller his secret: she thought he laid rail, and he sent his pay home to her.");
 		case ELFMan::Marrow:
-			return TEXT("The telegraph clerk told the caller Wick Marrow's secret: the gun was his brother's, and he has never fired it.");
+			return TEXT("The telegraph clerk told the caller Wick Marrow's secret: the gun was his brother's, and he had never fired it.");
 		case ELFMan::Reese:
-			return TEXT("The old well-keeper told the caller Jubal Reese's secret: he carries water to the houses at night, after the other hired men are asleep.");
+			return TEXT("The old well-keeper told the caller Jubal Reese's secret: he carried water to the houses at night, after the other hired men were asleep.");
 		}
 		return TEXT("");
 	}
@@ -1162,11 +1204,20 @@ namespace LFStory
 		case ELFScreenLine::Arrival:
 			return FString(TEXT("Five rounds. One chamber empty, with no casing in it. You can't remember who it was for.\nE to talk or look. V to change camera."));
 		case ELFScreenLine::FightHowToStill:
-			return FString(TEXT("Stand and hold Right Mouse to go still. You have one breath."));
+			return FString(TEXT("Stand and hold Right Mouse or Q to go still. You have one breath."));
 		case ELFScreenLine::FightHowToFire:
-			return FString(TEXT("Left Mouse to fire. Hold Shift to bend the line to a man you know. F to call out."));
+			return FString(TEXT("Left Mouse or Space to fire. Hold Shift to bend the line to a man you know. F to call out a rattled man: the lamp or the winch rattles them."));
+		case ELFScreenLine::FightCallNotRattled:
+			return FString(TEXT("He hears it and holds. He isn't rattled."));
+		case ELFScreenLine::CallHintNotRattled:
+			return FString(TEXT("not rattled"));
+		case ELFScreenLine::CallHintNotKnown:
+			return FString(TEXT("you don't know him"));
+		case ELFScreenLine::LampOut:
+			return FString(TEXT("The lamp is out."));
 		case ELFScreenLine::FightRestartHit:
-			return FString(TEXT("The third one puts you down. Again, from the first step onto the deck."));
+			// The count comes from the tuning: one more hit than can be survived.
+			return FString::Printf(TEXT("The %s one puts you down. Again, from the first step onto the deck."), LFStoryPrivate::OrdinalWord(LFTuning::HitsSurvived + 1));
 		case ELFScreenLine::FightRestartStuck:
 			return FString(TEXT("No rounds, and nobody left to talk down. Again, from the first step onto the deck."));
 		case ELFScreenLine::PhoneRinging:
@@ -1177,6 +1228,10 @@ namespace LFStory
 			return FString(TEXT("The gangway is barred. Nobody leaves the deck until it's finished."));
 		case ELFScreenLine::GunHolstered:
 			return FString(TEXT("The gun stays holstered here."));
+		case ELFScreenLine::WalkedOffTheEdge:
+			return FString(TEXT("The lakebed runs out into the dark. You turn back for the lights of town."));
+		case ELFScreenLine::LineDead:
+			return FString(TEXT("The line is dead."));
 		case ELFScreenLine::OperatorWaiting:
 			return FString(TEXT("The line crackles."));
 		case ELFScreenLine::ReadyQuestion:
@@ -1191,6 +1246,51 @@ namespace LFStory
 			return FString(TEXT("Not yet"));
 		}
 		return FString();
+	}
+
+	// --- Lines and prompts that name a man ------------------------------------
+	//
+	// Each names the man only while the town still knows him.
+
+	FString TalkPrompt(ELFTownsperson Who)
+	{
+		return FString::Printf(TEXT("Talk to %s"), TownspersonName(Who));
+	}
+
+	FString TalkToManPrompt(ELFMan Man, const FLFNightRecord& Record)
+	{
+		if (Record.IsForgotten(Man))
+		{
+			return FString(TEXT("Talk"));
+		}
+		return FString::Printf(TEXT("Talk to %s"), ManName(Man));
+	}
+
+	FString SecretLearnedLine(ELFMan Man, const FLFNightRecord& Record)
+	{
+		if (Record.IsForgotten(Man))
+		{
+			return FString(TEXT("You know something now."));
+		}
+		return FString::Printf(TEXT("You know something about %s now."), ManFirstName(Man));
+	}
+
+	FString ManBacksDownLine(ELFMan Man, const FLFNightRecord& Record)
+	{
+		if (Record.IsForgotten(Man))
+		{
+			return FString(TEXT("He drops his gun and walks."));
+		}
+		return FString::Printf(TEXT("%s drops his gun and walks."), ManName(Man));
+	}
+
+	FString ManDisarmedLine(ELFMan Man, const FLFNightRecord& Record)
+	{
+		if (Record.IsForgotten(Man))
+		{
+			return FString(TEXT("The gun is out of his hand."));
+		}
+		return FString::Printf(TEXT("The gun is out of %s's hand."), ManFirstName(Man));
 	}
 
 	const TCHAR* CallOut(ELFMan Man)
@@ -1266,7 +1366,7 @@ namespace LFStory
 			}
 			if (Which == 2)
 			{
-				return FString(TEXT("It's late. Do you want to talk about the hour, or about the round you can't remember firing?"));
+				return FString(TEXT("It's late. We can talk around it, or we can talk about the round you can't remember firing."));
 			}
 			return FString(TEXT("There's no casing in that chamber. Somebody stood where that round went. Who?"));
 		}
@@ -1275,22 +1375,22 @@ namespace LFStory
 		{
 			if (Which == 1)
 			{
-				return FString::Printf(TEXT("It's late. Do you want to talk about the hour, or about %s?"), ManName(Dead[0]));
+				return FString::Printf(TEXT("It's late. We can talk around it, or we can talk about %s."), ManName(Dead[0]));
 			}
 			if (Which == 2)
 			{
-				return FString(TEXT("You went still up there, and then you let go. Tell me why, in your own words."));
+				return FString(TEXT("You went still up there, and then you let go. Tell me why."));
 			}
 			return FString(TEXT("You still have his casing. Read me the name on it."));
 		}
 
 		if (Which == 1)
 		{
-			return FString(TEXT("It's late. Do you want to talk about the hour, or about the men on my board?"));
+			return FString(TEXT("It's late. We can talk around it, or we can talk about the men on my board."));
 		}
 		if (Which == 2)
 		{
-			return FString(TEXT("You went still up there, and then you let go. Tell me why, in your own words."));
+			return FString(TEXT("You went still up there, and then you let go. Tell me why."));
 		}
 		return FString(TEXT("You still have their casings. Read me a name."));
 	}
@@ -1310,7 +1410,7 @@ namespace LFStory
 			}
 			if (Which == 1)
 			{
-				return FString(TEXT("Nobody died on that deck tonight. I believe you. But the gun was a round short before you ever climbed the gangway. Who was that one for?"));
+				return FString(TEXT("Nobody died on that deck tonight. But the gun was a round short before you ever climbed the gangway. Who was that one for?"));
 			}
 			return FString(TEXT("There's a line lit on my board that has nothing to do with tonight. Same gun. Tell me about the chamber with no casing in it."));
 		}
@@ -1343,6 +1443,7 @@ namespace LFStory
 			return OperatorNoRounds(Record);
 		}
 
+		// Three short beats with a line break between them: the price, who is on offer, the other line.
 		FString Offer = TEXT("One cartridge in the slot, one name. ");
 		if (Live == 1)
 		{
@@ -1365,15 +1466,15 @@ namespace LFStory
 
 		if (Names.Num() == 0)
 		{
-			Offer += TEXT(" You sent me nobody tonight. But there's another line lit on my board, and it's been lit a long time. Same gun. You walked past the house tonight.");
+			Offer += TEXT("\nYou sent me nobody tonight.\nBut there's another line lit on my board, and it's been lit a long time. Same gun. You walked past the house tonight.");
 		}
 		else if (Names.Num() == 1)
 		{
-			Offer += FString::Printf(TEXT(" You can have %s. He'll remember the deck, and he'll remember your face. Or there's another line lit on my board, and it's been lit longer than his. Same gun. You walked past the house tonight."), *Names[0]);
+			Offer += FString::Printf(TEXT("\nYou can have %s. He'll remember the deck, and he'll remember your face.\nOr there's another line lit on my board, and it's been lit longer than his. Same gun. You walked past the house tonight."), *Names[0]);
 		}
 		else
 		{
-			Offer += FString::Printf(TEXT(" You can have %s. Whoever you choose will remember the deck, and he'll remember your face. Or there's another line lit on my board, and it's been lit longer than theirs. Same gun. You walked past the house tonight."), *LFStoryPrivate::JoinList(Names, TEXT(" or ")));
+			Offer += FString::Printf(TEXT("\nYou can have %s. Whoever you choose will remember the deck, and he'll remember your face.\nOr there's another line lit on my board, and it's been lit longer than theirs. Same gun. You walked past the house tonight."), *LFStoryPrivate::JoinList(Names, TEXT(" or ")));
 		}
 		return Offer;
 	}
@@ -1411,6 +1512,11 @@ namespace LFStory
 	FString OperatorStillHere()
 	{
 		return FString(TEXT("Still here. Same price."));
+	}
+
+	FString OperatorStillHereNoPrice()
+	{
+		return FString(TEXT("Still here."));
 	}
 
 	FString OperatorTakeYourTime()
@@ -1595,7 +1701,15 @@ namespace LFStory
 		switch (Record.CallEnding)
 		{
 		case ELFCallEnding::NeverAnswered:
-			Card.Add(TEXT("The phone: never answered."));
+			// The record keeps the lines of a call that was put down and never picked up again.
+			if (Record.Call.Num() > 0)
+			{
+				Card.Add(TEXT("The phone: answered, and put down."));
+			}
+			else
+			{
+				Card.Add(TEXT("The phone: never answered."));
+			}
 			break;
 		case ELFCallEnding::Traded:
 			if (LFReturnedIsMan(Record.Returned))
@@ -1620,6 +1734,33 @@ namespace LFStory
 		case ELFCallEnding::OperatorHungUp:
 			Card.Add(TEXT("The phone: she hung up."));
 			break;
+		}
+
+		// Who spoke for her, said once and outside the fiction: without it a call that ran on the
+		// written lines looks the same as one the AI spoke.
+		int32 OperatorLines = 0;
+		int32 GeneratedLines = 0;
+		for (const FLFCallLine& Said : Record.Call)
+		{
+			if (Said.Speaker == ELFCallSpeaker::Operator)
+			{
+				++OperatorLines;
+				if (Said.bFromAI)
+				{
+					++GeneratedLines;
+				}
+			}
+		}
+		if (OperatorLines > 0)
+		{
+			if (GeneratedLines > 0)
+			{
+				Card.Add(FString::Printf(TEXT("The Operator: her own words on %d of %d lines."), GeneratedLines, OperatorLines));
+			}
+			else
+			{
+				Card.Add(TEXT("The Operator: written lines only."));
+			}
 		}
 
 		if (Record.OtherLineTaken())
@@ -1664,23 +1805,15 @@ namespace LFStory
 			}
 		}
 
-		// Everything that can be read or looked at in town. The machines are not in town.
-		const ELFReadable InTown[] =
+		// Everything that can be read or looked at in town. Every readable is searched unless it is
+		// one of the four machines, so a new one is searched without anyone adding it here.
+		for (int32 Index = 0; Index < LFStoryPrivate::ReadableCount; ++Index)
 		{
-			ELFReadable::PopulationSign,
-			ELFReadable::FamilyPhotograph,
-			ELFReadable::Logbook,
-			ELFReadable::PikePhotograph,
-			ELFReadable::PikeLamp,
-			ELFReadable::WireBoard,
-			ELFReadable::WellBuckets,
-			ELFReadable::Well,
-			ELFReadable::LaidTable,
-			ELFReadable::ClosetDoor,
-			ELFReadable::TicketHutDoor
-		};
-		for (const ELFReadable What : InTown)
-		{
+			const ELFReadable What = static_cast<ELFReadable>(Index);
+			if (LFStoryPrivate::IsMachine(What))
+			{
+				continue;
+			}
 			const TArray<FLFSpeech> Seen = Read(What, Record);
 			for (const FLFSpeech& Speech : Seen)
 			{
@@ -1691,6 +1824,26 @@ namespace LFStory
 			{
 				Out.Add(Painted);
 			}
+		}
+
+		// The prompts, and the lines on screen that can name a man.
+		for (int32 Index = 0; Index < LFTownspersonCount; ++Index)
+		{
+			Out.Add(TalkPrompt(static_cast<ELFTownsperson>(Index)));
+		}
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			const ELFMan Man = LFManAt(Index);
+			Out.Add(TalkToManPrompt(Man, Record));
+			Out.Add(SecretLearnedLine(Man, Record));
+			Out.Add(ManBacksDownLine(Man, Record));
+			Out.Add(ManDisarmedLine(Man, Record));
+		}
+
+		// Every fixed line the screen can show.
+		for (int32 Index = 0; Index < LFScreenLineCount; ++Index)
+		{
+			Out.Add(ScreenLine(static_cast<ELFScreenLine>(Index)));
 		}
 	}
 

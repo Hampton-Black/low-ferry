@@ -31,6 +31,14 @@ void ULFAutoPlaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	FParse::Value(FCommandLine::Get(), TEXT("AutoPlay="), ScriptName);
+
+	// The keys script presses real keys, so the game must bind them as it does for a person.
+	// The controller and the pawn read this switch when they are made, which is after this.
+	if (ScriptName == TEXT("keys") && !FParse::Param(FCommandLine::Get(), TEXT("AutoPlayRealInput")))
+	{
+		FCommandLine::Append(TEXT(" -AutoPlayRealInput"));
+	}
+
 	if (!LFBuildAutoPlayScript(ScriptName, Steps))
 	{
 		Failures.Add(FString::Printf(TEXT("unknown script '%s'"), *ScriptName));
@@ -120,6 +128,18 @@ bool ULFAutoPlaySubsystem::Check(bool bCondition, const FString& Message)
 		Fail(Message);
 	}
 	return bCondition;
+}
+
+void ULFAutoPlaySubsystem::Note(const FString& Key, int32 Value)
+{
+	const int32 Existing = NoteKeys.IndexOfByKey(Key);
+	if (Existing != INDEX_NONE)
+	{
+		NoteValues[Existing] = Value;
+		return;
+	}
+	NoteKeys.Add(Key);
+	NoteValues.Add(Value);
 }
 
 bool ULFAutoPlaySubsystem::Tick(float DeltaSeconds)
@@ -217,7 +237,12 @@ void ULFAutoPlaySubsystem::Finish()
 	{
 		Json += (Index > 0 ? TEXT(",\"") : TEXT("\"")) + Failures[Index].ReplaceCharWithEscapedChar() + TEXT("\"");
 	}
-	Json += TEXT("]}\n");
+	Json += TEXT("],\"notes\":{");
+	for (int32 Index = 0; Index < NoteKeys.Num(); ++Index)
+	{
+		Json += FString::Printf(TEXT("%s\"%s\":%d"), Index > 0 ? TEXT(",") : TEXT(""), *NoteKeys[Index].ReplaceCharWithEscapedChar(), NoteValues[Index]);
+	}
+	Json += TEXT("}}\n");
 	FFileHelper::SaveStringToFile(Json, *(GetOutputDir() / TEXT("result.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 
 	UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY done ok=%d failures=%d"), bOk ? 1 : 0, Failures.Num());

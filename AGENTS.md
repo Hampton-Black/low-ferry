@@ -10,8 +10,9 @@ Run these from the project root. They need Unreal 5.9 at `/Users/Shared/Epic Gam
 | - | - | - |
 | Build | `Scripts/build.sh` | `BUILD OK` or the first errors |
 | Run the unit tests (no window) | `Scripts/test.sh` | `TESTS OK: N passed, 0 failed` or the failures |
-| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `night-kill`, `night-bounce`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
-| Play it yourself | `Scripts/play.sh` | a game window |
+| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `night-kill`, `night-bounce`, `night-shot`, `keys`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
+| Play it yourself | `Scripts/play.sh` (builds first if the source is newer than the compiled game) | a game window |
+| Check the live Operator (the owner runs this, with his key) | `Scripts/check_operator.sh` | `OPERATOR OK` or `OPERATOR FAILED` with the status and Venice's error |
 
 Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever happened.
 
@@ -38,7 +39,7 @@ Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever hap
 - **Numbers live in `Rules/LFTuning.h`.** Nowhere else.
 - **No timers, no time dilation.** Count real seconds in `Tick`. The slow-motion is the men's clocks inside `FLFFightSim`.
 - **No project assets.** Engine basic shapes, Slate, world text. If that changes, it is a decision for the owner.
-- **The Venice key** comes from the environment or `.env`. Never log it, print it, commit it or put it on a command line.
+- **The Venice key** comes from the environment or `.env`. Never log it, print it, commit it or put it on a command line. It is sent only over https, or to the stand-in on this machine.
 
 ## Traps on this Mac
 
@@ -48,6 +49,7 @@ Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever hap
 - The build merges `.cpp` files, so two files' private helpers can collide. Put file-local helpers in a namespace named after the file.
 - The game starts on the engine's own empty map, `/Engine/Maps/Entry`. Never save that map from the editor.
 - Logs go where `-abslog` says (the scripts put them in `Saved/Logs`), not where Unreal's documentation says.
+- A scripted run talks to a stand-in Operator that `autoplay.sh` starts on port 8765 and stops again. `LF_OPERATOR` picks its behaviour (`good`, `bad`, `fault/1` to `fault/6`, `slow`), or `none` for no key, or `live` for Venice.
 
 ## Writing
 

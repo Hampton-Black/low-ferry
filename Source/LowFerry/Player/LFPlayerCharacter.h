@@ -14,13 +14,13 @@ struct FInputActionValue;
 /** The fight keys as they stand this frame. */
 struct FLFFightKeys
 {
-	/** Right mouse button is down. */
+	/** Right mouse button or Q is down. */
 	bool bStillHeld = false;
 	/** Left Shift is down. */
 	bool bBendHeld = false;
 	/** A move key is down, or the player is still sliding faster than LFTuning::StillMaxSpeed. */
 	bool bMoving = false;
-	/** Left mouse button went down since the last read. */
+	/** Left mouse button or Space went down since the last read. */
 	bool bFirePressed = false;
 	/** F went down since the last read. */
 	bool bCallPressed = false;
@@ -40,10 +40,14 @@ public:
 	ALFPlayerCharacter();
 
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 	bool IsFirstPerson() const { return bFirstPerson; }
+	/** Switches the camera for now. Only the V key changes what the next night opens with. */
 	void SetFirstPerson(bool bInFirstPerson);
+	/** How far to his right the third-person camera sits, in cm. */
+	double GetShoulderOffset() const;
 
 	/** The camera's position and the unit direction it looks along. */
 	void GetAim(FVector& OutOrigin, FVector& OutDirection) const;
@@ -56,6 +60,8 @@ public:
 
 	/** Reads the fight keys and clears the two "pressed since the last read" flags. */
 	FLFFightKeys ReadFightKeys();
+	/** Pulls the trigger: the next ReadFightKeys reports a fire press. Ignored while something else has the screen. */
+	void PressFire();
 
 	/** Shows or hides the revolver in his hand. */
 	void SetGunDrawn(bool bDrawn);
@@ -74,6 +80,8 @@ private:
 	void OnFire();
 	void OnCall();
 	void BuildFigure();
+	/** Hides his own body from his own view in first person, and when a wall has pushed the camera up against his back. */
+	void ApplyFigureSeen();
 	UInputAction* MakeAction(const TCHAR* Name, bool bAxis2D, bool bAxisBool = true);
 
 	UPROPERTY()
@@ -96,5 +104,7 @@ private:
 	FLFFightKeys Keys;
 	bool bMoveKeyDown = false;
 	bool bFirstPerson = false;
+	/** The third-person camera has been pushed in close behind him (a wall at his back), so his figure is hidden. */
+	bool bCameraClose = false;
 	float LookSensitivity = 1.0f;
 };

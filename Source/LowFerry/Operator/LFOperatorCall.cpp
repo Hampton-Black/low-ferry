@@ -1,6 +1,7 @@
 #include "Operator/LFOperatorCall.h"
 
 #include "LowFerry.h"
+#include "Dev/LFAutoPlaySubsystem.h"
 #include "Game/LFGameMode.h"
 #include "Game/LFSessionSubsystem.h"
 #include "Operator/LFVeniceClient.h"
@@ -18,8 +19,12 @@ namespace LFOperatorCallPrivate
 {
 	/** The shortest an exchange may be: an answer that is ready sooner is held back until this much real time has passed. */
 	constexpr float ExchangeBeatSeconds = 0.6f;
-	/** How long her last line stays up before the panel closes by itself. */
+	/** In a scripted run, with nobody at the keys: how long her last line stays up before the panel closes by itself. */
 	constexpr float LastLineSeconds = 3.0f;
+	/** Shown under her last line, on the screen only (never in the record): the one key that is left. */
+	const TCHAR* const LastLineHint = TEXT("Esc to put the phone down.");
+	/** Her last line cannot be dismissed sooner than this, so a key already on its way down does not take it off unread. */
+	constexpr float LastLineMinSeconds = 0.5f;
 	/** How long past the client's own deadline this object waits before giving up on it. */
 	constexpr float DeadlineGraceSeconds = 1.0f;
 
@@ -165,8 +170,12 @@ namespace LFOperatorCallPrivate
 			*TurnedDown);
 	}
 
-	/** Logs the offer going up, or the call ending, if the session has just got there. */
-	void LogIfOfferOrEnd(const ALFGameMode* GameMode, const FLFCallSession& Session, FLFCallSession::EState Before)
+	/**
+	 * Logs the offer going up, or the call ending, if the session has just got there.
+	 * Asked and Used count the AI's answers since the phone was picked up, and LastTurnedDown is
+	 * why the latest unused one was not used: a call that ends with every answer unused says so.
+	 */
+	void LogIfOfferOrEnd(const ALFGameMode* GameMode, const FLFCallSession& Session, FLFCallSession::EState Before, int32 Asked, int32 Used, const FString& LastTurnedDown)
 	{
 		if (GameMode == nullptr)
 		{
@@ -202,6 +211,14 @@ namespace LFOperatorCallPrivate
 			WriteEvent(GameMode, TEXT("call_end"), Fields);
 
 			UE_LOG(LogLowFerry, Log, TEXT("Call over: %s, returned %s"), EndingWord(Record.CallEnding), ReturnedWord(Record.Returned));
+
+			// A key was set and she was asked, but nothing she answered could be used: the caller
+			// heard written lines only. Said plainly, so a refused key is not mistaken for her.
+			if (Asked > 0 && Used == 0)
+			{
+				UE_LOG(LogLowFerry, Warning, TEXT("Operator: a key is set, but none of the %d answers asked for in this call was used, so every line was a written one. Last reason: %s. Scripts/check_operator.sh tests the key and the endpoint."),
+					Asked, LastTurnedDown.IsEmpty() ? TEXT("none given") : *LastTurnedDown);
+			}
 		}
 	}
 }
@@ -216,6 +233,11 @@ void ULFOperatorCall::Init(ALFGameMode* InGameMode)
 	if (Settings != nullptr && Settings->HasVeniceKey())
 	{
 		Client->Configure(Settings->GetVeniceBaseUrl(), Settings->GetVeniceKey(), Settings->GetVeniceModel());
+	}
+
+	// The client may have refused the base URL, and then it holds no key.
+	if (Settings != nullptr && Client->IsConfigured())
+	{
 		UE_LOG(LogLowFerry, Log, TEXT("Operator: a key is set, she will be asked (model %s)"), *Settings->GetVeniceModel());
 	}
 	else
@@ -249,10 +271,13 @@ bool ULFOperatorCall::PickUp()
 
 	bOpen = true;
 	WrittenBeat = -1.0f;
-	CloseBeat = -1.0f;
+	LastLineUp = -1.0f;
 	WaitedSeconds = 0.0f;
 	ShownLines = Record.Call.Num();
 	ChoicesOnScreen.Reset();
+	AnswersAsked = 0;
+	AnswersUsed = 0;
+	LastTurnedDown.Reset();
 
 	if (ALFPlayerController* Controller = GM->GetLFController())
 	{
@@ -280,6 +305,11 @@ bool ULFOperatorCall::PickUp()
 			const TWeakObjectPtr<ULFOperatorCall> Target = WeakThis;
 			if (ULFOperatorCall* Self = Target.Get())
 			{
+				// Her last line is still on its way up, or has only just come: this key was not meant for it.
+				if (Self->Session.State() == FLFCallSession::EState::Over && Self->LastLineUp < LFOperatorCallPrivate::LastLineMinSeconds)
+				{
+					return;
+				}
 				Self->PutDown();
 			}
 		};
@@ -289,12 +319,12 @@ bool ULFOperatorCall::PickUp()
 	Fields->SetBoolField(TEXT("resumed"), bResumed);
 	Fields->SetBoolField(TEXT("written_only"), bWrittenOnly);
 	LFOperatorCallPrivate::WriteEvent(GM, TEXT("call_pick_up"), Fields);
-	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, FLFCallSession::EState::Idle);
+	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, FLFCallSession::EState::Idle, AnswersAsked, AnswersUsed, LastTurnedDown);
 
-	// A call picked up again with nothing left to trade is over at once: her line stays up, then the panel closes.
+	// A call picked up again with nothing left to trade is over at once: her line stays up until the caller puts the phone down.
 	if (Session.State() == FLFCallSession::EState::Over)
 	{
-		CloseBeat = LFOperatorCallPrivate::LastLineSeconds;
+		LastLineUp = 0.0f;
 	}
 
 	SyncScreen();
@@ -358,7 +388,7 @@ void ULFOperatorCall::SubmitCallerLine(const FString& Text)
 	const int32 FirstNewLine = CallerIndex != INDEX_NONE ? CallerIndex + 1 : LinesBefore;
 
 	LFOperatorCallPrivate::LogTurn(GM, Session, FirstNewLine, false, FString(), 0.0f);
-	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, Before);
+	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, Before, AnswersAsked, AnswersUsed, LastTurnedDown);
 
 	ShownLines = FirstNewLine;
 	WrittenBeat = LFOperatorCallPrivate::ExchangeBeatSeconds;
@@ -432,8 +462,17 @@ void ULFOperatorCall::ResolveTurn(bool bGotAnswer, ELFOperatorMove Move, const F
 
 	// The session is the judge of whether the answer was used; a miss is its word for "no".
 	const bool bMissed = Session.MissCount() > MissesBefore;
+	++AnswersAsked;
+	if (bMissed)
+	{
+		LastTurnedDown = TurnedDown;
+	}
+	else
+	{
+		++AnswersUsed;
+	}
 	LFOperatorCallPrivate::LogTurn(GM, Session, LinesBefore, true, bMissed ? TurnedDown : FString(), WaitedSeconds);
-	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, Before);
+	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, Before, AnswersAsked, AnswersUsed, LastTurnedDown);
 
 	// An answer that was ready almost at once still waits out the rest of the beat.
 	const float BeatLeft = LFOperatorCallPrivate::ExchangeBeatSeconds - WaitedSeconds;
@@ -481,12 +520,12 @@ void ULFOperatorCall::ChooseOffer(int32 Index)
 	Fields->SetStringField(TEXT("who"), LFOperatorCallPrivate::ReturnedWord(Who));
 	Fields->SetNumberField(TEXT("live_rounds_left"), Record.LiveRounds());
 	LFOperatorCallPrivate::WriteEvent(GM, TEXT("call_choice"), Fields);
-	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, Before);
+	LFOperatorCallPrivate::LogIfOfferOrEnd(GM, Session, Before, AnswersAsked, AnswersUsed, LastTurnedDown);
 
-	// Her last line answers a button, so it shows at once, and stays up before the panel closes.
+	// Her last line answers a button, so it shows at once, and stays up until the caller puts the phone down.
 	WrittenBeat = -1.0f;
 	ShownLines = Record.Call.Num();
-	CloseBeat = LFOperatorCallPrivate::LastLineSeconds;
+	LastLineUp = 0.0f;
 	SyncScreen();
 }
 
@@ -554,10 +593,12 @@ void ULFOperatorCall::Tick(float RealDeltaSeconds)
 		return;
 	}
 
-	if (CloseBeat >= 0.0f)
+	if (LastLineUp >= 0.0f)
 	{
-		CloseBeat -= Delta;
-		if (CloseBeat <= 0.0f)
+		// The call is decided. Her last line stays until the caller puts the phone down (Escape).
+		// A scripted run has nobody to do that, so there the panel still closes by itself.
+		LastLineUp += Delta;
+		if (LastLineUp >= LFOperatorCallPrivate::LastLineSeconds && ULFAutoPlaySubsystem::IsRequested())
 		{
 			Close();
 		}
@@ -582,9 +623,9 @@ void ULFOperatorCall::RevealNow()
 	{
 		ShownLines = GM->GetRecord().Call.Num();
 	}
-	if (Session.State() == FLFCallSession::EState::Over && CloseBeat < 0.0f)
+	if (Session.State() == FLFCallSession::EState::Over && LastLineUp < 0.0f)
 	{
-		CloseBeat = LFOperatorCallPrivate::LastLineSeconds;
+		LastLineUp = 0.0f;
 	}
 }
 
@@ -621,8 +662,20 @@ void ULFOperatorCall::SyncScreen()
 			Hud.CallLines.Add(Record.Call[Index]);
 		}
 
+		// The call is decided and her last line is up. Nothing closes the panel but the caller,
+		// so the screen says how, as a line of stage direction that the record never holds.
+		if (bOpen && !bBeat && State == FLFCallSession::EState::Over && !ULFAutoPlaySubsystem::IsRequested())
+		{
+			FLFCallLine HowToLeave;
+			HowToLeave.Speaker = ELFCallSpeaker::Narration;
+			HowToLeave.Text = LFOperatorCallPrivate::LastLineHint;
+			Hud.CallLines.Add(HowToLeave);
+		}
+
 		Hud.bCallWaiting = bOpen && (bBeat || State == FLFCallSession::EState::WaitingForOperator);
 		Hud.bCallCanType = bOpen && !bBeat && State == FLFCallSession::EState::WaitingForCaller;
+		// True while her lines in this call may still be the AI's own: a key is set and she has not been given up on.
+		Hud.bOperatorLive = bOpen && Client.IsValid() && Client->IsConfigured() && Session.UseAI();
 		Hud.bOfferUp = bOfferShown;
 		Hud.OfferChoices.Reset();
 		for (const ELFReturned Who : ChoicesOnScreen)
@@ -643,7 +696,7 @@ void ULFOperatorCall::Close()
 
 	bOpen = false;
 	WrittenBeat = -1.0f;
-	CloseBeat = -1.0f;
+	LastLineUp = -1.0f;
 	WaitedSeconds = 0.0f;
 	ChoicesOnScreen.Reset();
 
@@ -665,6 +718,7 @@ void ULFOperatorCall::Close()
 		FLFHudModel& Hud = Controller->Hud();
 		Hud.bCallWaiting = false;
 		Hud.bCallCanType = false;
+		Hud.bOperatorLive = false;
 		Hud.bOfferUp = false;
 		Hud.OfferChoices.Reset();
 		Hud.OnCallerLine = nullptr;

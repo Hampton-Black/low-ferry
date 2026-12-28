@@ -18,7 +18,10 @@ It answers POST <prefix>/chat/completions, and the prefix picks how it behaves:
                   6  waits 20 seconds before answering
                 The game gives up on her after two bad answers in one call, so the count
                 runs across calls: the first call sees faults 1 and 2, the next 3 and 4.
-  /fault/N/v1   Always fault N (1 to 6), to aim a run at one of them.
+                The count starts again with each stand-in, and Scripts/autoplay.sh starts
+                a new one for every run, so one scripted night meets only faults 1 and 2.
+  /fault/N/v1   Always fault N (1 to 6), to aim a run at one of them
+                (LF_OPERATOR=fault/N Scripts/autoplay.sh night-kill).
   /slow/v1      Always waits 20 seconds before answering.
 
 GET /health answers 200 "ok". A POST without "Authorization: Bearer <something>" gets 401.

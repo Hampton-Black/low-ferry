@@ -18,8 +18,10 @@
  * - A held still key goes still again by itself the moment the wait is over. Nothing has to be
  *   let go and pressed again.
  * - During the beat before a restart the deck holds still: nobody moves and nobody fires.
- * - Once the fight is won nothing ticks, so a man who was still walking off stays where he was.
- *   The game clears the deck itself.
+ * - Once the fight is won the record is closed and no key does anything, but a man who was
+ *   walking off keeps walking, at full speed, until he is gone. The game clears the deck itself.
+ * - A man's shot that cover stops is reported as far as the thing that stopped it, so the game
+ *   never draws it through a crate.
  */
 namespace LFFightSimPrivate
 {
@@ -66,6 +68,25 @@ namespace LFFightSimPrivate
 		Him.bFiredThisLean = false;
 		Him.TimeLeft = RollHide(Rolls);
 	}
+
+	/**
+	 * Where a man's shot from From at To stops: at the first solid or metal thing on the line,
+	 * or at To if nothing stops it. Glass, men and gun hands do not stop it.
+	 */
+	FVector ShotStop(const FLFShotScene& Scene, const FVector& From, const FVector& To)
+	{
+		TArray<int32> PassedThrough;
+		FLFSceneHit Met;
+		while (Scene.Trace(From, To, Met, PassedThrough))
+		{
+			if (Met.Surface == ELFSurface::Solid || Met.Surface == ELFSurface::Metal)
+			{
+				return Met.Point;
+			}
+			PassedThrough.Add(Met.ShapeIndex);
+		}
+		return To;
+	}
 }
 
 void FLFFightSim::Begin(FLFNightRecord& InRecord, int32 InSeed)
@@ -90,12 +111,26 @@ void FLFFightSim::Begin(FLFNightRecord& InRecord, int32 InSeed)
 
 void FLFFightSim::Tick(float RealDeltaSeconds, const FLFFightInput& Input)
 {
-	if (Record == nullptr || bWon)
+	if (Record == nullptr)
 	{
 		return;
 	}
 
 	const float RealDelta = FMath::Max(RealDeltaSeconds, 0.0f);
+
+	// Won: the record is closed and the keys are dead. Only the men already walking off still
+	// move, at full speed, so the last man is seen to leave. Walking off touches no record.
+	if (bWon)
+	{
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			if (Men[Index].State == ELFManState::Leaving)
+			{
+				TickMan(Men[Index], RealDelta, Input);
+			}
+		}
+		return;
+	}
 
 	// The beat before the fight starts over. The deck holds still and no key does anything.
 	if (RestartLeft > 0.0f)
@@ -166,6 +201,18 @@ bool FLFFightSim::CanCall() const
 		&& Record->bSecretKnown[AimedManIndex];
 }
 
+bool FLFFightSim::IsAnyoneLeaving() const
+{
+	for (int32 Index = 0; Index < LFManCount; ++Index)
+	{
+		if (Men[Index].State == ELFManState::Leaving)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool FLFFightSim::CanBend() const
 {
 	if (!CanCall())
@@ -202,8 +249,8 @@ const TCHAR* FLFFightSim::ManWord(int32 Index) const
 	case ELFManState::Telegraphing:
 		return Him.Intent == ELFManIntent::Run ? TEXT("eyeing the rail") : TEXT("drawing");
 	case ELFManState::LeanedOut:
-		// Leaned out with his gun up: the draw he showed, carried through.
-		return TEXT("drawing");
+		// Leaned out with his gun up. Not "drawing": his hand can no longer be hit.
+		return TEXT("aiming");
 	case ELFManState::Running:
 		return TEXT("eyeing the rail");
 	case ELFManState::Rattled:
@@ -317,7 +364,8 @@ void FLFFightSim::UpdateAim(const FLFFightInput& Input)
 		Bent = LFShotSolver::SolveBend(CurrentScene, Input.Muzzle, AimedManIndex, Men[AimedManIndex].Chest());
 	}
 
-	if (Straight.End == ELFShotEnd::Killed || (bKnown && Bent.bValid))
+	// A kill line only counts with a round to fire it: an empty gun has no fire to hold.
+	if (Record->LiveRounds() > 0 && (Straight.End == ELFShotEnd::Killed || (bKnown && Bent.bValid)))
 	{
 		PlayerState.bBreathHadKillLine = true;
 	}
@@ -455,7 +503,8 @@ void FLFFightSim::TickMan(FLFManSim& Him, float GameDeltaSeconds, const FLFFight
 			{
 				// Geometry first: a line stopped by anything solid or metal is a miss, with no roll.
 				bool bHit = false;
-				if (!CurrentScene.IsBlocked(Gun, Input.Chest))
+				const bool bBlocked = CurrentScene.IsBlocked(Gun, Input.Chest);
+				if (!bBlocked)
 				{
 					const float Chance = LFTuning::HitChance * (Record->bLampOut ? LFTuning::DarkHitScale : 1.0f);
 					bHit = Random.FRand() < Chance;
@@ -464,7 +513,8 @@ void FLFFightSim::TickMan(FLFManSim& Him, float GameDeltaSeconds, const FLFFight
 				FLFFightEvent& Shot = Emit(ELFFightEventType::ManFired, Index);
 				Shot.bFlag = bHit;
 				Shot.From = Gun;
-				Shot.To = Input.Chest;
+				// A stopped shot ends where it was stopped, so it is never drawn through cover.
+				Shot.To = bBlocked ? LFFightSimPrivate::ShotStop(CurrentScene, Gun, Input.Chest) : Input.Chest;
 
 				if (bHit)
 				{

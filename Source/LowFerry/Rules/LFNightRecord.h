@@ -54,7 +54,7 @@ enum class ELFCallEnding : uint8
 	KeptRounds,
 	/** There were no live rounds, so there was nothing to trade. */
 	NoRounds,
-	/** She hung up. */
+	/** She hung up. Nothing files this today: her hang-up is always for want of rounds, which is NoRounds. */
 	OperatorHungUp
 };
 
@@ -97,7 +97,7 @@ struct FLFNightRecord
 	ELFPhoneState Phone = ELFPhoneState::Silent;
 	ELFCallEnding CallEnding = ELFCallEnding::NeverAnswered;
 	ELFReturned Returned = ELFReturned::Nobody;
-	/** True once she has put the offer up. A call picked up again starts from the offer. */
+	/** True once she has put the offer up. A call picked up again starts from the offer. Trade and KeepRounds are refused until it is set. */
 	bool bOfferMade = false;
 	/** Every line of the call, in order, across put-downs. */
 	TArray<FLFCallLine> Call;
@@ -140,10 +140,10 @@ struct FLFNightRecord
 	/** A rattled man heard his secret. Standing -> BackedDown. Fight phase only. */
 	bool BackDown(ELFMan Man);
 
-	/** The player was hit. Returns the new count. */
+	/** The player was hit. Returns the new count. Fight phase only: outside it nothing changes and the count is returned as it stands. */
 	int32 TakeHit();
 
-	/** Counts a breath that ended with no round fired and no call made. */
+	/** Counts a breath that ended with no round fired and no call made. Fight phase only. */
 	void NoteHeldBreath(bool bHadKillLine);
 
 	/**
@@ -168,21 +168,19 @@ struct FLFNightRecord
 	TArray<ELFReturned> TradeOptions() const;
 
 	/**
-	 * Spends one cartridge on a name. Allowed only while InCall, and only for a value in TradeOptions().
+	 * Spends one cartridge on a name. Allowed only while InCall, once the offer has been made
+	 * (bOfferMade), and only for a value in TradeOptions().
 	 * The lowest-numbered Live chamber becomes Empty. Returned is set. For a man, his casing
 	 * loses its name (CasingMan -> -1) and stays Spent. Ends the call: CallEnding Traded,
 	 * phone Dead, phase WalkHome.
 	 */
 	bool Trade(ELFReturned Who);
 
-	/** The player was offered the trade and kept the rounds. Ends the call: KeptRounds, phone Dead, phase WalkHome. InCall only. */
+	/** The player was offered the trade and kept the rounds. Ends the call: KeptRounds, phone Dead, phase WalkHome. InCall only, and only once the offer has been made (bOfferMade). */
 	bool KeepRounds();
 
-	/** There was nothing to trade. Ends the call: NoRounds, phone Dead, phase WalkHome. InCall only. */
+	/** There was nothing to trade. Ends the call: NoRounds, phone Dead, phase WalkHome. InCall only, and only with no live round. */
 	bool EndCallNoRounds();
-
-	/** She hung up before any trade. Ends the call: OperatorHungUp, phone Dead, phase WalkHome. InCall only. */
-	bool EndCallHungUp();
 
 	// --- What is true ------------------------------------------------------
 

@@ -41,6 +41,23 @@ namespace LFGameModePrivate
 	/** Below this the player has fallen out of the world, which the town is built never to allow. */
 	inline constexpr double FallDepth = -2000.0;
 
+	// --- The edge of the lakebed --------------------------------------------------
+	//
+	// The ground is one slab, 400 m either way along the street's line (X) and 200 m either way
+	// across it (Y), centred on the town. A player who walks this far from the middle is turned
+	// round before the edge. The laundromat lies beyond the slab and is not part of this.
+	inline constexpr double LakebedHalfX = 40000.0;
+	inline constexpr double LakebedHalfY = 20000.0;
+	/** How far short of the edge he is turned round, and how far inside that line he is set down, in cm. */
+	inline constexpr double LakebedTurnBackMargin = 2500.0;
+	inline constexpr double LakebedSetBack = 200.0;
+	/** Past the slab by more than this, he is somewhere else (the laundromat), not at the edge. */
+	inline constexpr double LakebedBeyond = 600.0;
+	inline constexpr float LakebedBannerSeconds = 6.0f;
+
+	/** While the phone rings unanswered after the fight, the line about it comes back this often (real seconds). There is no sound to carry it. */
+	inline constexpr float PhoneRemindSeconds = 20.0f;
+
 	/** How near the top of the gangway (cm, along the deck) counts as trying to leave, and how far back counts as having given up. */
 	inline constexpr double GangwayNear = 220.0;
 	inline constexpr double GangwayFar = 420.0;
@@ -241,6 +258,49 @@ void ALFGameMode::Tick(float DeltaSeconds)
 		bSaidGangwayBarred = false;
 	}
 
+	// The phone goes on ringing, and the screen is the only place it can be heard. Say it again
+	// now and then, so a line lost under a pause or a stray click is not lost for good.
+	const bool bPhoneWaiting = Record.Phase == ELFPhase::Aftermath && Record.Phone == ELFPhoneState::Ringing
+		&& !bInLaundromat && !bLeaving && !(FightDirector && FightDirector->IsFightOn());
+	if (!bPhoneWaiting)
+	{
+		PhoneUnsaidSeconds = 0.0f;
+	}
+	else if (Controller && !Controller->IsScreenTaken() && !Controller->IsBannerUp())
+	{
+		PhoneUnsaidSeconds += RealSeconds;
+		if (PhoneUnsaidSeconds >= Local::PhoneRemindSeconds)
+		{
+			PhoneUnsaidSeconds = 0.0f;
+			Controller->Announce(LFStory::ScreenLine(ELFScreenLine::PhoneRinging), Local::PhoneRingingBannerSeconds);
+		}
+	}
+
+	// The lakebed has an edge a long walk from town. Turn him round before he reaches it.
+	if (Player && Controller)
+	{
+		const FVector Feet = Player->GetFeetLocation();
+		const double InsideX = Local::LakebedHalfX - Local::LakebedTurnBackMargin;
+		const double InsideY = Local::LakebedHalfY - Local::LakebedTurnBackMargin;
+		const bool bOnTheSlab = FMath::Abs(Feet.X) < Local::LakebedHalfX + Local::LakebedBeyond
+			&& FMath::Abs(Feet.Y) < Local::LakebedHalfY + Local::LakebedBeyond;
+		if (bOnTheSlab && (FMath::Abs(Feet.X) > InsideX || FMath::Abs(Feet.Y) > InsideY))
+		{
+			const FVector Back(
+				FMath::Clamp(Feet.X, -(InsideX - Local::LakebedSetBack), InsideX - Local::LakebedSetBack),
+				FMath::Clamp(Feet.Y, -(InsideY - Local::LakebedSetBack), InsideY - Local::LakebedSetBack),
+				0.0);
+			// Facing the middle of town, where the lights are.
+			const double YawToTown = FMath::RadiansToDegrees(FMath::Atan2(-Back.Y, -Back.X));
+			Player->PlaceAt(Back, YawToTown);
+			Controller->Announce(LFStory::ScreenLine(ELFScreenLine::WalkedOffTheEdge), Local::LakebedBannerSeconds);
+			if (ULFSessionSubsystem* Session = GetSession())
+			{
+				Session->LogEvent(TEXT("turned_back_at_edge"));
+			}
+		}
+	}
+
 	// Nothing in town should let the player fall through it. If something does, say so loudly
 	// and put them back somewhere the night can go on from.
 	if (Player && Player->GetActorLocation().Z < Local::FallDepth)
@@ -262,6 +322,11 @@ void ALFGameMode::Tick(float DeltaSeconds)
 			const FTransform Arrival = Town->GetArrivalTransform();
 			const FVector FeetBelowCentre = Player->GetActorLocation() - Player->GetFeetLocation();
 			Player->PlaceAt(Arrival.GetLocation() - FeetBelowCentre, Arrival.Rotator().Yaw);
+			// Out in the open it can only have been the lakebed's edge. Say where he is and why.
+			if (Controller)
+			{
+				Controller->Announce(LFStory::ScreenLine(ELFScreenLine::WalkedOffTheEdge), Local::LakebedBannerSeconds);
+			}
 		}
 
 		if (ULFSessionSubsystem* Session = GetSession())
@@ -375,7 +440,7 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 			{
 				if (Screen)
 				{
-					Screen->Announce(FString::Printf(TEXT("You know something about %s now."), LFStory::ManFirstName(Secret)), Inner::SecretBannerSeconds);
+					Screen->Announce(LFStory::SecretLearnedLine(Secret, Self->Record), Inner::SecretBannerSeconds);
 				}
 				if (PlayLog)
 				{
@@ -481,7 +546,7 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 	case ELFInteractKind::Phone:
 	{
 		const ELFPhoneState Phone = Record.Phone;
-		const bool bQuiet = FPlatformTime::Seconds() < PhoneQuietUntil;
+		const bool bQuiet = IsPhoneQuiet();
 		bool bPickedUp = false;
 
 		if (Phone == ELFPhoneState::Ringing && !bQuiet && OperatorCall)
@@ -493,7 +558,7 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 		{
 			TArray<FLFSpeech> Lines;
 			FLFSpeech& Line = Lines.AddDefaulted_GetRef();
-			Line.Text = TEXT("The line is dead.");
+			Line.Text = LFStory::ScreenLine(ELFScreenLine::LineDead);
 			Controller->ShowSpeech(Lines);
 		}
 
@@ -602,6 +667,7 @@ void ALFGameMode::OnFightWon()
 		Controller->SetHint(FString());
 		Controller->Announce(LFStory::ScreenLine(ELFScreenLine::PhoneRinging), Local::PhoneRingingBannerSeconds);
 	}
+	PhoneUnsaidSeconds = 0.0f;
 
 	if (ULFSessionSubsystem* Session = GetSession())
 	{
@@ -725,6 +791,11 @@ void ALFGameMode::OnCallChanged()
 	LastPhone = Record.Phone;
 
 	RefreshWorld();
+}
+
+bool ALFGameMode::IsPhoneQuiet() const
+{
+	return Record.Phone == ELFPhoneState::Ringing && FPlatformTime::Seconds() < PhoneQuietUntil;
 }
 
 void ALFGameMode::ShowNightCard()

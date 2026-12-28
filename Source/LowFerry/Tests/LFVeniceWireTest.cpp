@@ -342,4 +342,76 @@ bool FLFVeniceWireReplyRejectedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFVeniceWireSafeBaseUrlTest, "LowFerry.Operator.Wire.SafeBaseUrl",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FLFVeniceWireSafeBaseUrlTest::RunTest(const FString& Parameters)
+{
+	// Where the key may go: anywhere encrypted, or this machine.
+	const TCHAR* Safe[] =
+	{
+		TEXT("https://api.venice.ai/api/v1"),
+		TEXT("HTTPS://api.venice.ai/api/v1"),
+		TEXT("http://127.0.0.1:8765/good/v1"),
+		TEXT("http://127.0.0.1"),
+		TEXT("http://localhost:8765/fault/3/v1"),
+		TEXT("http://localhost/v1"),
+		TEXT("http://[::1]:8765/good/v1"),
+	};
+	for (const TCHAR* Url : Safe)
+	{
+		TestTrue(FString::Printf(TEXT("the key may be sent to %s"), Url), LFVeniceWire::IsSafeBaseUrl(Url));
+	}
+
+	// Where it may not: plain http to any other machine, however the address is dressed.
+	const TCHAR* Unsafe[] =
+	{
+		TEXT(""),
+		TEXT("https://"),
+		TEXT("http://api.venice.ai/api/v1"),
+		TEXT("http://example.com/v1"),
+		TEXT("http://127.0.0.1.example.com/v1"),
+		TEXT("http://localhost.example.com/v1"),
+		TEXT("http://localhost:80@example.com/v1"),
+		TEXT("http://127.0.0.10/v1"),
+		TEXT("ftp://127.0.0.1/v1"),
+		TEXT("api.venice.ai/api/v1"),
+	};
+	for (const TCHAR* Url : Unsafe)
+	{
+		TestFalse(FString::Printf(TEXT("the key may not be sent to '%s'"), Url), LFVeniceWire::IsSafeBaseUrl(Url));
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFVeniceWireErrorMessageTest, "LowFerry.Operator.Wire.ErrorMessage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FLFVeniceWireErrorMessageTest::RunTest(const FString& Parameters)
+{
+	using namespace LFVeniceWireTestPrivate;
+
+	// The shapes a refusal comes in.
+	TestEqual(TEXT("error as a string"), LFVeniceWire::ErrorMessage(TEXT("{\"error\":\"Authentication failed\"}")), FString(TEXT("Authentication failed")));
+	TestEqual(TEXT("error as an object with a message"), LFVeniceWire::ErrorMessage(TEXT("{\"error\":{\"message\":\"Invalid model\",\"code\":\"bad_request\"}}")), FString(TEXT("Invalid model")));
+	TestEqual(TEXT("a top-level message"), LFVeniceWire::ErrorMessage(TEXT("{\"message\":\"Too many requests\"}")), FString(TEXT("Too many requests")));
+
+	// Nothing to say: no message is made up, and a body that is not JSON is never quoted.
+	TestTrue(TEXT("an empty body"), LFVeniceWire::ErrorMessage(FString()).IsEmpty());
+	TestTrue(TEXT("a body that is not JSON"), LFVeniceWire::ErrorMessage(TEXT("<html>bad gateway</html>")).IsEmpty());
+	TestTrue(TEXT("an object with no error"), LFVeniceWire::ErrorMessage(TEXT("{\"id\":\"x\",\"choices\":[]}")).IsEmpty());
+	TestTrue(TEXT("an error that is a number"), LFVeniceWire::ErrorMessage(TEXT("{\"error\":500}")).IsEmpty());
+	TestTrue(TEXT("a good answer"), LFVeniceWire::ErrorMessage(BodyWithContent(TurnText(TEXT("ask"), TEXT("Who are you calling about?")))).IsEmpty());
+
+	// Fit for one log line.
+	TestEqual(TEXT("line breaks become spaces"), LFVeniceWire::ErrorMessage(TEXT("{\"error\":\"first\\nsecond\\r\\n\"}")), FString(TEXT("first second")));
+
+	const TSharedPtr<FJsonObject> Long = MakeShared<FJsonObject>();
+	Long->SetStringField(TEXT("error"), FString::ChrN(500, TEXT('x')));
+	TestEqual(TEXT("a long message is cut to 200 characters"), LFVeniceWire::ErrorMessage(WriteObject(Long)).Len(), 200);
+
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

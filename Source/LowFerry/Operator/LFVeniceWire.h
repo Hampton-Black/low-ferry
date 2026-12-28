@@ -38,4 +38,18 @@ namespace LFVeniceWire
 	 * not a known move word, or if "line" is missing or not a string.
 	 */
 	bool ParseReply(const FString& ResponseBody, ELFOperatorMove& OutMove, FString& OutLine, FString& OutWhyNot);
+
+	/**
+	 * True if the key may be sent to this base URL: any https address, or plain http to this
+	 * machine only (127.0.0.1, localhost or [::1]), which is where the stand-in listens.
+	 * Anything else would carry the key in clear text.
+	 */
+	bool IsSafeBaseUrl(const FString& BaseUrl);
+
+	/**
+	 * What the service said when it turned a request down, for the log: the text of
+	 * {"error": "..."} or {"error": {"message": "..."}} (or a top-level "message") in the
+	 * response body, on one line and cut to 200 characters. Empty if the body holds none.
+	 */
+	FString ErrorMessage(const FString& ResponseBody);
 }

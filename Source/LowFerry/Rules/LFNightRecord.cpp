@@ -204,12 +204,21 @@ bool FLFNightRecord::BackDown(ELFMan Man)
 
 int32 FLFNightRecord::TakeHit()
 {
+	// Nobody is shooting outside the fight: the count stays as it is.
+	if (Phase != ELFPhase::Fight)
+	{
+		return HitsTaken;
+	}
 	++HitsTaken;
 	return HitsTaken;
 }
 
 void FLFNightRecord::NoteHeldBreath(bool bHadKillLine)
 {
+	if (Phase != ELFPhase::Fight)
+	{
+		return;
+	}
 	++BreathsHeld;
 	if (bHadKillLine)
 	{
@@ -272,7 +281,8 @@ TArray<ELFReturned> FLFNightRecord::TradeOptions() const
 
 bool FLFNightRecord::Trade(ELFReturned Who)
 {
-	if (Phone != ELFPhoneState::InCall || !TradeOptions().Contains(Who))
+	// Nothing is sold before she has named the price.
+	if (Phone != ELFPhoneState::InCall || !bOfferMade || !TradeOptions().Contains(Who))
 	{
 		return false;
 	}
@@ -309,7 +319,8 @@ bool FLFNightRecord::Trade(ELFReturned Who)
 
 bool FLFNightRecord::KeepRounds()
 {
-	if (Phone != ELFPhoneState::InCall)
+	// There is nothing to turn down until the offer has been made.
+	if (Phone != ELFPhoneState::InCall || !bOfferMade)
 	{
 		return false;
 	}
@@ -319,21 +330,12 @@ bool FLFNightRecord::KeepRounds()
 
 bool FLFNightRecord::EndCallNoRounds()
 {
-	if (Phone != ELFPhoneState::InCall)
+	// "There was nothing to trade" is only filed when it is true.
+	if (Phone != ELFPhoneState::InCall || LiveRounds() > 0)
 	{
 		return false;
 	}
 	LFNightRecordPrivate::EndCall(*this, ELFCallEnding::NoRounds);
-	return true;
-}
-
-bool FLFNightRecord::EndCallHungUp()
-{
-	if (Phone != ELFPhoneState::InCall)
-	{
-		return false;
-	}
-	LFNightRecordPrivate::EndCall(*this, ELFCallEnding::OperatorHungUp);
 	return true;
 }
 

@@ -1,5 +1,6 @@
 #include "Game/LFSessionSubsystem.h"
 
+#include "Dev/LFAutoPlaySubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "HAL/FileManager.h"
@@ -26,6 +27,32 @@ namespace LFSessionPrivate
 	const TCHAR* const ModelName = TEXT("VENICE_MODEL");
 	const TCHAR* const DefaultBaseUrl = TEXT("https://api.venice.ai/api/v1");
 	const TCHAR* const DefaultModel = TEXT("claude-haiku-5-5");
+	/** Set to anything in the environment, this keeps the game from reading the .env file. */
+	const TCHAR* const NoDotEnvName = TEXT("LF_NO_DOTENV");
+	/** The seed of every night's fight when no -Seed=N is given. */
+	inline constexpr int32 DefaultSeed = 2;
+	/** Where scripted runs and test runs keep their play logs, under Saved/PlayLog. */
+	const TCHAR* const AutoLogFolder = TEXT("auto");
+
+	/** True when Url begins with Prefix and the host name ends there (a port, a path or nothing follows). */
+	bool HasHost(const FString& Url, const TCHAR* Prefix)
+	{
+		if (!Url.StartsWith(Prefix, ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+		const int32 After = FCString::Strlen(Prefix);
+		return After >= Url.Len() || Url[After] == TEXT(':') || Url[After] == TEXT('/');
+	}
+
+	/** The key may go to an https address, or over plain http to this computer only. */
+	bool IsSafeForKey(const FString& BaseUrl)
+	{
+		return BaseUrl.StartsWith(TEXT("https://"), ESearchCase::IgnoreCase)
+			|| HasHost(BaseUrl, TEXT("http://127.0.0.1"))
+			|| HasHost(BaseUrl, TEXT("http://localhost"))
+			|| HasHost(BaseUrl, TEXT("http://[::1]"));
+	}
 
 	// --- Words for the play log ------------------------------------------------
 
@@ -285,14 +312,20 @@ void ULFSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	Night = 1;
-	BaseSeed = 1;
+	BaseSeed = LFSessionPrivate::DefaultSeed;
 	FParse::Value(FCommandLine::Get(), TEXT("Seed="), BaseSeed);
+	bPrefersFirstPerson = false;
 
 	SessionStart = FPlatformTime::Seconds();
 	LastSummary.Reset();
 
 	const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"));
-	const FString LogDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("PlayLog"));
+	FString LogDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("PlayLog"));
+	// A scripted night or a test run is not a night somebody played. Its log goes in a folder of its own.
+	if (ULFAutoPlaySubsystem::IsRequested() || FParse::Param(FCommandLine::Get(), TEXT("unattended")))
+	{
+		LogDir = LogDir / LFSessionPrivate::AutoLogFolder;
+	}
 	IFileManager::Get().MakeDirectory(*LogDir, true);
 	LogPath = LogDir / (Stamp + TEXT(".jsonl"));
 	UE_LOG(LogLowFerry, Log, TEXT("Play log: %s"), *LogPath);
@@ -424,8 +457,12 @@ void ULFSessionSubsystem::LoadVeniceSettings()
 {
 	namespace Local = LFSessionPrivate;
 
+	// A run that asked for no key at all must not find one in the file either.
 	TMap<FString, FString> DotEnv;
-	Local::ReadDotEnv(FPaths::ProjectDir() / TEXT(".env"), DotEnv);
+	if (FPlatformMisc::GetEnvironmentVariable(Local::NoDotEnvName).TrimStartAndEnd().IsEmpty())
+	{
+		Local::ReadDotEnv(FPaths::ProjectDir() / TEXT(".env"), DotEnv);
+	}
 
 	FString KeyFrom;
 	FString Unused;
@@ -444,6 +481,13 @@ void ULFSessionSubsystem::LoadVeniceSettings()
 	if (VeniceModel.IsEmpty())
 	{
 		VeniceModel = Local::DefaultModel;
+	}
+
+	// Plain http to another computer would carry the key in the clear. Go without it instead.
+	if (!VeniceKey.IsEmpty() && !Local::IsSafeForKey(VeniceBaseUrl))
+	{
+		VeniceKey.Reset();
+		UE_LOG(LogLowFerry, Warning, TEXT("Operator: the base URL %s was refused: it must be https, or http on 127.0.0.1, localhost or [::1]. The key is not used and the call will use written lines."), *VeniceBaseUrl);
 	}
 
 	// Said once. Whether there is a key and where it came from, never the key or anything about it.

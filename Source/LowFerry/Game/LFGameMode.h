@@ -52,8 +52,8 @@ public:
 	 * - Man: shows LFStory::TalkToMan.
 	 * - Readable: shows LFStory::Read, except that once the record's DoorsOpen() is true the
 	 *   closet door calls EnterLaundromat and the ticket hut door calls ShowNightCard.
-	 * - Phone: picks up if it is ringing (and not within PhoneRingAgainSeconds of being put
-	 *   down); says the line is dead if it is.
+	 * - Phone: picks up if it is ringing (and not quiet: see IsPhoneQuiet); says the line is
+	 *   dead if it is.
 	 * - LaundromatExit: LeaveLaundromat.
 	 * Every interaction is written to the play log.
 	 */
@@ -72,6 +72,11 @@ public:
 
 	/** Called by the operator call whenever the record changed (a line was said, a trade made, the phone put down). */
 	void OnCallChanged();
+	/**
+	 * True for LFTuning::PhoneRingAgainSeconds after the receiver went down mid-call: the phone
+	 * will ring again but cannot be picked up yet, so nothing should offer it. Real seconds.
+	 */
+	bool IsPhoneQuiet() const;
 
 	/** Shows the card at the landing with "Step through" and "Not yet", and writes the night's summary to the play log. */
 	void ShowNightCard();
@@ -100,4 +105,6 @@ private:
 	bool bSaidArrival = false;
 	/** The barred-gangway line has been shown for this walk up to the bar. Cleared when the player steps back from it. */
 	bool bSaidGangwayBarred = false;
+	/** Real seconds the phone has gone on ringing unanswered since the screen last said so. */
+	float PhoneUnsaidSeconds = 0.0f;
 };

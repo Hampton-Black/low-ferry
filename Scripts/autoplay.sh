@@ -1,19 +1,34 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys
+#   (keys presses the real keys: the runner adds -AutoPlayRealInput for it by itself)
 # Output lands in Saved/AutoPlay/<script>/ (PNG files and result.json).
 # It renders off screen, so no window appears. Set LF_VISIBLE=1 to watch it.
 #
 # The Operator: by default the phone talks to a stand-in server started here
 # (Scripts/standin_operator.py), so a run costs nothing and repeats exactly.
-#   LF_OPERATOR=good   a well-behaved stand-in (default)
-#   LF_OPERATOR=bad    a stand-in that misbehaves in every way the game must survive (default for night-kill)
-#   LF_OPERATOR=slow   a stand-in that never answers in time
-#   LF_OPERATOR=live   the real Venice AI, using VENICE_API_KEY from the environment or .env
-#   LF_OPERATOR=none   no key at all: the call runs on written lines
+#   LF_OPERATOR=good     a well-behaved stand-in (default)
+#   LF_OPERATOR=bad      a stand-in that misbehaves, one fault per request (default for night-kill).
+#                        The game gives up on her after two bad answers, so one run sees
+#                        only faults 1 and 2 of the six.
+#   LF_OPERATOR=fault/N  a stand-in that always makes fault N (1 to 6; the list is at the
+#                        top of Scripts/standin_operator.py), to aim a run at one of them
+#   LF_OPERATOR=slow     a stand-in that never answers in time
+#   LF_OPERATOR=live     the real Venice AI, using VENICE_API_KEY from the environment or .env
+#   LF_OPERATOR=none     no key at all: the call runs on written lines
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+
+# The two things this script starts, and the only two it ever stops.
+PID=""
+STANDIN_PID=""
+stop_started() {
+	if [ -n "$PID" ]; then /bin/kill "$PID" 2>/dev/null; fi
+	if [ -n "$STANDIN_PID" ]; then /bin/kill "$STANDIN_PID" 2>/dev/null; fi
+}
+# Interrupted: do not leave an Unreal with no window, or the stand-in, running behind.
+trap 'stop_started; echo "AUTOPLAY FAILED: interrupted"; exit 1' INT TERM
 
 SCRIPT="${1:?usage: Scripts/autoplay.sh <script>}"
 shift
@@ -26,20 +41,31 @@ LOG="$LOG_DIR/autoplay-$SCRIPT.log"
 DEFAULT_OPERATOR="good"
 if [ "$SCRIPT" = "night-kill" ]; then DEFAULT_OPERATOR="bad"; fi
 OPERATOR="${LF_OPERATOR:-$DEFAULT_OPERATOR}"
-STANDIN_PID=""
+# Passed to the game when the night is expected to hear lines of her own.
+EXPECT_AI=""
 case "$OPERATOR" in
-	good|bad|slow)
+	good|bad|slow|fault/[1-6])
 		PORT="${LF_STANDIN_PORT:-8765}"
 		/usr/bin/python3 -I "$PROJ_DIR/Scripts/standin_operator.py" "$PORT" > "$LOG_DIR/standin-$SCRIPT.log" 2>&1 &
 		STANDIN_PID=$!
+		HEALTHY=0
 		for _ in 1 2 3 4 5 6 7 8 9 10; do
-			if /usr/bin/curl -s -m 1 "http://127.0.0.1:$PORT/health" > /dev/null 2>&1; then break; fi
+			if /usr/bin/curl -s -m 1 "http://127.0.0.1:$PORT/health" > /dev/null 2>&1; then HEALTHY=1; break; fi
 			/bin/sleep 0.3
 		done
+		# Both must hold: ours is alive, and the port answers. A port held by an older
+		# stand-in answers too, but ours will have stopped, unable to listen.
+		if [ "$HEALTHY" -ne 1 ] || ! /bin/kill -0 "$STANDIN_PID" 2>/dev/null; then
+			echo "AUTOPLAY FAILED: the stand-in did not start on port $PORT (is something else using it?). See $LOG_DIR/standin-$SCRIPT.log"
+			stop_started
+			exit 1
+		fi
 		export VENICE_BASE_URL="http://127.0.0.1:$PORT/$OPERATOR/v1"
 		export VENICE_API_KEY="stand-in-not-a-real-key"
+		if [ "$OPERATOR" = "good" ]; then EXPECT_AI="-ExpectAI"; fi
 		;;
 	none)
+		# The game reads .env by itself too; LF_NO_DOTENV tells it not to.
 		unset VENICE_API_KEY
 		export LF_NO_DOTENV=1
 		;;
@@ -48,6 +74,7 @@ case "$OPERATOR" in
 			echo "AUTOPLAY FAILED: LF_OPERATOR=live needs VENICE_API_KEY in the environment or in .env"
 			exit 1
 		fi
+		EXPECT_AI="-ExpectAI"
 		;;
 	*)
 		echo "AUTOPLAY FAILED: unknown LF_OPERATOR '$OPERATOR'"
@@ -56,7 +83,7 @@ case "$OPERATOR" in
 esac
 
 "$UE_EDITOR" "$UPROJECT" -game -windowed -ResX="${LF_RESX:-1280}" -ResY="${LF_RESY:-720}" \
-	-AutoPlay="$SCRIPT" $OFFSCREEN -nosound -unattended -nosplash -abslog="$LOG" "$@" > "$LOG_DIR/autoplay-$SCRIPT.stdout.txt" 2>&1 &
+	-AutoPlay="$SCRIPT" $OFFSCREEN $EXPECT_AI -nosound -unattended -nosplash -abslog="$LOG" "$@" > "$LOG_DIR/autoplay-$SCRIPT.stdout.txt" 2>&1 &
 PID=$!
 
 # The game quits by itself. Stop it only if it runs far past any sensible length.
@@ -71,7 +98,9 @@ while /bin/kill -0 "$PID" 2>/dev/null; do
 		break
 	fi
 done
+PID=""
 if [ -n "$STANDIN_PID" ]; then /bin/kill "$STANDIN_PID" 2>/dev/null; fi
+STANDIN_PID=""
 
 if [ ! -f "$OUT/result.json" ]; then
 	echo "AUTOPLAY FAILED: no result was written. Errors in the log:"

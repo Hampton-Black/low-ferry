@@ -15,14 +15,20 @@ if [ ! -x "$UE_EDITOR" ]; then
 fi
 /bin/mkdir -p "$LOG_DIR"
 
-# The Operator's key. Real environment variables win; otherwise read .env beside the project.
-# Only VENICE_* lines are taken, and nothing is printed.
-if [ -z "${VENICE_API_KEY:-}" ] && [ -f "$PROJ_DIR/.env" ]; then
+# The Operator's settings, read the way the game reads them: for each name a real
+# environment variable wins, otherwise the line in .env beside the project. Only VENICE_*
+# lines are taken, and nothing is printed. A value may be bare, or wrapped in double or
+# single quotes. LF_NO_DOTENV=1 leaves .env unread (the game honours it too).
+if [ -z "${LF_NO_DOTENV:-}" ] && [ -f "$PROJ_DIR/.env" ]; then
 	while IFS='=' read -r name value; do
 		case "$name" in
 			VENICE_API_KEY|VENICE_BASE_URL|VENICE_MODEL)
-				value="${value%\"}"; value="${value#\"}"
-				export "$name=$value"
+				value="${value%$'\r'}"
+				case "$value" in
+					\"*\") value="${value#\"}"; value="${value%\"}" ;;
+					\'*\') value="${value#\'}"; value="${value%\'}" ;;
+				esac
+				if [ -z "${!name:-}" ]; then export "$name=$value"; fi
 				;;
 		esac
 	done < <(/usr/bin/grep -E '^VENICE_[A-Z_]+=' "$PROJ_DIR/.env")

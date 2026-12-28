@@ -692,6 +692,54 @@ bool FLFFightHeldBreathTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("and nobody dead"), Fight.Record.MenDead(), 0);
 	}
 
+	// An empty gun has no fire to hold: a breath on a known, rattled man is held, but not with a kill line.
+	{
+		FFight Fight(TArray<ELFMan>({ ELFMan::Teague }));
+		const FLFFightSim& Sim = Fight.Sim;
+		const int32 Teague = LFIndex(ELFMan::Teague);
+
+		// The lamp, two into the planks, the winch (which starts the rattled clock again), one more into the planks.
+		for (int32 Round = 0; Round < LFStartingRounds; ++Round)
+		{
+			TestTrue(*FString::Printf(TEXT("empty gun: the player can go still for round %d"), Round + 1), Fight.WaitUntilStill(Hold));
+
+			FVector Aim = FloorAim();
+			if (Round == 0)
+			{
+				Aim = LFDeck::PropCentre(ELFProp::Lamp);
+			}
+			else if (Round == 3)
+			{
+				TestTrue(TEXT("empty gun: there is a line that meets the winch and hits nobody"), FindQuietWinchAim(Sim, Aim));
+			}
+
+			Fight.Tick(Look(Aim, true));
+			Fight.Tick(Firing(Look(Aim, true)));
+		}
+
+		TestEqual(TEXT("empty gun: no live round left"), Fight.Record.LiveRounds(), 0);
+		TestEqual(TEXT("empty gun: Teague, whose secret is known, is Rattled"), Sim.Man(Teague).State, ELFManState::Rattled);
+		TestFalse(TEXT("empty gun: with a man to call, no restart is pending"), Sim.IsRestartPending());
+
+		const int32 HeldBefore = Fight.Record.BreathsHeld;
+		const int32 KillLinesBefore = Fight.Record.BreathsHeldWithKillLine;
+
+		TestTrue(TEXT("empty gun: the player can go still on Teague"), Fight.WaitUntilStill(Look(Sim.Man(Teague).Chest(), true)));
+		Fight.TickFrames(Look(Sim.Man(Teague).Chest(), true), 5);
+		TestEqual(TEXT("empty gun: Teague is the man in the aim"), Sim.AimedMan(), Teague);
+		TestTrue(TEXT("empty gun: he can be called, and a curve to him is clear"), Sim.CanCall() && Sim.CanBend());
+		TestFalse(TEXT("empty gun: with no round to fire, the breath has no kill line"), Sim.Player().bBreathHadKillLine);
+
+		Fight.Tick(Idle);
+		TestEqual(TEXT("empty gun: letting go is a held breath"), Fight.Record.BreathsHeld, HeldBefore + 1);
+		TestEqual(TEXT("empty gun: but not one that held fire on a kill line"), Fight.Record.BreathsHeldWithKillLine, KillLinesBefore);
+		if (Fight.Log.Num() > 0)
+		{
+			TestEqual(TEXT("empty gun: the last thing said is LeftStill:LetGo"), EventWord(Fight.Log.Last()), FString(TEXT("LeftStill:LetGo")));
+			TestFalse(TEXT("empty gun: the LeftStill event says there was no kill line"), Fight.Log.Last().bFlag);
+		}
+	}
+
 	return true;
 }
 
@@ -979,6 +1027,40 @@ bool FLFFightTalkDownTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(*FString::Printf(TEXT("%s's fate is BackedDown"), ManName(Index)), Fight.Record.Fate[Index], ELFManFate::BackedDown);
 		TestTrue(*FString::Printf(TEXT("%s is in town afterwards"), ManName(Index)), Fight.Record.IsHere(LFManAt(Index)));
+	}
+
+	// The fight is won, but Reese has only just turned to go. He keeps walking, at full speed, until he is off the deck.
+	TestEqual(TEXT("Reese is Leaving when the fight is won"), Sim.Man(Reese).State, ELFManState::Leaving);
+	TestTrue(TEXT("IsAnyoneLeaving() is true while he walks"), Sim.IsAnyoneLeaving());
+	TestEqual(TEXT("the three called earlier are already off the deck"), Fight.Count(ELFFightEventType::ManGone), 3);
+
+	const FVector ReeseFrom = Sim.Man(Reese).Feet;
+	const float WalkSeconds = static_cast<float>(FVector::Dist(ReeseFrom, LFDeck::GangwayTop()) + FVector::Dist(LFDeck::GangwayTop(), LFDeck::GangwayBottom())) / LFTuning::ManRunSpeed;
+	const int32 WonFrame = Fight.Frames;
+	const int32 AfterWon = Fight.Log.Num();
+	const FLFFightInput Everything = Calling(Firing(Bending(Look(FloorAim(), true))));
+
+	Fight.TickFrames(Everything, 30);
+	TestFalse(TEXT("half a second after the win Reese has moved from where he stood"), Sim.Man(Reese).Feet.Equals(ReeseFrom, 1.0));
+	TestEqual(TEXT("and he is still Leaving"), Sim.Man(Reese).State, ELFManState::Leaving);
+
+	TestTrue(TEXT("Reese walks off the deck after the win"), Fight.TickUntil(Everything, WalkSeconds + 5.0f, [&Sim, Reese]() { return Sim.Man(Reese).State == ELFManState::Gone; }));
+	TestTrue(*FString::Printf(TEXT("his walk takes the distance divided by ManRunSpeed (it took %d frames)"), Fight.Frames - WonFrame), FMath::Abs((Fight.Frames - WonFrame) - FramesFor(WalkSeconds)) <= FrameSlack + 2);
+	TestFalse(TEXT("IsAnyoneLeaving() is false once he is gone"), Sim.IsAnyoneLeaving());
+
+	Fight.TickFrames(Everything, 60);
+	TestEqual(TEXT("after the win, with every key held, the only thing said is that Reese is gone"), Fight.Said(AfterWon), FString(TEXT("ManGone:Reese")));
+	TestTrue(TEXT("the fight stays won"), Sim.IsWon());
+	TestEqual(TEXT("the fight was still won only once"), Fight.Count(ELFFightEventType::Won), 1);
+	TestFalse(TEXT("the player cannot go still after the win"), Sim.Player().bStill);
+	TestEqual(TEXT("the walk-off fires no round"), Fight.Record.RoundsFired(), 2);
+	TestEqual(TEXT("the walk-off leaves the night in Aftermath"), Fight.Record.Phase, ELFPhase::Aftermath);
+	TestEqual(TEXT("the walk-off leaves the phone ringing"), Fight.Record.Phone, ELFPhoneState::Ringing);
+	TestEqual(TEXT("the walk-off starts no new attempt"), Sim.Attempt(), 1);
+	for (int32 Index = 0; Index < LFManCount; ++Index)
+	{
+		TestEqual(*FString::Printf(TEXT("after the walk-off %s's fate is still BackedDown"), ManName(Index)), Fight.Record.Fate[Index], ELFManFate::BackedDown);
+		TestEqual(*FString::Printf(TEXT("after the walk-off %s is Gone"), ManName(Index)), Sim.Man(Index).State, ELFManState::Gone);
 	}
 
 	return true;
@@ -1580,6 +1662,47 @@ bool FLFFightEmptyAndStuckTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	// Empty with every man rattled, but none of them known: there is still nobody to call.
+	{
+		FFight Fight;
+		const FLFFightSim& Sim = Fight.Sim;
+		const FLFFightInput AtLamp = Look(LFDeck::PropCentre(ELFProp::Lamp), true);
+
+		// Four rounds into the planks, then the last one through the lamp.
+		for (int32 Round = 0; Round < LFStartingRounds - 1; ++Round)
+		{
+			TestTrue(*FString::Printf(TEXT("strangers: the player can go still for round %d"), Round + 1), Fight.WaitUntilStill(Hold));
+			Fight.Tick(Firing(Hold));
+		}
+		TestEqual(TEXT("strangers: one live round left"), Fight.Record.LiveRounds(), 1);
+		TestFalse(TEXT("strangers: with a round left nothing is pending"), Sim.IsRestartPending());
+		TestTrue(TEXT("strangers: the player can go still for the last round"), Fight.WaitUntilStill(Hold));
+
+		const int32 Before = Fight.Log.Num();
+		Fight.Tick(Firing(AtLamp));
+		TestEqual(TEXT("strangers: the last round rattles all four and the restart is pending on the same tick"), Fight.Said(Before),
+			FString(TEXT("Fired LampOut ManRattled:Teague ManRattled:Pike ManRattled:Marrow ManRattled:Reese LeftStill:Fired RestartPending")));
+		TestEqual(TEXT("strangers: no live round left"), Fight.Record.LiveRounds(), 0);
+		TestEqual(TEXT("strangers: four ManRattled events"), Fight.Count(ELFFightEventType::ManRattled), LFManCount);
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			TestEqual(*FString::Printf(TEXT("strangers: %s is Rattled"), ManName(Index)), Sim.Man(Index).State, ELFManState::Rattled);
+			TestFalse(*FString::Printf(TEXT("strangers: %s's secret is not known"), ManName(Index)), Fight.Record.bSecretKnown[Index]);
+		}
+		TestTrue(TEXT("strangers: rattled men nobody knows are nobody to call, so the restart is pending at once"), Sim.IsRestartPending());
+		if (Fight.Log.Num() > 0)
+		{
+			TestEqual(TEXT("strangers: RestartPending gives reason 1: empty and stuck"), Fight.Log.Last().Count, 1);
+			TestTrue(TEXT("strangers: RestartPending's flag says empty and stuck"), Fight.Log.Last().bFlag);
+		}
+
+		const int32 PendingFrame = Fight.Frames;
+		TestTrue(TEXT("strangers: the fight starts over"), Fight.TickUntil(Idle, LFTuning::StuckRestartSeconds + 1.0f, [&Fight]() { return Fight.Count(ELFFightEventType::Restarted) == 1; }));
+		TestTrue(*FString::Printf(TEXT("strangers: the beat lasts StuckRestartSeconds of real time (it lasted %d frames)"), Fight.Frames - PendingFrame), FramesMatch(Fight.Frames - PendingFrame, LFTuning::StuckRestartSeconds));
+		TestEqual(TEXT("strangers: five live rounds again"), Fight.Record.LiveRounds(), LFStartingRounds);
+		TestFalse(TEXT("strangers: the lamp is lit again"), Fight.Record.bLampOut);
+	}
+
 	return true;
 }
 
@@ -1687,7 +1810,8 @@ bool FLFFightAfterWonTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a won fight is not about to restart"), Sim.IsRestartPending());
 	TestEqual(TEXT("behind the crate the player was never hit"), Fight.Record.HitsTaken, 0);
 
-	// From here Tick does nothing, whatever is pressed.
+	// From here no key does anything, and with nobody walking off nothing moves.
+	TestFalse(TEXT("with all four dead nobody is walking off"), Sim.IsAnyoneLeaving());
 	const int32 Before = Fight.Log.Num();
 	const FLFFightInput Everything = Calling(Firing(Bending(Look(LFDeck::PropCentre(ELFProp::Lamp), true))));
 	for (int32 Frame = 0; Frame < 120; ++Frame)
@@ -1741,6 +1865,7 @@ bool FLFFightManCycleTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("leaned out, he is standing"), Man.IsCrouched());
 	TestEqual(TEXT("leaned out, his body in the scene is the standing size"), Fight.BodyHeight(Teague), LFDeck::BodyStanding.Z, 0.01);
 	TestFalse(TEXT("leaned out, his hand is no longer a target"), Fight.HandOut(Teague));
+	TestEqual(TEXT("leaned out, his word is \"aiming\", not \"drawing\""), Fight.Word(Teague), FString(TEXT("aiming")));
 	TestEqual(TEXT("he has not fired the moment he steps out"), Fight.Count(ELFFightEventType::ManFired, Teague), 0);
 
 	// He fires LeanFireAt into the lean. The player's crate takes it.
@@ -1754,8 +1879,17 @@ bool FLFFightManCycleTest::RunTest(const FString& Parameters)
 		{
 			const FLFFightEvent& Shot = Fight.Log[ShotIndex];
 			TestEqual(TEXT("his shot starts at his gun: LeanFeet plus GunHeight"), Shot.From, Lane.Covers[0].LeanFeet + FVector(0.0, 0.0, LFDeck::GunHeight), 0.01f);
-			TestEqual(TEXT("his shot is aimed at the player's chest"), Shot.To, StartChest(), 0.01f);
 			TestFalse(TEXT("from his first cover the player's crate stops it: a miss"), Shot.bFlag);
+			TestTrue(TEXT("his shot is aimed at the player's chest: where it ends is on that line"), FMath::PointDistToSegment(Shot.To, Shot.From, StartChest()) < 0.1f);
+			TestTrue(TEXT("a stopped shot ends short of the player's chest"), FVector::Dist(Shot.From, Shot.To) < FVector::Dist(Shot.From, StartChest()) - 1.0);
+			TestTrue(TEXT("a stopped shot ends on the far side of the player's crate, not inside the player"), Shot.To.X < LFDeck::PlayerStartFeet().X - 1.0);
+			{
+				FLFShotScene Deck;
+				Deck.Shapes = LFDeck::StaticShapes();
+				const FVector JustShort = Shot.To + (Shot.From - Shot.To).GetSafeNormal() * 1.0;
+				TestFalse(TEXT("nothing stops the shot before the point it is said to end at"), Deck.IsBlocked(Shot.From, JustShort));
+				TestTrue(TEXT("and the rest of the way to the chest is blocked"), Deck.IsBlocked(JustShort, StartChest()));
+			}
 		}
 	}
 
@@ -1886,6 +2020,296 @@ bool FLFFightFallBackTest::RunTest(const FString& Parameters)
 			TestEqual(*FString::Printf(TEXT("%s is still Rattled"), ManName(Index)), Sim.Man(Index).State, ELFManState::Rattled);
 			TestEqual(*FString::Printf(TEXT("%s's rattled clock starts again from RattledSeconds"), ManName(Index)), Sim.Man(Index).RattledLeft, LFTuning::RattledSeconds, 0.05f);
 			TestEqual(*FString::Printf(TEXT("%s does not fall back a second time"), ManName(Index)), Sim.Man(Index).Cover, 0);
+		}
+	}
+
+	// The same, for a man with somewhere to fall back to: the first man to reach his last cover.
+	// Nobody has fired from a last cover yet, so the player behind the crate has not been hit.
+	{
+		FFight Fight;
+		const FLFFightSim& Sim = Fight.Sim;
+		const int32 LastCover = LFTuning::CoversPerLane - 1;
+
+		int32 First = -1;
+		Fight.TickUntil(Idle, 90.0f, [&Sim, &First, LastCover]()
+		{
+			for (int32 Index = 0; Index < LFManCount; ++Index)
+			{
+				if (Sim.Man(Index).State == ELFManState::Hiding && Sim.Man(Index).Cover == LastCover)
+				{
+					First = Index;
+					return true;
+				}
+			}
+			return false;
+		});
+		if (!TestTrue(TEXT("pressed: a man reaches his last cover"), LFIsManIndex(First)))
+		{
+			return true;
+		}
+		TestEqual(TEXT("pressed: the player has not been hit on the way"), Fight.Record.HitsTaken, 0);
+		const FLFManSim& Man = Sim.Man(First);
+		const FLFManLane& Lane = LFDeck::Lane(LFManAt(First));
+
+		Fight.Tick(AtLamp);
+		Fight.Tick(Firing(AtLamp));
+		TestTrue(TEXT("pressed: the lamp is out"), Fight.Record.bLampOut);
+		TestEqual(TEXT("pressed: the lamp rattles all four"), Fight.Count(ELFFightEventType::ManRattled), LFManCount);
+		TestEqual(TEXT("pressed: the man at his last cover is Rattled"), Man.State, ELFManState::Rattled);
+		TestEqual(TEXT("pressed: he falls back one cover"), Man.Cover, LastCover - 1);
+		TestEqual(TEXT("pressed: MoveTo is that cover's hiding place"), Man.MoveTo, Lane.Covers[LastCover - 1].Feet, 0.01f);
+		TestTrue(TEXT("pressed: he is on the move"), Man.bMoving);
+
+		TestTrue(TEXT("pressed: the player can go still again"), Fight.WaitUntilStill(Hold));
+		TestEqual(TEXT("pressed: he is still Rattled a full wait later"), Man.State, ELFManState::Rattled);
+
+		FVector WinchAim = FVector::ZeroVector;
+		if (!TestTrue(TEXT("pressed: there is a line that meets the winch and hits nobody"), FindQuietWinchAim(Sim, WinchAim)))
+		{
+			return true;
+		}
+		Fight.Tick(Look(WinchAim, true));
+
+		const int32 Before = Fight.Log.Num();
+		Fight.Tick(Firing(Look(WinchAim, true)));
+		TestEqual(TEXT("pressed: the winch, with everyone already rattled, rattles nobody a second time"), Fight.Said(Before), FString(TEXT("Fired WinchTripped LeftStill:Fired")));
+		TestEqual(TEXT("pressed: he is still Rattled"), Man.State, ELFManState::Rattled);
+		TestEqual(TEXT("pressed: his rattled clock starts again from RattledSeconds"), Man.RattledLeft, LFTuning::RattledSeconds, 0.05f);
+		TestEqual(TEXT("pressed: with a cover behind him to go to, he still does not fall back a second time"), Man.Cover, LastCover - 1);
+		TestEqual(TEXT("pressed: he is still headed for, or at, the cover he fell back to"), Man.MoveTo, Lane.Covers[LastCover - 1].Feet, 0.01f);
+	}
+
+	// Rattled while leaned out at his first cover: there is nowhere further back, so he drops behind it at once.
+	{
+		FFight Fight;
+		const FLFFightSim& Sim = Fight.Sim;
+		const int32 Teague = LFIndex(ELFMan::Teague);
+		const FLFManSim& Man = Sim.Man(Teague);
+		const FLFManLane& Lane = LFDeck::Lane(ELFMan::Teague);
+
+		TestTrue(TEXT("mid-lean: Teague leans out"), Fight.TickUntil(Idle, 10.0f, [&Man]() { return Man.State == ELFManState::LeanedOut; }));
+		Fight.Tick(AtLamp);
+		TestEqual(TEXT("mid-lean: he is still leaned out, at LeanFeet, when the player goes still"), Man.State, ELFManState::LeanedOut);
+		TestEqual(TEXT("mid-lean: his feet are at LeanFeet"), Man.Feet, Lane.Covers[0].LeanFeet, 0.01f);
+
+		Fight.Tick(Firing(AtLamp));
+		TestEqual(TEXT("mid-lean: the lamp rattles him"), Man.State, ELFManState::Rattled);
+		TestEqual(TEXT("mid-lean: he stays at cover 0"), Man.Cover, 0);
+		TestEqual(TEXT("mid-lean: his feet are behind the cover in one step"), Man.Feet, Lane.Covers[0].Feet, 0.01f);
+		TestEqual(TEXT("mid-lean: MoveTo is where he already is"), Man.MoveTo, Lane.Covers[0].Feet, 0.01f);
+		TestFalse(TEXT("mid-lean: he is not on the move"), Man.bMoving);
+		TestTrue(TEXT("mid-lean: he is crouched"), Man.IsCrouched());
+		TestEqual(TEXT("mid-lean: his body in the scene is the crouched size"), Fight.BodyHeight(Teague), LFDeck::BodyCrouched.Z, 0.01);
+		TestEqual(TEXT("mid-lean: his word is \"rattled\""), Fight.Word(Teague), FString(TEXT("rattled")));
+
+		Fight.TickFor(Idle, 2.0f);
+		TestEqual(TEXT("mid-lean: the shot he leaned out for is never fired"), Fight.Count(ELFFightEventType::ManFired, Teague), 0);
+		TestEqual(TEXT("mid-lean: two seconds on he has not moved"), Man.Feet, Lane.Covers[0].Feet, 0.01f);
+	}
+
+	// Rattled while running up to his second cover: he turns round and runs back to the one he left.
+	{
+		FFight Fight;
+		const FLFFightSim& Sim = Fight.Sim;
+		const int32 Teague = LFIndex(ELFMan::Teague);
+		const FLFManSim& Man = Sim.Man(Teague);
+		const FLFManLane& Lane = LFDeck::Lane(ELFMan::Teague);
+
+		TestTrue(TEXT("mid-run: Teague runs for his second cover"), Fight.TickUntil(Idle, 40.0f, [&Man]() { return Man.State == ELFManState::Running; }));
+		Fight.TickFrames(Idle, 30);
+		TestEqual(TEXT("mid-run: half a second on he is still Running"), Man.State, ELFManState::Running);
+		TestEqual(TEXT("mid-run: he is headed for cover 1"), Man.Cover, 1);
+
+		Fight.Tick(AtLamp);
+		Fight.Tick(Firing(AtLamp));
+		TestEqual(TEXT("mid-run: the lamp rattles him"), Man.State, ELFManState::Rattled);
+		TestEqual(TEXT("mid-run: he goes back to the cover he had just left"), Man.Cover, 0);
+		TestEqual(TEXT("mid-run: MoveTo is cover 0's hiding place"), Man.MoveTo, Lane.Covers[0].Feet, 0.01f);
+		TestTrue(TEXT("mid-run: he is on the move"), Man.bMoving);
+		TestFalse(TEXT("mid-run: on the move he is standing"), Man.IsCrouched());
+		TestTrue(TEXT("mid-run: he is out between the two covers"), FVector::Dist(Man.Feet, Lane.Covers[0].Feet) > 50.0 && FVector::Dist(Man.Feet, Lane.Covers[1].Feet) > 50.0);
+
+		TestTrue(TEXT("mid-run: he gets back to cover 0"), Fight.TickUntil(Idle, 10.0f, [&Man]() { return !Man.bMoving; }));
+		TestEqual(TEXT("mid-run: he is at cover 0's hiding place"), Man.Feet, Lane.Covers[0].Feet, 0.01f);
+		TestEqual(TEXT("mid-run: he is still Rattled when he gets there"), Man.State, ELFManState::Rattled);
+		TestTrue(TEXT("mid-run: there he crouches"), Man.IsCrouched());
+		TestEqual(TEXT("mid-run: he never reached cover 1, so he stays at cover 0"), Man.Cover, 0);
+	}
+
+	return true;
+}
+
+// --- The word over a man's head and the hand that can be hit -------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFFightWordAndHandTest, "LowFerry.Rules.Fight.DrawingMeansHand", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFFightWordAndHandTest::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+
+	// A whole trip up the lane for every man: hide, draw, lean, hide, draw, lean, hide, eye the rail, run.
+	// On every frame "drawing" is over a man's head exactly when his gun hand can be hit.
+	FFight Fight;
+	const FLFFightSim& Sim = Fight.Sim;
+	const FLFFightInput Idle = Look(FloorAim(), false);
+	const int32 Teague = LFIndex(ELFMan::Teague);
+
+	int32 Disagreements = 0;
+	int32 DrawingFrames = 0;
+	int32 AimingFrames = 0;
+	int32 LeanNotAiming = 0;
+	int32 RunFrames = 0;
+	FString FirstDisagreement;
+
+	const int32 Limit = FramesFor(40.0f);
+	for (int32 Frame = 0; Frame < Limit && !(Sim.Man(Teague).State == ELFManState::Hiding && Sim.Man(Teague).Cover == 1); ++Frame)
+	{
+		Fight.Tick(Idle);
+		for (int32 Index = 0; Index < LFManCount; ++Index)
+		{
+			const FString Word = Fight.Word(Index);
+			const bool bDrawing = Word == TEXT("drawing");
+			if (bDrawing != Fight.HandOut(Index))
+			{
+				if (Disagreements == 0)
+				{
+					FirstDisagreement = FString::Printf(TEXT("frame %d, %s, word \"%s\""), Fight.Frames, ManName(Index), *Word);
+				}
+				++Disagreements;
+			}
+
+			DrawingFrames += bDrawing ? 1 : 0;
+			if (Sim.Man(Index).State == ELFManState::LeanedOut)
+			{
+				++AimingFrames;
+				LeanNotAiming += (Word == TEXT("aiming")) ? 0 : 1;
+			}
+			RunFrames += (Sim.Man(Index).State == ELFManState::Running) ? 1 : 0;
+		}
+	}
+
+	TestTrue(TEXT("Teague went the whole way to his second cover"), Sim.Man(Teague).State == ELFManState::Hiding && Sim.Man(Teague).Cover == 1);
+	TestTrue(TEXT("the men were seen drawing"), DrawingFrames > 0);
+	TestTrue(TEXT("the men were seen leaned out"), AimingFrames > 0);
+	TestTrue(TEXT("a man was seen running"), RunFrames > 0);
+	TestEqual(*FString::Printf(TEXT("\"drawing\" is shown exactly when the gun hand can be hit (first disagreement: %s)"), *FirstDisagreement), Disagreements, 0);
+	TestEqual(TEXT("a man leaned out always reads \"aiming\""), LeanNotAiming, 0);
+
+	return true;
+}
+
+// --- The round flies the line that was drawn, even at a man on the move ---------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFFightDrawnLineTest, "LowFerry.Rules.Fight.FiredLineIsDrawnLine", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFFightDrawnLineTest::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+
+	FFight Fight;
+	const FLFFightSim& Sim = Fight.Sim;
+	const FLFFightInput Idle = Look(FloorAim(), false);
+	const int32 Teague = LFIndex(ELFMan::Teague);
+	const FLFManSim& Man = Sim.Man(Teague);
+
+	TestTrue(TEXT("Teague runs for his second cover"), Fight.TickUntil(Idle, 40.0f, [&Man]() { return Man.State == ELFManState::Running; }));
+	Fight.TickFrames(Idle, 20);
+	if (!TestEqual(TEXT("a third of a second on he is still Running"), Man.State, ELFManState::Running))
+	{
+		return true;
+	}
+
+	// Frame N: go still, looking at him. The line drawn is worked out after he has taken this frame's step.
+	const FVector Aim = Man.Chest();
+	const FVector FeetBefore = Man.Feet;
+	Fight.Tick(Look(Aim, true));
+	TestTrue(TEXT("the player is still"), Sim.Player().bStill);
+	TestEqual(TEXT("he is still Running on the frame the line is drawn"), Man.State, ELFManState::Running);
+	TestFalse(TEXT("he moved on that frame, if slowly"), Man.Feet.Equals(FeetBefore, 0.01));
+	const FLFShotPlan Drawn = Sim.Preview();
+	TestTrue(TEXT("a straight line is drawn"), Drawn.bValid && !Drawn.bBent && Drawn.Points.Num() >= 2);
+
+	// Frame N+1: the same aim, and the fire key.
+	const int32 Before = Fight.Log.Num();
+	Fight.Tick(Firing(Look(Aim, true)));
+	const int32 FiredIndex = Fight.Find(ELFFightEventType::Fired, AnyMan, Before);
+	if (!TestTrue(TEXT("the round is fired"), Fight.Log.IsValidIndex(FiredIndex)))
+	{
+		return true;
+	}
+
+	const FLFShotPlan& Flown = Fight.Log[FiredIndex].Plan;
+	TestEqual(TEXT("the round ends the way the drawn line ended"), Flown.End, Drawn.End);
+	TestEqual(TEXT("the round ends in the man the drawn line ended in"), Flown.Man, Drawn.Man);
+	TestEqual(TEXT("the round bounces as often as the drawn line"), Flown.Bounces, Drawn.Bounces);
+	if (TestEqual(TEXT("the round's line has as many points as the drawn line"), Flown.Points.Num(), Drawn.Points.Num()))
+	{
+		bool bSamePoints = true;
+		for (int32 Index = 0; Index < Drawn.Points.Num(); ++Index)
+		{
+			bSamePoints = bSamePoints && Flown.Points[Index] == Drawn.Points[Index];
+		}
+		TestTrue(TEXT("every point of the round's line is the drawn line's point, exactly"), bSamePoints);
+	}
+	TestEqual(TEXT("what is filed in the record ends the same way"), Fight.Log[FiredIndex].Shot.End, Drawn.End);
+	if (Drawn.End == ELFShotEnd::Killed && LFIsManIndex(Drawn.Man))
+	{
+		TestEqual(TEXT("a drawn line that ended in a man killed that man"), Fight.Record.Fate[Drawn.Man], ELFManFate::Dead);
+		TestEqual(TEXT("and he is Down"), Sim.Man(Drawn.Man).State, ELFManState::Down);
+	}
+
+	return true;
+}
+
+// --- Holding the fight: a tick of no time -----------------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFFightHeldTest, "LowFerry.Rules.Fight.ZeroTickHolds", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFFightHeldTest::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+
+	FFight Fight;
+	const FLFFightInput Idle = Look(FloorAim(), false);
+
+	// A second in, hold the fight for what would be five seconds of frames.
+	Fight.TickFor(Idle, 1.0f);
+	float TimeLeftBefore[LFManCount];
+	for (int32 Index = 0; Index < LFManCount; ++Index)
+	{
+		TimeLeftBefore[Index] = Fight.Sim.Man(Index).TimeLeft;
+	}
+
+	for (int32 Frame = 0; Frame < 300; ++Frame)
+	{
+		Fight.Sim.Tick(0.0f, Idle);
+	}
+	TestEqual(TEXT("ticks of no time say nothing"), Fight.Sim.DrainEvents().Num(), 0);
+	for (int32 Index = 0; Index < LFManCount; ++Index)
+	{
+		TestEqual(*FString::Printf(TEXT("%s is still Hiding after the hold"), ManName(Index)), Fight.Sim.Man(Index).State, ELFManState::Hiding);
+		TestEqual(*FString::Printf(TEXT("%s's clock did not move during the hold"), ManName(Index)), Fight.Sim.Man(Index).TimeLeft, TimeLeftBefore[Index], 0.0001f);
+	}
+
+	// The fight carries on from where it was held: the first draw still comes HideMaxSeconds of ticked time in.
+	const int32 Teague = LFIndex(ELFMan::Teague);
+	TestTrue(TEXT("after the hold Teague shows himself"), Fight.TickUntil(Idle, 10.0f, [&Fight, Teague]() { return Fight.Sim.Man(Teague).State == ELFManState::Telegraphing; }));
+	TestTrue(*FString::Printf(TEXT("he shows himself HideMaxSeconds of ticked time in (frame %d)"), Fight.Frames), FramesMatch(Fight.Frames, LFTuning::HideMaxSeconds));
+
+	// The restart beat is held too.
+	{
+		FFight Stuck;
+		const FLFFightInput Hold = Look(FloorAim(), true);
+		for (int32 Round = 0; Round < LFStartingRounds; ++Round)
+		{
+			Stuck.WaitUntilStill(Hold);
+			Stuck.Tick(Firing(Hold));
+		}
+		if (TestTrue(TEXT("five rounds into the planks: the restart is pending"), Stuck.Sim.IsRestartPending()))
+		{
+			for (int32 Frame = 0; Frame < 300; ++Frame)
+			{
+				Stuck.Sim.Tick(0.0f, Idle);
+			}
+			TestTrue(TEXT("ticks of no time do not run the restart beat down"), Stuck.Sim.IsRestartPending());
+			TestEqual(TEXT("and say nothing"), Stuck.Sim.DrainEvents().Num(), 0);
 		}
 	}
 

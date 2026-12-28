@@ -8,15 +8,20 @@
  * Asks Venice AI for one turn of the Operator. One request at a time.
  *
  * The key travels only in the Authorization header. It is never logged, and neither is
- * the request or response body (log the HTTP status, the time taken and the reason for
- * a failure, nothing else).
+ * the request body or a whole response body. What is logged: the HTTP status, the time
+ * taken and the reason for a failure, which for a request the service turned down is the
+ * service's own error message.
  */
 class FLFVeniceClient : public TSharedFromThis<FLFVeniceClient>
 {
 public:
 	using FDone = TFunction<void(bool bOk, ELFOperatorMove Move, const FString& Line, const FString& WhyNot)>;
 
-	/** BaseUrl has no trailing slash, e.g. "https://api.venice.ai/api/v1". */
+	/**
+	 * BaseUrl has no trailing slash, e.g. "https://api.venice.ai/api/v1". A base URL that
+	 * LFVeniceWire::IsSafeBaseUrl refuses (plain http to another machine) leaves the client
+	 * unconfigured, so the key is never sent there.
+	 */
 	void Configure(const FString& InBaseUrl, const FString& InKey, const FString& InModel);
 	bool IsConfigured() const { return !Key.IsEmpty() && !BaseUrl.IsEmpty(); }
 

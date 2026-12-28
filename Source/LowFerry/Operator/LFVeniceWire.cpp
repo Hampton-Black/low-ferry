@@ -9,6 +9,9 @@
 
 namespace LFVeniceWirePrivate
 {
+	/** The longest piece of the service's own error text that is kept for the log. */
+	constexpr int32 ErrorMessageMaxChars = 200;
+
 	/** A JSON array of strings. */
 	TArray<TSharedPtr<FJsonValue>> StringArray(const TArray<FString>& Strings)
 	{
@@ -280,4 +283,81 @@ bool LFVeniceWire::ParseReply(const FString& ResponseBody, ELFOperatorMove& OutM
 	OutLine.Reset();
 	OutWhyNot = WhyNot;
 	return false;
+}
+
+bool LFVeniceWire::IsSafeBaseUrl(const FString& BaseUrl)
+{
+	const FString Url = BaseUrl.TrimStartAndEnd();
+
+	const TCHAR* const Secure = TEXT("https://");
+	if (Url.StartsWith(Secure, ESearchCase::IgnoreCase))
+	{
+		return Url.Len() > FCString::Strlen(Secure);
+	}
+
+	// Plain http only to this machine. A user name in the address ("http://localhost@elsewhere")
+	// would point it somewhere else, so an address holding one is refused.
+	if (Url.Contains(TEXT("@")))
+	{
+		return false;
+	}
+	const TCHAR* const ThisMachine[] = { TEXT("http://127.0.0.1"), TEXT("http://localhost"), TEXT("http://[::1]") };
+	for (const TCHAR* Prefix : ThisMachine)
+	{
+		if (!Url.StartsWith(Prefix, ESearchCase::IgnoreCase))
+		{
+			continue;
+		}
+		// The host must end there: a port, a path, or nothing.
+		const int32 After = FCString::Strlen(Prefix);
+		if (Url.Len() == After || Url[After] == TEXT(':') || Url[After] == TEXT('/'))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+FString LFVeniceWire::ErrorMessage(const FString& ResponseBody)
+{
+	TSharedPtr<FJsonObject> Root;
+	if (!LFVeniceWirePrivate::ParseObject(ResponseBody, Root))
+	{
+		return FString();
+	}
+
+	FString Message;
+	const TSharedPtr<FJsonValue> Error = Root->TryGetField(TEXT("error"));
+	const TSharedPtr<FJsonObject>* ErrorObject = nullptr;
+	if (Error.IsValid() && Error->Type == EJson::String)
+	{
+		Error->TryGetString(Message);
+	}
+	else if (Error.IsValid() && Error->Type == EJson::Object && Error->TryGetObject(ErrorObject) && ErrorObject != nullptr && ErrorObject->IsValid())
+	{
+		const TSharedPtr<FJsonValue> Inner = (*ErrorObject)->TryGetField(TEXT("message"));
+		if (Inner.IsValid() && Inner->Type == EJson::String)
+		{
+			Inner->TryGetString(Message);
+		}
+	}
+	if (Message.IsEmpty())
+	{
+		const TSharedPtr<FJsonValue> Top = Root->TryGetField(TEXT("message"));
+		if (Top.IsValid() && Top->Type == EJson::String)
+		{
+			Top->TryGetString(Message);
+		}
+	}
+
+	// One line for the log, and not a long one.
+	Message.ReplaceCharInline(TEXT('\r'), TEXT(' '), ESearchCase::CaseSensitive);
+	Message.ReplaceCharInline(TEXT('\n'), TEXT(' '), ESearchCase::CaseSensitive);
+	Message.ReplaceCharInline(TEXT('\t'), TEXT(' '), ESearchCase::CaseSensitive);
+	Message.TrimStartAndEndInline();
+	if (Message.Len() > LFVeniceWirePrivate::ErrorMessageMaxChars)
+	{
+		Message.LeftInline(LFVeniceWirePrivate::ErrorMessageMaxChars);
+	}
+	return Message;
 }

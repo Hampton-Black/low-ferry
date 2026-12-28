@@ -36,6 +36,13 @@ void FLFVeniceClient::Configure(const FString& InBaseUrl, const FString& InKey, 
 	}
 	Key = InKey.TrimStartAndEnd();
 	Model = InModel.TrimStartAndEnd();
+
+	// The key is only ever sent encrypted, or to this machine. Otherwise it is dropped here.
+	if (!Key.IsEmpty() && !LFVeniceWire::IsSafeBaseUrl(BaseUrl))
+	{
+		UE_LOG(LogLowFerry, Warning, TEXT("Operator: the base URL %s was refused (it must be https, or http on this machine), so the key will not be sent and the call will use written lines."), *BaseUrl);
+		Key.Reset();
+	}
 }
 
 void FLFVeniceClient::Ask(const TArray<FLFChatMessage>& Messages, const TArray<ELFOperatorMove>& Allowed, float TimeoutSeconds, FDone Done)
@@ -105,6 +112,17 @@ void FLFVeniceClient::Ask(const TArray<FLFChatMessage>& Messages, const TArray<E
 				if (Status < 200 || Status >= 300)
 				{
 					WhyNot = FString::Printf(TEXT("http %d"), Status);
+
+					// What the service said about it. Should it ever repeat the key, the key still goes nowhere.
+					FString Said = LFVeniceWire::ErrorMessage(Response->GetContentAsString());
+					if (!Self->Key.IsEmpty())
+					{
+						Said.ReplaceInline(*Self->Key, TEXT("[key]"), ESearchCase::CaseSensitive);
+					}
+					if (!Said.IsEmpty())
+					{
+						WhyNot += TEXT(": ") + Said;
+					}
 				}
 				else
 				{
@@ -112,8 +130,15 @@ void FLFVeniceClient::Ask(const TArray<FLFChatMessage>& Messages, const TArray<E
 				}
 			}
 
-			// Status, time and verdict only: never the key, a header, or either body.
-			UE_LOG(LogLowFerry, Log, TEXT("Operator: http %d, %d ms, %s"), Status, Millis, bOk ? TEXT("ok") : *WhyNot);
+			// Status, time and verdict only: never the key, a header, the request body or a whole response body.
+			if (bOk)
+			{
+				UE_LOG(LogLowFerry, Log, TEXT("Operator: http %d, %d ms, ok"), Status, Millis);
+			}
+			else
+			{
+				UE_LOG(LogLowFerry, Warning, TEXT("Operator: the request got no usable answer: http %d, %d ms, %s"), Status, Millis, *WhyNot);
+			}
 
 			if (Done)
 			{

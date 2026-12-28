@@ -112,6 +112,13 @@ namespace LFHudPrivate
 	inline constexpr float ChamberDiameter = 38.0f;
 	/** How far from the centre a casing's leader line runs before its name. */
 	inline constexpr float CasingLeaderReach = 88.0f;
+	/** The cylinder's distance from the right and bottom edges of the screen. */
+	inline constexpr float CylinderMarginRight = 30.0f;
+	inline constexpr float CylinderMarginBottom = 28.0f;
+	/** Clear space kept between the speech box and the cylinder's plate. */
+	inline constexpr float SpeechGapToCylinder = 12.0f;
+	/** Space between two beats of one line of the call. */
+	inline constexpr float CallBeatGap = 9.0f;
 
 	// --- Fonts and styles --------------------------------------------------------
 
@@ -208,9 +215,10 @@ namespace LFHudPrivate
 			CallBox.TextStyle.SetFont(CallText);
 			CallBox.TextStyle.SetColorAndOpacity(FSlateColor::UseForeground());
 
-			// The panel is flat: no soft shadows at the top and bottom of the scrolling lines.
+			// The panel is flat, but for the engine's own soft edge at the top: a line that has slid
+			// partly out of view then reads as scrolled text and not as a drawing fault.
 			CallScroll = FScrollBoxStyle()
-				.SetTopShadowBrush(FSlateNoResource())
+				.SetTopShadowBrush(FCoreStyle::Get().GetWidgetStyle<FScrollBoxStyle>("ScrollBox").TopShadowBrush)
 				.SetBottomShadowBrush(FSlateNoResource())
 				.SetLeftShadowBrush(FSlateNoResource())
 				.SetRightShadowBrush(FSlateNoResource());
@@ -282,6 +290,12 @@ namespace LFHudPrivate
 			}
 		}
 		return INDEX_NONE;
+	}
+
+	/** True while the caller's text box belongs on the call panel: he may type, or she is about to answer. Not during the offer, and not once the call is over. */
+	bool CallBoxShown(const FLFHudModel& Model)
+	{
+		return !Model.bOfferUp && (Model.bCallCanType || Model.bCallWaiting);
 	}
 
 	// --- Painting ----------------------------------------------------------------
@@ -421,7 +435,7 @@ namespace LFHudPrivate
 		FSlateColorBrush White;
 	};
 
-	/** The fight's read-outs that sit on the view itself: the crosshair at the exact centre, the breath under it, and the hits taken at the top left. */
+	/** The fight's read-outs that sit on the view itself: the crosshair at the exact centre, the breath under it, the words over the men's heads, and the hits taken at the top left. */
 	class SLFHudSight : public SLeafWidget
 	{
 	public:
@@ -438,6 +452,8 @@ namespace LFHudPrivate
 		void Construct(const FArguments& InArgs)
 		{
 			Model = InArgs._Model;
+			WordFont = HudFont(TEXT("Bold"), 15.0f);
+			PipFont = HudFont(TEXT("Regular"), 13.0f);
 			SetCanTick(false);
 			ForceVolatile(true);
 		}
@@ -455,6 +471,54 @@ namespace LFHudPrivate
 			const int32 UnderLayer = LayerId;
 			const int32 OverLayer = LayerId + 1;
 			const FLinearColor Under = Faded(Soot, 0.5f);
+
+			// The words over the men's heads: one size on screen however far off the man stands, each on
+			// its own dark plate. The game gives the places in viewport pixels; this widget covers the
+			// viewport, so dividing by its scale gives its own units.
+			if (M.bInFight && !M.bCardOpen)
+			{
+				const float PixelsPerUnit = FMath::Max(AllottedGeometry.Scale, 0.01f);
+				const FVector2f PlatePad(8.0f, 3.0f);
+				TArray<FVector2f> PlacedAt;
+				TArray<FVector2f> PlacedSize;
+				for (const FLFHudManWord& Word : M.ManWords)
+				{
+					if (!Word.bShown || Word.Text.IsEmpty())
+					{
+						continue;
+					}
+					const FVector2f Head(static_cast<float>(Word.Screen.X) / PixelsPerUnit, static_cast<float>(Word.Screen.Y) / PixelsPerUnit);
+					const FVector2f TextSize = Pen.Measure(Word.Text, WordFont);
+					const FVector2f PlateSize = TextSize + PlatePad * 2.0f;
+					// Centred on the man and sitting on the point given, kept inside the screen.
+					FVector2f PlateAt(Head.X - PlateSize.X * 0.5f, Head.Y - PlateSize.Y);
+					PlateAt.X = FMath::Clamp(PlateAt.X, 0.0f, FMath::Max(Size.X - PlateSize.X, 0.0f));
+					PlateAt.Y = FMath::Clamp(PlateAt.Y, 0.0f, FMath::Max(Size.Y - PlateSize.Y, 0.0f));
+					// Two men close together on screen: the later word steps up clear of the earlier ones.
+					for (int32 Pass = 0; Pass < PlacedAt.Num(); ++Pass)
+					{
+						bool bMoved = false;
+						for (int32 Other = 0; Other < PlacedAt.Num(); ++Other)
+						{
+							const bool bApartAcross = PlateAt.X >= PlacedAt[Other].X + PlacedSize[Other].X || PlacedAt[Other].X >= PlateAt.X + PlateSize.X;
+							const bool bApartDown = PlateAt.Y >= PlacedAt[Other].Y + PlacedSize[Other].Y || PlacedAt[Other].Y >= PlateAt.Y + PlateSize.Y;
+							if (!bApartAcross && !bApartDown)
+							{
+								PlateAt.Y = PlacedAt[Other].Y - PlateSize.Y - 2.0f;
+								bMoved = true;
+							}
+						}
+						if (!bMoved)
+						{
+							break;
+						}
+					}
+					PlacedAt.Add(PlateAt);
+					PlacedSize.Add(PlateSize);
+					Pen.Box(UnderLayer, &White, PlateAt, PlateSize, Faded(Soot, 0.62f));
+					Pen.Words(OverLayer, Word.Text, WordFont, PlateAt + PlatePad, TextSize, Word.bRattled ? Accent : OffWhite);
+				}
+			}
 
 			if (M.bShowCrosshair)
 			{
@@ -506,8 +570,9 @@ namespace LFHudPrivate
 				Pen.Box(OverLayer, &White, FVector2f(Centre.X - Width * 0.5f, BarY + 2.0f), FVector2f(Width, 2.0f), Faded(OffWhite, 0.6f));
 			}
 
-			// Hits: one pip for each the player can take, filled as they land.
-			if (M.bInFight)
+			// Hits: one pip for each the player can take, filled as they land, with the count beside
+			// them. Nothing is shown until the first lands, so the pips arrive with the red flash.
+			if (M.bInFight && M.Hits > 0)
 			{
 				const int32 PipCount = LFTuning::HitsSurvived + 1;
 				for (int32 Index = 0; Index < PipCount; ++Index)
@@ -523,8 +588,12 @@ namespace LFHudPrivate
 						Pen.Ring(OverLayer, At, 6.0f, Faded(OffWhite, 0.7f), 1.5f);
 					}
 				}
+				const FString Count = FString::Printf(TEXT("Hit %d of %d"), FMath::Min(M.Hits, PipCount), PipCount);
+				const FVector2f CountSize = Pen.Measure(Count, PipFont);
+				Pen.Words(OverLayer, Count, PipFont, FVector2f(56.0f + 28.0f * static_cast<float>(PipCount), 56.0f - CountSize.Y * 0.5f), CountSize, Faded(OffWhite, 0.85f));
 			}
-			return OverLayer;
+			// Words() uses the layer it is given and the one above it.
+			return OverLayer + 1;
 		}
 
 		virtual FVector2D ComputeDesiredSize(float) const override
@@ -536,6 +605,8 @@ namespace LFHudPrivate
 		TSharedPtr<FLFHudModel> Model;
 		FSlateColorBrush White;
 		FSlateRoundedBoxBrush Round;
+		FSlateFontInfo WordFont;
+		FSlateFontInfo PipFont;
 	};
 
 	/**
@@ -816,7 +887,8 @@ namespace LFHudPrivate
 				.Padding(FMargin(30.0f, 14.0f, 30.0f, 16.0f))
 				.BorderBackgroundColor_Lambda([M]() -> FSlateColor { return Faded(PanelBlack, 0.85f * BannerAlpha(*M)); })
 				.ColorAndOpacity_Lambda([M]() -> FLinearColor { return FLinearColor(1.0f, 1.0f, 1.0f, BannerAlpha(*M)); })
-				.Visibility_Lambda([M]() { return BannerAlpha(*M) > 0.0f ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+				// Hidden, not collapsed, with no banner: the slot keeps its height, so the hint below never moves.
+				.Visibility_Lambda([M]() { return BannerAlpha(*M) > 0.0f ? EVisibility::HitTestInvisible : EVisibility::Hidden; })
 				[
 					SNew(STextBlock)
 					.Font(St.Banner)
@@ -863,12 +935,12 @@ namespace LFHudPrivate
 		return SNew(SHorizontalBox)
 			.Visibility_Lambda([M]() { return M->bSpeechOpen ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
 			+ SHorizontalBox::Slot()
-			.FillWidth(0.2f)
+			.FillWidth(0.25f)
 			[
 				SNew(SSpacer)
 			]
 			+ SHorizontalBox::Slot()
-			.FillWidth(0.6f)
+			.FillWidth(0.75f)
 			[
 				SNew(SBorder)
 				.BorderImage(White)
@@ -909,10 +981,12 @@ namespace LFHudPrivate
 					]
 				]
 			]
+			// The cylinder's own width is kept clear on the right, so the box stops short of its plate at any window shape.
 			+ SHorizontalBox::Slot()
-			.FillWidth(0.2f)
+			.AutoWidth()
 			[
-				SNew(SSpacer)
+				SNew(SBox)
+				.WidthOverride(CylinderWidth + CylinderMarginRight + SpeechGapToCylinder)
 			];
 	}
 
@@ -1023,7 +1097,7 @@ namespace LFHudPrivate
 			.ColorAndOpacity(Ink);
 	}
 
-	/** While still: what can be done right now. Warm means it will work, dim means it won't. */
+	/** While still: what can be done right now. Warm means it will work, dim means it won't, and a dim call says why. */
 	TSharedRef<SWidget> MakeFightActions(TSharedPtr<FLFHudModel> M)
 	{
 		const FSlateBrush* White = &HudStyle().White;
@@ -1045,7 +1119,20 @@ namespace LFHudPrivate
 				.AutoWidth()
 				.VAlign(VAlign_Center)
 				[
-					MakeKey(TEXT("LMB"), OffWhite)
+					MakeKey(TEXT("Left Mouse"), OffWhite)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(8.0f, 0.0f, 8.0f, 0.0f)
+				[
+					MakeVerb(FText::FromString(TEXT("or")), DimInk)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					MakeKey(TEXT("Space"), OffWhite)
 				]
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
@@ -1082,27 +1169,60 @@ namespace LFHudPrivate
 				[
 					MakeVerb(CallWords, CallInk)
 				]
+				// Why a call would not work right now, e.g. "not rattled". Gone when it would.
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(10.0f, 0.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock)
+					.Font(HudStyle().Hint)
+					.ColorAndOpacity(Faded(OffWhite, 0.7f))
+					.Visibility_Lambda([M]() { return (M->CallHint.IsEmpty() || M->bCanCall) ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+					.Text_Lambda([M]() { return FText::FromString(FString::Printf(TEXT("(%s)"), *M->CallHint)); })
+				]
 			];
+	}
+
+	/** What was said in one line of the call: a block for each beat (a line break in the text), with a little space between beats. */
+	TSharedRef<SWidget> MakeCallWords(const FString& Said, const FSlateFontInfo& Font, const FLinearColor& Ink, ETextJustify::Type Side)
+	{
+		TArray<FString> Beats;
+		Said.ParseIntoArrayLines(Beats, true);
+		const TSharedRef<SVerticalBox> Column = SNew(SVerticalBox);
+		for (int32 Beat = 0; Beat < Beats.Num(); ++Beat)
+		{
+			Column->AddSlot()
+			.AutoHeight()
+			.Padding(0.0f, Beat == 0 ? 0.0f : CallBeatGap, 0.0f, 0.0f)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Beats[Beat].TrimStartAndEnd()))
+				.Font(Font)
+				.ColorAndOpacity(Ink)
+				.Justification(Side)
+				.AutoWrapText(true)
+				.LineHeightPercentage(1.15f)
+			];
+		}
+		return Column;
 	}
 
 	/**
 	 * One line of the call. Hers is on the left under "OPERATOR", the caller's on the right
-	 * under his name, and stage direction is small and centred. The words are read from the
-	 * model every frame; who spoke is fixed when the line is built.
+	 * under his name, and stage direction is small and centred. A line is fixed once it is
+	 * built: the call only ever adds lines, and a new call builds them all again.
 	 */
 	TSharedRef<SWidget> MakeCallLine(TSharedPtr<FLFHudModel> M, int32 Index)
 	{
 		const FHudStyle& St = HudStyle();
 		const ELFCallSpeaker Speaker = M->CallLines.IsValidIndex(Index) ? M->CallLines[Index].Speaker : ELFCallSpeaker::Narration;
-		const TAttribute<FText> Words = TAttribute<FText>::CreateLambda([M, Index]()
-		{
-			return M->CallLines.IsValidIndex(Index) ? FText::FromString(M->CallLines[Index].Text) : FText::GetEmpty();
-		});
+		const FString Spoken = M->CallLines.IsValidIndex(Index) ? M->CallLines[Index].Text : FString();
 
 		if (Speaker == ELFCallSpeaker::Narration)
 		{
 			return SNew(STextBlock)
-				.Text(Words)
+				.Text(FText::FromString(Spoken))
 				.Font(St.CallNarration)
 				.ColorAndOpacity(ColdDim)
 				.Justification(ETextJustify::Center)
@@ -1127,13 +1247,7 @@ namespace LFHudPrivate
 			.AutoHeight()
 			.Padding(0.0f, 4.0f, 0.0f, 0.0f)
 			[
-				SNew(STextBlock)
-				.Text(Words)
-				.Font(St.CallText)
-				.ColorAndOpacity(bCaller ? Faded(ColdWhite, 0.82f) : ColdWhite)
-				.Justification(Side)
-				.AutoWrapText(true)
-				.LineHeightPercentage(1.15f)
+				MakeCallWords(Spoken, St.CallText, bCaller ? Faded(ColdWhite, 0.82f) : ColdWhite, Side)
 			];
 
 		// Each side keeps to its own four fifths of the panel, so the two voices never line up.
@@ -1215,11 +1329,27 @@ void SLFHud::Construct(const FArguments& InArgs)
 			.AutoHeight()
 			.Padding(30.0f, 24.0f, 30.0f, 14.0f)
 			[
-				SNew(STextBlock)
+				SNew(SHorizontalBox)
 				.Visibility(EVisibility::HitTestInvisible)
-				.Text(FText::FromString(TEXT("LOW FERRY EXCHANGE")))
-				.Font(St.CallHeading)
-				.ColorAndOpacity(Hud::ColdWhite)
+				+ SHorizontalBox::Slot()
+				.FillWidth(1.0f)
+				.VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("LOW FERRY EXCHANGE")))
+					.Font(St.CallHeading)
+					.ColorAndOpacity(Hud::ColdWhite)
+				]
+				// Outside the story: whether this call is the AI speaking or the written lines.
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Font(St.Legend)
+					.ColorAndOpacity(Hud::Faded(Hud::ColdWhite, 0.45f))
+					.Text_Lambda([M]() { return FText::FromString(M->bOperatorLive ? TEXT("AI") : TEXT("written")); })
+				]
 			]
 
 			+ SVerticalBox::Slot()
@@ -1265,13 +1395,21 @@ void SLFHud::Construct(const FArguments& InArgs)
 				Hud::MakeRule(Hud::Faded(Hud::ColdWhite, 0.3f))
 			]
 
-			// Where the caller types. Gone while the offer is up: then only the choices answer.
+			// Where the caller types. Gone while the offer is up: then only the choices answer. Once the
+			// call is over it is hidden but keeps its room, so her last line does not jump.
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			.Padding(30.0f, 16.0f, 30.0f, 4.0f)
 			[
 				SNew(SVerticalBox)
-				.Visibility_Lambda([M]() { return M->bOfferUp ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
+				.Visibility_Lambda([M]()
+				{
+					if (M->bOfferUp)
+					{
+						return EVisibility::Collapsed;
+					}
+					return Hud::CallBoxShown(*M) ? EVisibility::SelfHitTestInvisible : EVisibility::Hidden;
+				})
 				+ SVerticalBox::Slot()
 				.AutoHeight()
 				[
@@ -1368,7 +1506,8 @@ void SLFHud::Construct(const FArguments& InArgs)
 					{
 						return FText::FromString(TEXT("Enter to say it.   Esc to put the phone down."));
 					}
-					return FText::FromString(TEXT("Esc to put the phone down."));
+					// She is about to answer. Once the call is over there is nothing left to press.
+					return M->bCallWaiting ? FText::FromString(TEXT("Esc to put the phone down.")) : FText::GetEmpty();
 				})
 			]
 		];
@@ -1438,7 +1577,7 @@ void SLFHud::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Bottom)
-		.Padding(0.0f, 0.0f, 30.0f, 28.0f)
+		.Padding(0.0f, 0.0f, Hud::CylinderMarginRight, Hud::CylinderMarginBottom)
 		[
 			SNew(Hud::SLFHudCylinder)
 			.Model(M)
@@ -1497,9 +1636,10 @@ void SLFHud::FocusCall()
 	{
 		return;
 	}
-	// While the offer is up there is no text box, so the panel itself listens for the number keys.
+	// While the offer is up, and once the call is over, there is no text box, so the panel itself
+	// listens for the number keys and Escape.
 	TSharedPtr<SWidget> Target;
-	if (Model->bOfferUp)
+	if (!LFHudPrivate::CallBoxShown(*Model))
 	{
 		Target = AsShared();
 	}
@@ -1535,6 +1675,8 @@ void SLFHud::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime,
 		if (bJustShut)
 		{
 			CallScroll->ClearChildren();
+			CallEntries.Reset();
+			CallEntriesPutAway = 0;
 			SeenCallLines = INDEX_NONE;
 			CallBox->SetText(FText::GetEmpty());
 		}
@@ -1562,6 +1704,8 @@ void SLFHud::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime,
 	if (bFresh)
 	{
 		CallScroll->ClearChildren();
+		CallEntries.Reset();
+		CallEntriesPutAway = 0;
 		SeenCallLines = 0;
 	}
 	for (; SeenCallLines < LineCount; ++SeenCallLines)
@@ -1571,11 +1715,27 @@ void SLFHud::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime,
 		{
 			CallBox->SetText(FText::GetEmpty());
 		}
+		const TSharedRef<SWidget> Entry = LFHudPrivate::MakeCallLine(Model, SeenCallLines);
+		CallEntries.Add(Entry);
 		CallScroll->AddSlot()
 		.Padding(0.0f, 0.0f, 0.0f, 16.0f)
 		[
-			LFHudPrivate::MakeCallLine(Model, SeenCallLines)
+			Entry
 		];
+	}
+
+	// When the call is longer than the panel, put the oldest line away, one a frame, so the view
+	// always starts at the top of a whole line and never between a name and its words. The newest
+	// line is never put away. The panel's height is only known once it has been drawn.
+	const float PanelHeight = CallScroll->GetTickSpaceGeometry().GetLocalSize().Y;
+	const float LinesHeight = CallScroll->GetDesiredSize().Y;
+	if (PanelHeight > 1.0f && LinesHeight > PanelHeight + 1.0f && CallEntriesPutAway < CallEntries.Num() - 1)
+	{
+		if (CallEntries[CallEntriesPutAway].IsValid())
+		{
+			CallEntries[CallEntriesPutAway]->SetVisibility(EVisibility::Collapsed);
+		}
+		++CallEntriesPutAway;
 	}
 
 	// Nothing in the panel can be scrolled by hand, so it is simply kept at the newest line. Asked
@@ -1585,7 +1745,7 @@ void SLFHud::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime,
 	// A stray click hands the keyboard to the game's viewport. Take it back.
 	if (FSlateApplication::IsInitialized())
 	{
-		const bool bHasKeyboard = Model->bOfferUp ? HasKeyboardFocus() : CallBox->HasKeyboardFocus();
+		const bool bHasKeyboard = LFHudPrivate::CallBoxShown(*Model) ? CallBox->HasKeyboardFocus() : HasKeyboardFocus();
 		if (!bHasKeyboard)
 		{
 			FocusCall();

@@ -15,7 +15,7 @@ enum class ELFManState : uint8
 	Hiding,
 	/** Still behind cover, showing what he is about to do. See ELFManIntent. */
 	Telegraphing,
-	/** Leaned out of cover with his gun up. Open to a straight line. */
+	/** "aiming": leaned out of cover with his gun up. Open to a straight line. His gun hand can no longer be hit. */
 	LeanedOut,
 	/** Running to his next cover. Open to a straight line. */
 	Running,
@@ -33,7 +33,7 @@ enum class ELFManState : uint8
 enum class ELFManIntent : uint8
 {
 	None,
-	/** "drawing": he will lean out and shoot. His gun hand can be hit while he draws. */
+	/** "drawing": he will lean out and shoot. His gun hand can be hit while he draws, and only then. */
 	Shoot,
 	/** "eyeing the rail": he will run to his next cover. */
 	Run
@@ -88,7 +88,7 @@ struct FLFPlayerFightState
 	float BreathLeft = 0.0f;
 	/** Real seconds before the player can go still again. 0 when ready. */
 	float RecoveryLeft = 0.0f;
-	/** True if, at any point in the current breath, the straight or bent line would have killed a man. */
+	/** True if, at any point in the current breath, there was a live round and the straight or bent line would have killed a man. */
 	bool bBreathHadKillLine = false;
 };
 
@@ -118,7 +118,10 @@ enum class ELFFightEventType : uint8
 {
 	/** The player went still. */
 	WentStill,
-	/** The player stopped being still. StillEnd says why. */
+	/**
+	 * The player stopped being still. StillEnd says why.
+	 * bFlag is the kill line: true if at some point in that breath a live round could have killed a man.
+	 */
 	LeftStill,
 	/** A round was fired. Plan is the line it flew. Shot is what was filed in the record. */
 	Fired,
@@ -137,25 +140,42 @@ enum class ELFFightEventType : uint8
 	ManGone,
 	LampOut,
 	WinchTripped,
-	/** Man shot at the player. From/To is the line. bFlag is true if it hit the player. */
+	/**
+	 * Man shot at the player. From/To is the line to draw: To is the player's chest, or, if
+	 * something solid or metal stopped the shot, the point where it stopped.
+	 * bFlag is true if it hit the player.
+	 */
 	ManFired,
 	/** Wick leaned out, aimed and did not fire. */
 	ManHeldFire,
 	/** The player was hit. Count is hits taken so far. */
 	PlayerHit,
-	/** The fight is about to start over. Reason: 0 = third hit, 1 = empty and stuck. */
+	/**
+	 * The fight is about to start over. Count is the reason: 0 = the third hit, 1 = empty and stuck
+	 * (no live round and nobody both rattled and known to call). bFlag is true for empty and stuck.
+	 */
 	RestartPending,
-	/** The fight started over. */
+	/** The fight started over. Count is the new attempt number (2 on the first restart). */
 	Restarted,
-	/** Nobody is left standing. The fight is over. */
+	/** Nobody is left standing. The fight is over. ManGone can still follow, for men walking off. */
 	Won
 };
 
+/**
+ * One thing that happened. Which fields mean something depends on Type; each type's comment says.
+ * The ones the game reads most:
+ * - why the fight is starting over: RestartPending, Count (0 = third hit, 1 = empty and stuck);
+ * - whether a breath that ended had a kill line: LeftStill, bFlag;
+ * - whether a call landed: Called, bFlag.
+ */
 struct FLFFightEvent
 {
 	ELFFightEventType Type = ELFFightEventType::WentStill;
+	/** The man the event is about, or -1. */
 	int32 Man = -1;
+	/** LeftStill: the breath had a kill line. Called: he backed down. ManFired: it hit. RestartPending: empty and stuck. */
 	bool bFlag = false;
+	/** PlayerHit: hits taken so far. RestartPending: the reason. Restarted: the new attempt number. */
 	int32 Count = 0;
 	ELFStillEnd StillEnd = ELFStillEnd::LetGo;
 	FVector From = FVector::ZeroVector;
@@ -187,11 +207,23 @@ public:
 	 */
 	void Begin(FLFNightRecord& InRecord, int32 InSeed);
 
-	/** Advances the fight by RealDeltaSeconds of real time. Does nothing once the fight is won. */
+	/**
+	 * Advances the fight by RealDeltaSeconds of real time.
+	 *
+	 * To hold the fight (a fade, a card over the screen) without stopping the calls, pass 0 seconds:
+	 * no man's clock, breath, wait or restart beat moves and nobody takes a step. The keys in Input
+	 * still act on a zero tick, so send it with no key down.
+	 *
+	 * Once the fight is won the keys do nothing and the record is not touched again. The only
+	 * thing that still moves is a man already walking off (Leaving): he keeps walking at full speed
+	 * and ManGone is said when he is off the deck. See IsAnyoneLeaving().
+	 */
 	void Tick(float RealDeltaSeconds, const FLFFightInput& Input);
 
 	/** True once the fight is won. The record is then in the Aftermath phase. */
 	bool IsWon() const { return bWon; }
+	/** True while any man is still walking off the deck. After a win, the deck is clear once this is false. */
+	bool IsAnyoneLeaving() const;
 	/** True during the short beat before the fight starts over. Input is ignored. */
 	bool IsRestartPending() const { return RestartLeft > 0.0f; }
 
@@ -216,7 +248,11 @@ public:
 	/** Still, a man is aimed at, his secret is known and a curve to him is clear. */
 	bool CanBend() const;
 
-	/** The word shown over a man's head while the player is still: "drawing", "eyeing the rail", "waiting", "rattled", or "" if he is out of the fight. */
+	/**
+	 * The word shown over a man's head while the player is still: "waiting", "drawing" (behind cover,
+	 * about to lean out: exactly while his gun hand can be hit), "aiming" (leaned out, gun up),
+	 * "eyeing the rail", "rattled", or "" if he is out of the fight.
+	 */
 	const TCHAR* ManWord(int32 Index) const;
 
 	/** Everything a round can meet right now: LFDeck::StaticShapes() followed by each man's shapes. */

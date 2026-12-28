@@ -317,7 +317,8 @@ bool FLFNightRecordPhaseGuardsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Trade is refused in Arrive"), Rec.Trade(ELFReturned::OtherLine));
 	TestFalse(TEXT("KeepRounds is refused in Arrive"), Rec.KeepRounds());
 	TestFalse(TEXT("EndCallNoRounds is refused in Arrive"), Rec.EndCallNoRounds());
-	TestFalse(TEXT("EndCallHungUp is refused in Arrive"), Rec.EndCallHungUp());
+	TestEqual(TEXT("TakeHit counts nothing in Arrive"), Rec.TakeHit(), 0);
+	Rec.NoteHeldBreath(true);
 	Rec.RecordShot(Stray);
 	TestEqual(TEXT("RecordShot files nothing in Arrive"), Rec.Shots.Num(), 0);
 	FLFNightRecord Fresh;
@@ -359,7 +360,6 @@ bool FLFNightRecordPhaseGuardsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Trade is refused in Fight"), Rec.Trade(ELFReturned::OtherLine));
 	TestFalse(TEXT("KeepRounds is refused in Fight"), Rec.KeepRounds());
 	TestFalse(TEXT("EndCallNoRounds is refused in Fight"), Rec.EndCallNoRounds());
-	TestFalse(TEXT("EndCallHungUp is refused in Fight"), Rec.EndCallHungUp());
 	TestTrue(TEXT("refused call changes leave the phase at Fight"), Rec.Phase == ELFPhase::Fight);
 	TestTrue(TEXT("refused call changes leave the phone Silent"), Rec.Phone == ELFPhoneState::Silent);
 	TestEqual(TEXT("FireRound works in Fight"), Rec.FireRound(), 0);
@@ -378,7 +378,8 @@ bool FLFNightRecordPhaseGuardsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Trade is refused before the phone is picked up"), Rec.Trade(ELFReturned::OtherLine));
 	TestFalse(TEXT("KeepRounds is refused before the phone is picked up"), Rec.KeepRounds());
 	TestFalse(TEXT("EndCallNoRounds is refused before the phone is picked up"), Rec.EndCallNoRounds());
-	TestFalse(TEXT("EndCallHungUp is refused before the phone is picked up"), Rec.EndCallHungUp());
+	TestEqual(TEXT("TakeHit counts nothing in Aftermath"), Rec.TakeHit(), After.HitsTaken);
+	Rec.NoteHeldBreath(true);
 	TestFalse(TEXT("PutDownPhone is refused before the phone is picked up"), Rec.PutDownPhone());
 	Rec.RecordShot(Stray);
 	TestTrue(TEXT("changes refused in Aftermath change nothing"), Rig::SameFacts(After, Rec));
@@ -392,10 +393,19 @@ bool FLFNightRecordPhaseGuardsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("RestartFight is refused in Call"), Rec.RestartFight());
 	TestFalse(TEXT("BackDown is refused in Call"), Rec.BackDown(ELFMan::Teague));
 	Rec.RecordShot(Stray);
+	TestEqual(TEXT("TakeHit counts nothing in Call"), Rec.TakeHit(), OnThePhone.HitsTaken);
+	Rec.NoteHeldBreath(true);
+	// Before she has made the offer there is nothing to buy, nothing to turn down, and
+	// (with rounds in the gun) no saying there was nothing to trade.
+	TestTrue(TEXT("a round is live in the call"), Rec.LiveRounds() > 0);
+	TestFalse(TEXT("Trade is refused before the offer is made"), Rec.Trade(ELFReturned::OtherLine));
+	TestFalse(TEXT("KeepRounds is refused before the offer is made"), Rec.KeepRounds());
+	TestFalse(TEXT("EndCallNoRounds is refused with a live round"), Rec.EndCallNoRounds());
 	TestTrue(TEXT("changes refused in Call change nothing"), Rig::SameFacts(OnThePhone, Rec));
 
 	// WalkHome.
-	TestTrue(TEXT("KeepRounds works in the call"), Rec.KeepRounds());
+	Rec.bOfferMade = true;
+	TestTrue(TEXT("KeepRounds works in the call once the offer is made"), Rec.KeepRounds());
 	TestTrue(TEXT("the call is over and the night is in WalkHome"), Rec.Phase == ELFPhase::WalkHome);
 	const FLFNightRecord Home = Rec;
 	TestEqual(TEXT("FireRound returns -1 in WalkHome"), Rec.FireRound(), -1);
@@ -409,7 +419,8 @@ bool FLFNightRecordPhaseGuardsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Trade is refused once the line is dead"), Rec.Trade(ELFReturned::OtherLine));
 	TestFalse(TEXT("KeepRounds is refused once the line is dead"), Rec.KeepRounds());
 	TestFalse(TEXT("EndCallNoRounds is refused once the line is dead"), Rec.EndCallNoRounds());
-	TestFalse(TEXT("EndCallHungUp is refused once the line is dead"), Rec.EndCallHungUp());
+	TestEqual(TEXT("TakeHit counts nothing in WalkHome"), Rec.TakeHit(), Home.HitsTaken);
+	Rec.NoteHeldBreath(true);
 	Rec.RecordShot(Stray);
 	TestTrue(TEXT("changes refused in WalkHome change nothing"), Rig::SameFacts(Home, Rec));
 
@@ -849,6 +860,12 @@ bool FLFNightRecordTradeManTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("the phone is picked up"), Rec.PickUpPhone());
 
+	// Refused: anything at all before she has made the offer.
+	const FLFNightRecord BeforeTheOffer = Rec;
+	TestFalse(TEXT("a trade for a dead man is refused before the offer"), Rec.Trade(ELFReturned::Teague));
+	TestTrue(TEXT("a trade refused before the offer changes nothing"), Rig::SameFacts(BeforeTheOffer, Rec));
+	Rec.bOfferMade = true;
+
 	// Refused: men who are not dead, and no choice at all.
 	const FLFNightRecord OnThePhone = Rec;
 	TestFalse(TEXT("a trade for a man who was disarmed is refused"), Rec.Trade(ELFReturned::Pike));
@@ -903,6 +920,7 @@ bool FLFNightRecordTradeManTest::RunTest(const FString& Parameters)
 	const int32 PikeCasing = Rig::Kill(Two, ELFMan::Pike);
 	Rig::TalkDownTheRest(Two);
 	Two.PickUpPhone();
+	Two.bOfferMade = true;
 	TestTrue(TEXT("with two dead, a trade for the second is allowed"), Two.Trade(ELFReturned::Pike));
 	TestTrue(TEXT("with two dead, the one bought back is returned"), Two.IsReturned(ELFMan::Pike));
 	TestTrue(TEXT("with two dead, the other stays forgotten"), Two.IsForgotten(ELFMan::Teague));
@@ -928,6 +946,7 @@ bool FLFNightRecordTradeOtherLineTest::RunTest(const FString& Parameters)
 	FLFNightRecord Quiet = Rig::NightInFight();
 	Rig::TalkDownTheRest(Quiet);
 	Quiet.PickUpPhone();
+	Quiet.bOfferMade = true;
 	TestTrue(TEXT("the other line can be taken with nobody dead"), Quiet.Trade(ELFReturned::OtherLine));
 	TestEqual(TEXT("the other line with nobody dead gives one more than the starting population"), Quiet.Population(), LFTuning::StartingPopulation + 1);
 	TestTrue(TEXT("the other line is taken"), Quiet.OtherLineTaken());
@@ -952,6 +971,7 @@ bool FLFNightRecordTradeOtherLineTest::RunTest(const FString& Parameters)
 	const int32 ReeseCasing = Rig::Kill(Two, ELFMan::Reese);
 	Rig::TalkDownTheRest(Two);
 	Two.PickUpPhone();
+	Two.bOfferMade = true;
 	TestTrue(TEXT("the other line can be taken with two dead"), Two.Trade(ELFReturned::OtherLine));
 	TestEqual(TEXT("the other line with two dead gives one less than the starting population"), Two.Population(), LFTuning::StartingPopulation - 2 + 1);
 	TestEqual(TEXT("with two dead and the other line, two are still forgotten"), Two.MenForgotten(), 2);
@@ -1022,6 +1042,7 @@ bool FLFNightRecordPopulationTest::RunTest(const FString& Parameters)
 
 			FLFNightRecord Rec = AfterFight;
 			TestTrue(Case + TEXT(": the phone is picked up"), Rec.PickUpPhone());
+			Rec.bOfferMade = true;
 			const bool bChose = (Pick == ELFReturned::Nobody) ? Rec.KeepRounds() : Rec.Trade(Pick);
 			TestTrue(Case + TEXT(": the choice is allowed"), bChose);
 
@@ -1130,9 +1151,13 @@ bool FLFNightRecordCallEndingsTest::RunTest(const FString& Parameters)
 	OnThePhone.PickUpPhone();
 	TestTrue(TEXT("the night is on the phone"), OnThePhone.Phone == ELFPhoneState::InCall);
 
-	// Keep the rounds.
+	// Keep the rounds: only once they have been asked for.
 	FLFNightRecord Kept = OnThePhone;
-	TestTrue(TEXT("KeepRounds works in the call"), Kept.KeepRounds());
+	TestFalse(TEXT("KeepRounds is refused before the offer is made"), Kept.KeepRounds());
+	TestTrue(TEXT("a refused KeepRounds leaves the phone in the call"), Kept.Phone == ELFPhoneState::InCall);
+	TestTrue(TEXT("a refused KeepRounds files no ending"), Kept.CallEnding == ELFCallEnding::NeverAnswered);
+	Kept.bOfferMade = true;
+	TestTrue(TEXT("KeepRounds works in the call once the offer is made"), Kept.KeepRounds());
 	TestTrue(TEXT("KeepRounds ends the call as KeptRounds"), Kept.CallEnding == ELFCallEnding::KeptRounds);
 	TestTrue(TEXT("KeepRounds leaves the phone Dead"), Kept.Phone == ELFPhoneState::Dead);
 	TestTrue(TEXT("KeepRounds moves the night to WalkHome"), Kept.Phase == ELFPhase::WalkHome);
@@ -1146,9 +1171,22 @@ bool FLFNightRecordCallEndingsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the phone cannot be picked up after KeepRounds"), Kept.PickUpPhone());
 	TestFalse(TEXT("KeepRounds is refused a second time"), Kept.KeepRounds());
 
-	// Nothing to trade.
-	FLFNightRecord NoRounds = OnThePhone;
-	TestTrue(TEXT("EndCallNoRounds works in the call"), NoRounds.EndCallNoRounds());
+	// Nothing to trade: not something that can be filed with rounds in the gun.
+	FLFNightRecord StillLoaded = OnThePhone;
+	TestEqual(TEXT("four rounds are live"), StillLoaded.LiveRounds(), LFStartingRounds - 1);
+	TestFalse(TEXT("EndCallNoRounds is refused with live rounds"), StillLoaded.EndCallNoRounds());
+	TestTrue(TEXT("a refused EndCallNoRounds changes nothing"), Rig::SameFacts(OnThePhone, StillLoaded));
+
+	// The same night with the gun emptied on the way to the phone.
+	FLFNightRecord NoRounds = Rig::NightInFight();
+	Rig::Kill(NoRounds, ELFMan::Marrow);
+	while (NoRounds.LiveRounds() > 0)
+	{
+		Rig::Miss(NoRounds);
+	}
+	Rig::TalkDownTheRest(NoRounds);
+	TestTrue(TEXT("the phone is picked up with an empty gun"), NoRounds.PickUpPhone());
+	TestTrue(TEXT("EndCallNoRounds works in the call with no live round"), NoRounds.EndCallNoRounds());
 	TestTrue(TEXT("EndCallNoRounds ends the call as NoRounds"), NoRounds.CallEnding == ELFCallEnding::NoRounds);
 	TestTrue(TEXT("EndCallNoRounds leaves the phone Dead"), NoRounds.Phone == ELFPhoneState::Dead);
 	TestTrue(TEXT("EndCallNoRounds moves the night to WalkHome"), NoRounds.Phase == ELFPhase::WalkHome);
@@ -1158,19 +1196,7 @@ bool FLFNightRecordCallEndingsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the phone cannot be picked up after EndCallNoRounds"), NoRounds.PickUpPhone());
 	TestFalse(TEXT("EndCallNoRounds is refused a second time"), NoRounds.EndCallNoRounds());
 
-	// She hung up.
-	FLFNightRecord HungUp = OnThePhone;
-	TestTrue(TEXT("EndCallHungUp works in the call"), HungUp.EndCallHungUp());
-	TestTrue(TEXT("EndCallHungUp ends the call as OperatorHungUp"), HungUp.CallEnding == ELFCallEnding::OperatorHungUp);
-	TestTrue(TEXT("EndCallHungUp leaves the phone Dead"), HungUp.Phone == ELFPhoneState::Dead);
-	TestTrue(TEXT("EndCallHungUp moves the night to WalkHome"), HungUp.Phase == ELFPhase::WalkHome);
-	TestTrue(TEXT("EndCallHungUp returns nobody"), HungUp.Returned == ELFReturned::Nobody);
-	TestEqual(TEXT("EndCallHungUp leaves the town as the fight made it"), HungUp.Population(), LFTuning::StartingPopulation - 1);
-	TestFalse(TEXT("a trade is refused after EndCallHungUp"), HungUp.Trade(ELFReturned::Marrow));
-	TestFalse(TEXT("the phone cannot be picked up after EndCallHungUp"), HungUp.PickUpPhone());
-	TestFalse(TEXT("EndCallHungUp is refused a second time"), HungUp.EndCallHungUp());
-
-	// The record the three were copied from is untouched: still on the phone.
+	// The record the copies were made from is untouched: still on the phone.
 	TestTrue(TEXT("ending a copy's call leaves the original in the call"), OnThePhone.Phone == ELFPhoneState::InCall);
 
 	return true;

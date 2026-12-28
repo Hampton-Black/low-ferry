@@ -4,6 +4,17 @@
 #include "Rules/LFTuning.h"
 #include "Rules/LFTypes.h"
 
+/** The word over one man's head in the fight, e.g. "Teague - rattled", and where on screen his head is. */
+struct FLFHudManWord
+{
+	/** Where the word sits, in viewport pixels from the top left. */
+	FVector2D Screen = FVector2D::ZeroVector;
+	FString Text;
+	/** Drawn in the warm colour: a call would back him down. */
+	bool bRattled = false;
+	bool bShown = false;
+};
+
 /**
  * Everything the screen shows, as plain data. The game writes it; the Slate widget
  * (SLFHud) reads it every frame and never keeps state of its own beyond animation.
@@ -56,12 +67,17 @@ struct FLFHudModel
 	int32 Hits = 0;
 	/** While still: the name of the man in the aim if his secret is known, else "". */
 	FString AimedName;
+	/** A call now would back him down. */
 	bool bCanCall = false;
+	/** Why a call would not work, shown beside the call key: "not rattled", "you don't know him". Empty when it would. */
+	FString CallHint;
 	bool bCanBend = false;
 	bool bBending = false;
 	/** False when a bend was asked for and no curve is clear: the crosshair shows it. */
 	bool bLineValid = true;
 	bool bShowCrosshair = false;
+	/** The words over the men's heads, drawn at one size however far off the man is. The fight fills them every frame. */
+	TArray<FLFHudManWord> ManWords;
 
 	// --- The call ----------------------------------------------------------------
 	bool bCallOpen = false;
@@ -76,6 +92,8 @@ struct FLFHudModel
 	/** When this changes, the widget puts the text into the box (used by scripted runs so screenshots show the typed line). */
 	FString CallDraft;
 	int32 CallDraftSerial = 0;
+	/** True while the open call is using the AI, false when she speaks written lines. A small mark in the panel's heading says which. */
+	bool bOperatorLive = false;
 
 	// --- Overlays ------------------------------------------------------------------
 	/** 0 = clear, 1 = fully covered. */

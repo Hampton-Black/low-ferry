@@ -17,7 +17,9 @@ class UInputMappingContext;
  * and the E key: finding what the player is standing in front of and telling the game mode.
  *
  * Everything here that a key can do is also a public function, so a scripted play-through
- * calls the same code the keys do.
+ * calls the same code the keys do. A scripted run leaves the real keyboard and mouse alone
+ * unless it was started with -AutoPlayRealInput: then every key is bound and live, as in
+ * a played game, so key events the script injects are handled exactly as a person's would be.
  *
  * Nothing here uses timers: fades and banners run on real seconds in Tick.
  */
@@ -33,9 +35,16 @@ public:
 
 	FLFHudModel& Hud() { return *HudModel; }
 
+	/**
+	 * False only in a scripted run (-AutoPlay=...) that was not also given -AutoPlayRealInput:
+	 * the keys are then not bound, moving and looking are ignored and the cursor is left free.
+	 * True in a played game, and in a scripted run that presses real keys.
+	 */
+	static bool IsRealInputLive();
+
 	// --- Speech ---------------------------------------------------------------
 
-	/** Shows the lines one at a time in the speech box. E, Enter or Space moves on. OnDone runs after the last line is dismissed. The player cannot move while it is open. An empty list calls OnDone at once. */
+	/** Shows the lines one at a time in the speech box. E, Enter or Space moves on; nothing else closes it. OnDone runs after the last line is dismissed. The player cannot move while it is open. An empty list calls OnDone at once. */
 	void ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<void()> OnDone = nullptr);
 	/** Moves to the next line, or closes the box after the last. */
 	void AdvanceSpeech();
@@ -51,8 +60,10 @@ public:
 
 	// --- Banner, hint, fades ----------------------------------------------------
 
-	/** Shows one line near the top of the screen for Seconds. */
+	/** Shows one line near the top of the screen for Seconds. It replaces whatever line was up. */
 	void Announce(const FString& Text, float Seconds = 6.0f);
+	/** True while a line from Announce is still on screen. */
+	bool IsBannerUp() const;
 	void SetHint(const FString& Text);
 	/** Fades the screen to Color over Seconds, runs AtDark while it is covered, then fades back over the same time. Input is ignored meanwhile. */
 	void FadeThrough(const FLinearColor& Color, float Seconds, TFunction<void()> AtDark);
@@ -71,7 +82,12 @@ public:
 
 	// --- The E key -------------------------------------------------------------------
 
-	/** The nearest enabled interact point within LFTuning::InteractRange that the player is roughly facing, or null. Null while anything has taken over the screen, during the fight, or while fading. */
+	/**
+	 * The nearest enabled interact point within LFTuning::InteractRange that the player is roughly
+	 * facing and can see (nothing solid between his eyes and it), or null. Null while anything has
+	 * taken over the screen, during the fight, or while fading. The phone is never the answer
+	 * while it is quiet after being put down.
+	 */
 	const FLFInteractPoint* GetFocus() const;
 	/** Presses E: advances speech if it is open, otherwise interacts with the focus. */
 	void PressInteract();
@@ -86,6 +102,9 @@ protected:
 
 private:
 	void OnChoiceKey(int32 Index);
+	/** Space: moves speech on, or fires the gun in the fight. */
+	void OnSpaceKey();
+	/** Escape or P: opens the pause card, or closes it. Does nothing while speech is open. */
 	void OnPauseKey();
 	void UpdatePrompt();
 	void UpdateMoveLock();
@@ -97,6 +116,8 @@ private:
 	int32 SpeechIndex = 0;
 	TFunction<void()> SpeechDone;
 	TFunction<void(int32)> CardChoice;
+	/** The card on screen is the pause card, which the pause key also closes. */
+	bool bPauseCardUp = false;
 
 	/** 0 none, 1 fading out, 2 holding dark for a frame, 3 fading in, 4 staying dark. */
 	int32 FadePhase = 0;

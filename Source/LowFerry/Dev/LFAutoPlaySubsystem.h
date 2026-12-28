@@ -25,6 +25,11 @@ struct FLFAutoStep
  * Plays the game by itself for verification. Exists only when the game is
  * started with -AutoPlay=<script>. It calls game code directly, saves
  * screenshots and a verdict under Saved/AutoPlay/<script>/, then quits.
+ *
+ * One script, "keys", presses real keys instead: it hands key and mouse events to the
+ * player controller as the engine does for a person. That needs the game's key bindings,
+ * which a scripted run only makes when started with -AutoPlayRealInput, so this subsystem
+ * adds that switch to the command line itself when the script is "keys".
  */
 UCLASS()
 class ULFAutoPlaySubsystem : public UGameInstanceSubsystem
@@ -32,7 +37,7 @@ class ULFAutoPlaySubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 
 public:
-	/** True when the game was started with -AutoPlay=<script>. Real mouse and keyboard are ignored then. */
+	/** True when the game was started with -AutoPlay=<script>. Real mouse and keyboard are ignored then, unless -AutoPlayRealInput is also given. */
 	static bool IsRequested();
 
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
@@ -54,6 +59,9 @@ public:
 	/** Fails with Message when bCondition is false. Returns bCondition. */
 	bool Check(bool bCondition, const FString& Message);
 
+	/** A number worth keeping with the verdict, written to result.json under "notes". A second note with the same key replaces the first. Key must be plain letters, digits and underscores. */
+	void Note(const FString& Key, int32 Value);
+
 	UWorld* GetGameWorld() const;
 	APlayerController* GetPlayerController() const;
 	ALFPlayerCharacter* GetPlayer() const;
@@ -68,6 +76,9 @@ private:
 	FTSTicker::FDelegateHandle TickHandle;
 	TArray<FLFAutoStep> Steps;
 	TArray<FString> Failures;
+	/** The notes for result.json: keys and their values, side by side. */
+	TArray<FString> NoteKeys;
+	TArray<int32> NoteValues;
 	FString ScriptName;
 	FString PendingShot;
 	FString DeferredShot;

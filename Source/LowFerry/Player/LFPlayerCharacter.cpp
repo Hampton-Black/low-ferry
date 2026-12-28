@@ -3,12 +3,14 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Dev/LFAutoPlaySubsystem.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Engine/GameInstance.h"
+#include "Fight/LFFightDirector.h"
 #include "Game/LFGameMode.h"
+#include "Game/LFSessionSubsystem.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -42,6 +44,18 @@ namespace LFPlayerCharacterPrivate
 	/** How long the line about the holstered gun stays up, in real seconds. */
 	inline constexpr float HolsteredBannerSeconds = 4.0f;
 
+	/** The third-person camera: how far behind him, and how far to his right and above. */
+	inline constexpr float BoomLength = 320.0f;
+	inline constexpr double ShoulderOffset = 95.0;
+	inline constexpr double BoomRise = 70.0;
+	/**
+	 * When a wall pushes the camera nearer to him than CameraCloseWithin (cm from the middle of
+	 * his body) his figure would fill the view, so it is hidden. It comes back once the camera
+	 * is beyond CameraClearBeyond. With nothing in the way the camera is about 340 away.
+	 */
+	inline constexpr double CameraCloseWithin = 205.0;
+	inline constexpr double CameraClearBeyond = 240.0;
+
 	/** True while speech, a card, the call or a fade has the screen: the keys then belong to it. */
 	bool IsScreenTaken(const ALFPlayerCharacter& Player)
 	{
@@ -56,6 +70,17 @@ namespace LFPlayerCharacterPrivate
 		const UWorld* World = Player.GetWorld();
 		const ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
 		if (!PlayerController || !GameMode || PlayerController->IsScreenTaken())
+		{
+			return;
+		}
+		// The gun is still in his hand for a beat after the last man is dealt with.
+		const ALFFightDirector* Director = GameMode->GetFightDirector();
+		if (Director && Director->IsFightOn())
+		{
+			return;
+		}
+		// A line still on screen is not thrown away for this one: it may be the only pointer to what is next.
+		if (PlayerController->IsBannerUp())
 		{
 			return;
 		}
@@ -90,8 +115,8 @@ ALFPlayerCharacter::ALFPlayerCharacter()
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	CameraBoom->TargetArmLength = 320.0f;
-	CameraBoom->SocketOffset = FVector(0.0, 70.0, 70.0);
+	CameraBoom->TargetArmLength = LFPlayerCharacterPrivate::BoomLength;
+	CameraBoom->SocketOffset = FVector(0.0, LFPlayerCharacterPrivate::ShoulderOffset, LFPlayerCharacterPrivate::BoomRise);
 	CameraBoom->bUsePawnControlRotation = true;
 
 	ThirdPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ThirdPersonCamera"));
@@ -110,9 +135,41 @@ void ALFPlayerCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	BuildFigure();
+	// The camera chosen with V on an earlier night carries over.
+	const UGameInstance* GameInstance = GetGameInstance();
+	if (const ULFSessionSubsystem* Session = GameInstance ? GameInstance->GetSubsystem<ULFSessionSubsystem>() : nullptr)
+	{
+		bFirstPerson = Session->PrefersFirstPerson();
+	}
 	SetFirstPerson(bFirstPerson);
 	// Holstered everywhere but the deck: the fight draws it.
 	SetGunDrawn(false);
+}
+
+void ALFPlayerCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	namespace Local = LFPlayerCharacterPrivate;
+
+	// With a wall at his back the boom is cut short and his own coat would fill the view.
+	// Two distances, so the figure does not flicker at the edge.
+	bool bClose = false;
+	if (!bFirstPerson)
+	{
+		const double Reach = FVector::Dist(ThirdPersonCamera->GetComponentLocation(), GetActorLocation());
+		bClose = bCameraClose ? Reach < Local::CameraClearBeyond : Reach < Local::CameraCloseWithin;
+	}
+	if (bClose != bCameraClose)
+	{
+		bCameraClose = bClose;
+		ApplyFigureSeen();
+	}
+}
+
+double ALFPlayerCharacter::GetShoulderOffset() const
+{
+	return LFPlayerCharacterPrivate::ShoulderOffset;
 }
 
 void ALFPlayerCharacter::BuildFigure()
@@ -159,17 +216,27 @@ void ALFPlayerCharacter::SetFirstPerson(bool bInFirstPerson)
 	bFirstPerson = bInFirstPerson;
 	FirstPersonCamera->SetActive(bFirstPerson);
 	ThirdPersonCamera->SetActive(!bFirstPerson);
+	if (bFirstPerson)
+	{
+		bCameraClose = false;
+	}
+	ApplyFigureSeen();
+}
+
+void ALFPlayerCharacter::ApplyFigureSeen()
+{
+	const bool bHideFromSelf = bFirstPerson || bCameraClose;
 	for (UStaticMeshComponent* Part : FigureParts)
 	{
 		if (Part)
 		{
-			Part->SetOwnerNoSee(bFirstPerson);
+			Part->SetOwnerNoSee(bHideFromSelf);
 		}
 	}
 	// The gun sits at his hip, below the first-person view: it is hidden from his own eyes like the rest of him.
 	if (GunPart)
 	{
-		GunPart->SetOwnerNoSee(bFirstPerson);
+		GunPart->SetOwnerNoSee(bHideFromSelf);
 	}
 }
 
@@ -260,7 +327,8 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
 	// A scripted run drives the game itself. Whoever is at the keyboard must not be able to nudge it.
-	if (ULFAutoPlaySubsystem::IsRequested())
+	// A run that presses real keys (-AutoPlayRealInput) gets every binding a person has.
+	if (!ALFPlayerController::IsRealInputLive())
 	{
 		return;
 	}
@@ -303,7 +371,10 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		MappingContext->MapKey(Actions[Local::ActCamera], EKeys::V);
 		MappingContext->MapKey(Actions[Local::ActInteract], EKeys::E);
 		MappingContext->MapKey(Actions[Local::ActStill], EKeys::RightMouseButton);
+		// A trackpad cannot hold one button and click the other, so stillness has a key as well.
+		MappingContext->MapKey(Actions[Local::ActStill], EKeys::Q);
 		MappingContext->MapKey(Actions[Local::ActBend], EKeys::LeftShift);
+		// Space fires too, in the fight: the controller owns that key (it also moves speech on) and calls PressFire.
 		MappingContext->MapKey(Actions[Local::ActFire], EKeys::LeftMouseButton);
 		MappingContext->MapKey(Actions[Local::ActCall], EKeys::F);
 	}
@@ -386,6 +457,14 @@ void ALFPlayerCharacter::OnLook(const FInputActionValue& Value)
 void ALFPlayerCharacter::OnToggleCamera()
 {
 	SetFirstPerson(!bFirstPerson);
+
+	// Remembered for the nights after this one. Only this key writes it: a script that
+	// switches the camera for its own fight does not change what the player chose.
+	const UGameInstance* GameInstance = GetGameInstance();
+	if (ULFSessionSubsystem* Session = GameInstance ? GameInstance->GetSubsystem<ULFSessionSubsystem>() : nullptr)
+	{
+		Session->SetPrefersFirstPerson(bFirstPerson);
+	}
 }
 
 void ALFPlayerCharacter::OnInteract()
@@ -410,11 +489,19 @@ void ALFPlayerCharacter::OnBend(const FInputActionValue& Value)
 	Keys.bBendHeld = Value.Get<bool>();
 }
 
-void ALFPlayerCharacter::OnFire()
+void ALFPlayerCharacter::PressFire()
 {
 	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
 	{
 		Keys.bFirePressed = true;
+	}
+}
+
+void ALFPlayerCharacter::OnFire()
+{
+	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		PressFire();
 		LFPlayerCharacterPrivate::SayGunStaysHolstered(*this);
 	}
 }

@@ -44,9 +44,9 @@ struct FLFFightBanner
  * 2. Sim.Tick with real seconds (GetWorld()->DeltaRealTimeSeconds). The game's own clock is
  *    never slowed: "the world crawls" is the men's clocks inside the sim.
  * 3. Men: put each figure at its man's feet, facing the player; crouched, standing or down
- *    by state; gun shown while armed; hidden once Gone. While the player is still, show the
- *    sim's word over each man's head, with his first name in front if his secret is known
- *    ("Teague - rattled"), turned to face the camera. Hide the words otherwise.
+ *    by state; gun shown while armed; hidden once Gone. While a man draws behind cover his gun
+ *    is put where the rules say his gun hand is, and while the player is still that hand is
+ *    ringed as a target.
  * 4. The line: while still and the preview is valid, draw its points as a bright thick line
  *    (GetWorld()->GetLineBatcher(UWorld::ELineBatcherType::World)->DrawLine, lifetime of one
  *    frame): pale gold for a straight line, a warmer orange once it has bounced, red for the
@@ -57,10 +57,14 @@ struct FLFFightBanner
  *    out.", "Odell Pike drops his gun and walks."); Called -> Haldane's line as a banner
  *    (LFStory::CallOut); ManFired -> a tracer from the man toward the player; PlayerHit ->
  *    the red flash; RestartPending -> the matching LFStory screen line and a fade;
- *    Restarted -> the player is put back at the start; Won -> after a two-second beat,
- *    ALFGameMode::OnFightWon.
+ *    Restarted -> the player is put back at the start; Won -> after a two-second beat, and
+ *    once the last line has been read and the last man has walked off, ALFGameMode::OnFightWon.
  * 6. The screen: fill the fight part of FLFHudModel (still, breath, recovery, hits, aimed
- *    name, can call, can bend, bending, line valid, crosshair).
+ *    name, can call and why not, can bend, bending, line valid, crosshair), the standing hint
+ *    for the keys, and, while the player is still, the sim's word for each man with his first
+ *    name in front if his secret is known ("Teague - rattled") at the place on the screen
+ *    just over his head. The screen draws those words; nothing is written in the world.
+ * While a fade covers the deck the rules are given no time, so the men wait until they can be seen.
  * Every event is also written to the play log (ULFSessionSubsystem::LogEvent) with the
  * attempt number: this is where "held fire with a clear shot" gets counted.
  */
@@ -103,8 +107,10 @@ private:
 	FLFFightSim Sim;
 	FLFFigure Men[LFManCount];
 	bool bFightOn = false;
-	/** Real seconds left before the game mode is told the fight is won. Negative when not counting. */
+	/** Real seconds left of the beat after the win. Negative when no win is being counted; it stays at zero while the fight waits to end. */
 	float WonBeat = -1.0f;
+	/** Real seconds waited past that beat for the last line and the last man. */
+	float WonWaited = 0.0f;
 
 	bool bScripted = false;
 	FVector ScriptAimPoint = FVector::ZeroVector;
@@ -112,7 +118,6 @@ private:
 	bool bScriptBend = false;
 	bool bScriptFire = false;
 	bool bScriptCall = false;
-	bool bSaidHowToFire = false;
 
 	// --- Added by the implementation -------------------------------------------------
 
@@ -121,7 +126,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	/** The beat after Won has run out: hides the figures, clears the screen's fight read-outs and tells the game mode, once. */
+	/** The beat after Won has run out and nothing is left to wait for: hides the figures, clears the screen's fight read-outs and tells the game mode, once. */
 	void EndFight();
 	/** Shows the fight as it stands after starting over: the player back at the start, the lamp lit. Done while the screen is dark. */
 	void ApplyRestart();
@@ -138,6 +143,8 @@ private:
 	void DrawTracers(float GameSeconds);
 	/** A small cross of three short lines, for a bounce or the end of the line. */
 	void DrawMarker(const FVector& At, const FLinearColor& Color);
+	/** A ring with a cross in it round a gun hand that can be hit right now. Drawn for one frame, over the world. */
+	void DrawHandTarget(const FVector& At);
 
 	/** Lights the deck for an instant when the player fires. */
 	UPROPERTY()

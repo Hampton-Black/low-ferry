@@ -33,8 +33,9 @@ namespace LFFightDirectorPrivate
 	/** Nothing is sized as if it were nearer the eye than this, so a line that starts at the muzzle is not a slab across the view. */
 	const double NearestSized = 25.0;
 
-	/** A bent line eases from the gun onto its true path over this much travel. */
+	/** A bent line eases from the gun onto its true path over half its travel, and never over less than this. A short ease is seen as a hook by the gun. */
 	const double GunEaseLength = 320.0;
+	const double GunEaseShare = 0.5;
 
 	/**
 	 * Moves the start of one of the player's own lines to the gun in the hand, low and to the right of the eye.
@@ -56,6 +57,12 @@ namespace LFFightDirectorPrivate
 			Points[0] += Shift;
 			return;
 		}
+		double Whole = 0.0;
+		for (int32 Index = 0; Index + 1 < Points.Num(); ++Index)
+		{
+			Whole += FVector::Dist(Points[Index], Points[Index + 1]);
+		}
+		const double EaseOver = FMath::Max(GunEaseLength, Whole * GunEaseShare);
 		double Travelled = 0.0;
 		FVector Before = Points[0];
 		for (int32 Index = 0; Index + 1 < Points.Num(); ++Index)
@@ -63,7 +70,7 @@ namespace LFFightDirectorPrivate
 			const FVector True = Points[Index];
 			Travelled += FVector::Dist(Before, True);
 			Before = True;
-			const double Keep = 1.0 - FMath::SmoothStep(0.0, GunEaseLength, Travelled);
+			const double Keep = 1.0 - FMath::SmoothStep(0.0, EaseOver, Travelled);
 			if (Keep <= 0.0)
 			{
 				break;
@@ -95,6 +102,8 @@ namespace LFFightDirectorPrivate
 
 	const float FlashSeconds = 0.06f;
 	const float WonBeatSeconds = 2.0f;
+	/** After the beat, the win waits this much longer at most for the last line to be read and the last man to walk off. */
+	const float WonWaitMaxSeconds = 4.0f;
 	const float RestartFadeSeconds = 0.8f;
 	/** The screen counts as dark for a restart from this much cover. */
 	const float DarkEnough = 0.85f;
@@ -102,9 +111,34 @@ namespace LFFightDirectorPrivate
 	const float MaxStepSeconds = 0.1f;
 	const int32 MaxBannersWaiting = 4;
 
-	// The words over the men's heads: the screen's off-white, and its one warm accent for a man who can be talked down.
-	const FColor WordColor(233, 226, 208);
-	const FColor WordRattled(217, 164, 65);
+	/** The words over the men's heads are drawn by the screen, this far above the top of the man. */
+	const double WordAboveHead = 30.0;
+
+	/** Beside the call key when nobody is in the aim. The other reasons a call would do nothing are the story's lines. */
+	const TCHAR* const CallHintNoMan = TEXT("no man in your aim");
+
+	/** The ring round a gun hand that can be hit: sides, and its least size in screen units. */
+	const int32 HandRingSides = 16;
+	const float HandRingLeast = 16.0f;
+
+	/**
+	 * Where a man's shot that did not land is seen to stop: at the first solid or metal thing on its way,
+	 * read from the same shapes the rules use. Glass, men and hands do not stop it. Nothing in the way: To.
+	 */
+	FVector WhereShotStops(const FLFShotScene& Scene, const FVector& From, const FVector& To)
+	{
+		TArray<int32> Passed;
+		FLFSceneHit Hit;
+		for (int32 Try = 0; Try < 8 && Scene.Trace(From, To, Hit, Passed); ++Try)
+		{
+			if (Hit.Surface == ELFSurface::Solid || Hit.Surface == ELFSurface::Metal)
+			{
+				return Hit.Point;
+			}
+			Passed.Add(Hit.ShapeIndex);
+		}
+		return To;
+	}
 
 	const TCHAR* StillEndWord(ELFStillEnd Why)
 	{
@@ -219,7 +253,8 @@ void ALFFightDirector::BeginFight(FLFNightRecord& InRecord, int32 Seed)
 	{
 		for (int32 Index = 0; Index < LFManCount; ++Index)
 		{
-			Men[Index] = LFFigureKit::Build(this, LFFigureKit::LookFor(LFManAt(Index)));
+			// Where these men are is the rules' business: they stop no one.
+			Men[Index] = LFFigureKit::Build(this, LFFigureKit::LookFor(LFManAt(Index)), false);
 			ManYaw[Index] = 0.0;
 		}
 	}
@@ -235,7 +270,7 @@ void ALFFightDirector::BeginFight(FLFNightRecord& InRecord, int32 Seed)
 
 	bFightOn = true;
 	WonBeat = -1.0f;
-	bSaidHowToFire = false;
+	WonWaited = 0.0f;
 	bBendHeld = false;
 	bBreathKillLine = false;
 	KillLineBreathsSeen = InRecord.BreathsHeldWithKillLine;
@@ -258,10 +293,6 @@ void ALFFightDirector::BeginFight(FLFNightRecord& InRecord, int32 Seed)
 		Player->SetGunDrawn(true);
 		// A click made back in town must not become the first round.
 		Player->ReadFightKeys();
-	}
-	if (ALFPlayerController* Controller = GameMode ? GameMode->GetLFController() : nullptr)
-	{
-		Controller->SetHint(LFStory::ScreenLine(ELFScreenLine::FightHowToStill));
 	}
 
 	const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
@@ -360,9 +391,13 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 			}
 			bBendHeld = Input.bBendHeld;
 
-			// 2. The rules.
+			// 2. The rules. While a fade covers the deck (the nightfall clearing, a restart clearing) the keys
+			// are dead, so the rules are given no time and every clock in them holds: the fight starts when
+			// it can be seen. The beat before a restart must run on under its own fade. A scripted run feeds
+			// its keys whatever the screen shows, so it is never held.
+			const bool bCovered = !bScripted && Controller && Controller->IsFading() && !Sim.IsRestartPending();
 			KillLineBreathsSeen = Record->BreathsHeldWithKillLine;
-			Sim.Tick(RealSeconds, Input);
+			Sim.Tick(bCovered ? 0.0f : RealSeconds, Input);
 			if (Sim.Player().bStill && Sim.Player().bBreathHadKillLine)
 			{
 				bBreathKillLine = true;
@@ -394,10 +429,17 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 
 			if (WonBeat >= 0.0f)
 			{
-				WonBeat -= RealSeconds;
+				// WonBeat stays at zero or above until EndFight: below zero means no win is being counted.
+				WonBeat = FMath::Max(0.0f, WonBeat - RealSeconds);
 				if (WonBeat <= 0.0f)
 				{
-					EndFight();
+					// The beat is over. Give the last line its time, and let a man who is still walking
+					// to the gangway get there, but not for ever.
+					WonWaited += RealSeconds;
+					if ((IsBannerFree() && !Sim.IsAnyoneLeaving()) || WonWaited >= Dir::WonWaitMaxSeconds)
+					{
+						EndFight();
+					}
 				}
 			}
 		}
@@ -416,8 +458,6 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 
 void ALFFightDirector::UpdateMen()
 {
-	namespace Dir = LFFightDirectorPrivate;
-
 	// While a restart waits for the dark, the figures stay where the last try left them.
 	if (!Men[0].IsBuilt() || bRestartHeld)
 	{
@@ -427,23 +467,14 @@ void ALFFightDirector::UpdateMen()
 	UWorld* World = GetWorld();
 	ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
 	ALFPlayerCharacter* Player = GameMode ? GameMode->GetLFPlayer() : nullptr;
-	ALFPlayerController* Controller = GameMode ? GameMode->GetLFController() : nullptr;
 
 	FVector PlayerFeet = LFDeck::PlayerStartFeet();
-	FVector CameraAt = PlayerFeet + FVector(0.0, 0.0, LFDeck::PlayerEye);
 	if (Player)
 	{
-		FVector Unused;
 		PlayerFeet = Player->GetFeetLocation();
-		Player->GetAim(CameraAt, Unused);
-	}
-	if (Controller && Controller->PlayerCameraManager)
-	{
-		// Whatever the view is from, the player's eyes or an overview, the words turn to it.
-		CameraAt = Controller->PlayerCameraManager->GetCameraLocation();
 	}
 
-	const bool bWords = bFightOn && WonBeat < 0.0f && Sim.Player().bStill;
+	const bool bFightLive = bFightOn && WonBeat < 0.0f;
 
 	for (int32 Index = 0; Index < LFManCount; ++Index)
 	{
@@ -452,7 +483,6 @@ void ALFFightDirector::UpdateMen()
 
 		if (Man.State == ELFManState::Gone)
 		{
-			Figure.SetLabel(FString(), Dir::WordColor);
 			Figure.SetVisible(false);
 			continue;
 		}
@@ -472,22 +502,23 @@ void ALFFightDirector::UpdateMen()
 		Figure.SetFeet(Man.Feet, ManYaw[Index]);
 		Figure.SetGunShown(Man.bArmed);
 
-		// A man the town has forgotten gets no word and no name, whatever the rules hand back.
-		const bool bForgotten = Man.State == ELFManState::Down || (Record && Record->IsForgotten(LFManAt(Index)));
-		const TCHAR* Word = (bWords && !bForgotten) ? Sim.ManWord(Index) : nullptr;
-		if (Word && *Word)
+		// While he draws behind cover his gun hand can be hit, and only then. The gun is put where the
+		// rules say that hand is, and while the player is still it is ringed as something to aim at,
+		// seen through cover like the line itself.
+		const bool bHandOpen = bFightLive && Man.bArmed
+			&& Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
+		if (bHandOpen)
 		{
-			// His name goes in front only once his secret is known.
-			const bool bKnown = Record && Record->bSecretKnown[Index];
-			const FString Text = bKnown
-				? FString::Printf(TEXT("%s - %s"), LFStory::ManFirstName(LFManAt(Index)), Word)
-				: FString(Word);
-			Figure.SetLabel(Text, Man.State == ELFManState::Rattled ? Dir::WordRattled : Dir::WordColor);
-			Figure.FaceLabelTo(CameraAt);
+			const FVector Hand = LFDeck::DrawingHand(Man.Feet);
+			Figure.HoldGunAt(Hand);
+			if (Sim.Player().bStill)
+			{
+				DrawHandTarget(Hand);
+			}
 		}
 		else
 		{
-			Figure.SetLabel(FString(), Dir::WordColor);
+			Figure.HoldGunAtChest();
 		}
 	}
 }
@@ -579,14 +610,6 @@ void ALFFightDirector::HandleEvents()
 		case ELFFightEventType::WentStill:
 		{
 			bBreathKillLine = false;
-			if (!bSaidHowToFire)
-			{
-				bSaidHowToFire = true;
-				if (Controller)
-				{
-					Controller->SetHint(LFStory::ScreenLine(ELFScreenLine::FightHowToFire));
-				}
-			}
 			Dir::LogFight(Session, TEXT("still"), Dir::Fields(LoggedAttempt));
 			break;
 		}
@@ -659,8 +682,16 @@ void ALFFightDirector::HandleEvents()
 		{
 			if (LFIsManIndex(Event.Man))
 			{
-				// Haldane's line. If it lands, what the man does about it is told after it has been read.
-				Say(LFStory::CallOut(LFManAt(Event.Man)), 4.0f, 2.5f, Event.Man);
+				// Haldane's line goes up now, over whatever was waiting: a line about an earlier moment would
+				// only run late. If the call lands, what the man does about it follows after a short read;
+				// if it does not, the screen says why.
+				BannerQueue.Reset();
+				BannerHold = 0.0f;
+				Say(LFStory::CallOut(LFManAt(Event.Man)), 4.0f, Event.bFlag ? 1.2f : 2.5f, Event.Man);
+				if (!Event.bFlag)
+				{
+					Say(LFStory::ScreenLine(ELFScreenLine::FightCallNotRattled), 4.0f, 1.5f, Event.Man);
+				}
 			}
 			const TSharedRef<FJsonObject> Out = Dir::ManFields(LoggedAttempt, Event.Man);
 			Out->SetBoolField(TEXT("backed_down"), Event.bFlag);
@@ -677,18 +708,18 @@ void ALFFightDirector::HandleEvents()
 			break;
 
 		case ELFFightEventType::ManBackedDown:
-			if (LFIsManIndex(Event.Man))
+			if (LFIsManIndex(Event.Man) && Record)
 			{
-				Say(FString::Printf(TEXT("%s drops his gun and walks."), LFStory::ManName(LFManAt(Event.Man))), 6.0f, 2.0f, Event.Man);
+				Say(LFStory::ManBacksDownLine(LFManAt(Event.Man), *Record), 6.0f, 2.0f, Event.Man);
 			}
 			bRefresh = true;
 			Dir::LogFight(Session, TEXT("man_backed_down"), Dir::ManFields(LoggedAttempt, Event.Man));
 			break;
 
 		case ELFFightEventType::ManDisarmed:
-			if (LFIsManIndex(Event.Man))
+			if (LFIsManIndex(Event.Man) && Record)
 			{
-				Say(FString::Printf(TEXT("The gun is out of %s's hand."), LFStory::ManFirstName(LFManAt(Event.Man))), 6.0f, 2.0f, Event.Man);
+				Say(LFStory::ManDisarmedLine(LFManAt(Event.Man), *Record), 6.0f, 2.0f, Event.Man);
 			}
 			bRefresh = true;
 			Dir::LogFight(Session, TEXT("man_disarmed"), Dir::ManFields(LoggedAttempt, Event.Man));
@@ -706,7 +737,7 @@ void ALFFightDirector::HandleEvents()
 			break;
 
 		case ELFFightEventType::LampOut:
-			Say(TEXT("The lamp is out."), 6.0f, 1.8f);
+			Say(LFStory::ScreenLine(ELFScreenLine::LampOut), 6.0f, 1.8f);
 			bRefresh = true;
 			Dir::LogFight(Session, TEXT("lamp_out"), Dir::Fields(LoggedAttempt));
 			break;
@@ -719,9 +750,10 @@ void ALFFightDirector::HandleEvents()
 
 		case ELFFightEventType::ManFired:
 		{
+			// A shot that landed is drawn to Haldane. One that did not is drawn only as far as the cover that stopped it.
 			TArray<FVector> Line;
 			Line.Add(Event.From);
-			Line.Add(Event.To);
+			Line.Add(Event.bFlag ? Event.To : Dir::WhereShotStops(Sim.Scene(), Event.From, Event.To));
 			AddTracer(Line, Dir::TracerTheirs, 3.0f);
 			const TSharedRef<FJsonObject> Out = Dir::ManFields(LoggedAttempt, Event.Man);
 			Out->SetBoolField(TEXT("hit"), Event.bFlag);
@@ -806,11 +838,8 @@ void ALFFightDirector::HandleEvents()
 			{
 				Controller->SetHint(FString());
 			}
-			for (FLFFigure& Figure : Men)
-			{
-				Figure.SetLabel(FString(), Dir::WordColor);
-			}
 			WonBeat = Dir::WonBeatSeconds;
+			WonWaited = 0.0f;
 
 			const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
 			if (Record)
@@ -835,6 +864,8 @@ void ALFFightDirector::HandleEvents()
 
 void ALFFightDirector::UpdateHud()
 {
+	namespace Dir = LFFightDirectorPrivate;
+
 	UWorld* World = GetWorld();
 	ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
 	ALFPlayerController* Controller = GameMode ? GameMode->GetLFController() : nullptr;
@@ -855,10 +886,12 @@ void ALFFightDirector::UpdateHud()
 		Hud.Hits = 0;
 		Hud.AimedName.Reset();
 		Hud.bCanCall = false;
+		Hud.CallHint.Reset();
 		Hud.bCanBend = false;
 		Hud.bBending = false;
 		Hud.bLineValid = true;
 		Hud.bShowCrosshair = false;
+		Hud.ManWords.Reset();
 		return;
 	}
 
@@ -882,11 +915,71 @@ void ALFFightDirector::UpdateHud()
 	{
 		Hud.AimedName.Reset();
 	}
-	Hud.bCanCall = bStill && Sim.CanCall();
+	// The call is lit only when it would back the man down: he is known, and he is rattled.
+	// The rules still take a call at a steady man; it does nothing, and the reason is on the screen first.
+	Hud.bCanCall = bStill && Sim.CanCall() && LFIsManIndex(Aimed) && Sim.Man(Aimed).State == ELFManState::Rattled;
+	if (!bStill || Hud.bCanCall)
+	{
+		Hud.CallHint.Reset();
+	}
+	else if (!LFIsManIndex(Aimed))
+	{
+		Hud.CallHint = Dir::CallHintNoMan;
+	}
+	else if (!bKnownManAimed)
+	{
+		Hud.CallHint = LFStory::ScreenLine(ELFScreenLine::CallHintNotKnown);
+	}
+	else
+	{
+		Hud.CallHint = LFStory::ScreenLine(ELFScreenLine::CallHintNotRattled);
+	}
 	Hud.bCanBend = bStill && Sim.CanBend();
 	// Bending means the key is down on a man it can work on, whether or not a curve is clear.
 	Hud.bBending = bKnownManAimed && bBendHeld;
 	Hud.bLineValid = !bStill || Sim.Preview().bValid;
+
+	// The standing line says what the keys do right now: how to go still, or, while still, what can be done with it.
+	if (WonBeat < 0.0f)
+	{
+		Controller->SetHint(LFStory::ScreenLine(bStill ? ELFScreenLine::FightHowToFire : ELFScreenLine::FightHowToStill));
+	}
+
+	// The words over the men's heads, while the player is still: where each man's head is on the
+	// screen, and the rules' word for him, with his first name in front once his secret is known.
+	// The screen draws them at one size however far off he is.
+	Hud.ManWords.SetNum(LFManCount);
+	for (int32 Index = 0; Index < LFManCount; ++Index)
+	{
+		FLFHudManWord& Shown = Hud.ManWords[Index];
+		Shown.bShown = false;
+
+		const FLFManSim& Man = Sim.Man(Index);
+		// A man the town has forgotten gets no word and no name, whatever the rules hand back.
+		const bool bForgotten = Man.State == ELFManState::Down || (Record && Record->IsForgotten(LFManAt(Index)));
+		const TCHAR* Word = (bStill && !bRestartHeld && !bForgotten) ? Sim.ManWord(Index) : nullptr;
+		if (!Word || !*Word)
+		{
+			Shown.Text.Reset();
+			continue;
+		}
+
+		const double Top = Man.IsCrouched() ? LFDeck::BodyCrouched.Z : LFDeck::BodyStanding.Z;
+		FVector2D OnScreen = FVector2D::ZeroVector;
+		if (!Controller->ProjectWorldLocationToScreen(Man.Feet + FVector(0.0, 0.0, Top + Dir::WordAboveHead), OnScreen))
+		{
+			// Behind the view.
+			continue;
+		}
+
+		const bool bKnown = Record && Record->bSecretKnown[Index];
+		Shown.Screen = OnScreen;
+		Shown.Text = bKnown
+			? FString::Printf(TEXT("%s - %s"), LFStory::ManFirstName(LFManAt(Index)), Word)
+			: FString(Word);
+		Shown.bRattled = Man.State == ELFManState::Rattled;
+		Shown.bShown = true;
+	}
 }
 
 void ALFFightDirector::DrawPolyline(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness, float LifeTime)
@@ -952,6 +1045,43 @@ void ALFFightDirector::DrawMarker(const FVector& At, const FLinearColor& Color)
 	{
 		Batcher->DrawLine(At - Each, At + Each, Color, SDPG_Foreground, Wide, 0.0f);
 	}
+}
+
+void ALFFightDirector::DrawHandTarget(const FVector& At)
+{
+	namespace Dir = LFFightDirectorPrivate;
+
+	UWorld* World = GetWorld();
+	ULineBatchComponent* Batcher = World ? World->GetLineBatcher(UWorld::ELineBatcherType::Foreground) : nullptr;
+	FVector Eye = FVector::ZeroVector;
+	double Unit = 0.0;
+	if (!Batcher || !Dir::ReadEye(World, Eye, Unit))
+	{
+		return;
+	}
+
+	// A ring turned to the view, as big as the hand the rules test or bigger if that would be too
+	// small to see, with the cross in it: the colour is the one the line's end takes when it disarms.
+	const double Away = FMath::Max(FVector::Dist(Eye, At), Dir::NearestSized);
+	const double Radius = FMath::Max(LFDeck::HandRadius, Dir::HandRingLeast * Unit * Away);
+	const float Wide = static_cast<float>(Dir::MarkerThickness * Unit * Away);
+	const FVector ToEye = (Eye - At).GetSafeNormal();
+	FVector Across = FVector::CrossProduct(FVector::UpVector, ToEye).GetSafeNormal();
+	if (Across.IsZero())
+	{
+		// Seen from straight above or below: any level direction will do.
+		Across = FVector::RightVector;
+	}
+	const FVector Upward = FVector::CrossProduct(ToEye, Across);
+	FVector Before = At + Across * Radius;
+	for (int32 Side = 1; Side <= Dir::HandRingSides; ++Side)
+	{
+		const double Angle = 2.0 * UE_DOUBLE_PI * Side / Dir::HandRingSides;
+		const FVector Next = At + (Across * FMath::Cos(Angle) + Upward * FMath::Sin(Angle)) * Radius;
+		Batcher->DrawLine(Before, Next, Dir::LineDisarms, SDPG_Foreground, Wide, 0.0f);
+		Before = Next;
+	}
+	DrawMarker(At, Dir::LineDisarms);
 }
 
 void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness)
@@ -1091,9 +1221,8 @@ void ALFFightDirector::ApplyRestart()
 
 void ALFFightDirector::EndFight()
 {
-	namespace Dir = LFFightDirectorPrivate;
-
 	WonBeat = -1.0f;
+	WonWaited = 0.0f;
 	bFightOn = false;
 	RestartFadeIn = -1.0f;
 	bRestartHeld = false;
@@ -1103,7 +1232,6 @@ void ALFFightDirector::EndFight()
 	// The men who lived are the town's to show from here on. The dead are gone.
 	for (FLFFigure& Figure : Men)
 	{
-		Figure.SetLabel(FString(), Dir::WordColor);
 		Figure.SetVisible(false);
 	}
 	UpdateHud();

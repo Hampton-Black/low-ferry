@@ -21,13 +21,17 @@ class FLFVeniceClient;
  *   real time) so the exchange doesn't feel instant.
  * - When the offer is up the panel shows one numbered choice per LFStory::TradeOptionLabel
  *   of the record's TradeOptions, and a last one for keeping the rounds.
- * - After the call is decided, her last line stays up for three seconds, then the panel
- *   closes by itself.
+ * - After the call is decided, her last line stays up until the caller puts the phone down
+ *   (Escape, through the screen's OnCallEscape). Only a scripted run, which has nobody at the
+ *   keys, still closes the panel by itself after three seconds.
  * - Escape puts the phone down (FLFCallSession::PutDown) and closes the panel.
+ * - The screen's bOperatorLive is true while the open call may still use the AI: a key is
+ *   set and she has not been given up on after too many unusable answers.
  * After every change the screen's call lines are copied from the record and
  * ALFGameMode::OnCallChanged is called. Every turn is written to the play log: the caller's
  * line, her move, whether it came from the AI or was written, and why an AI answer was
- * turned down (never the key).
+ * turned down (never the key). A call that ends with a key set and none of her answers
+ * used logs one warning saying so, with the last reason.
  */
 UCLASS()
 class ULFOperatorCall : public UObject
@@ -43,7 +47,7 @@ public:
 	void SubmitCallerLine(const FString& Text);
 	/** Chooses by index into the choices on screen (the last one is "keep your rounds"). */
 	void ChooseOffer(int32 Index);
-	/** Puts the phone down mid-call. */
+	/** Puts the phone down mid-call. Once the call is decided, this is what takes her last line off the screen. */
 	void PutDown();
 	/** Call every frame with real seconds. */
 	void Tick(float RealDeltaSeconds);
@@ -61,7 +65,7 @@ private:
 	void Close();
 	/** Hands the AI's answer, or the lack of one, to the session, logs the turn and shows what she said. */
 	void ResolveTurn(bool bGotAnswer, ELFOperatorMove Move, const FString& Line, const FString& WhyNot);
-	/** Ends the short beat: every line the record holds may be shown, and a decided call starts counting down to close. */
+	/** Ends the short beat: every line the record holds may be shown, and a decided call starts counting how long her last line has been up. */
 	void RevealNow();
 
 	TWeakObjectPtr<ALFGameMode> GameMode;
@@ -70,11 +74,16 @@ private:
 	bool bOpen = false;
 	/** Real seconds before a pending written resolution is applied. Negative when none. */
 	float WrittenBeat = -1.0f;
-	/** Real seconds before the panel closes after the call is decided. Negative when not counting. */
-	float CloseBeat = -1.0f;
+	/** Real seconds her last line has been up since the call was decided. Negative while the call is not decided. */
+	float LastLineUp = -1.0f;
 	TArray<ELFReturned> ChoicesOnScreen;
 	/** While WrittenBeat runs: how many of the record's call lines are on screen. Her newest are held back. */
 	int32 ShownLines = 0;
 	/** Real seconds spent waiting for the AI on the turn in progress. */
 	float WaitedSeconds = 0.0f;
+	/** Since the phone was picked up: how many times the AI was asked, and how many of its answers were used. */
+	int32 AnswersAsked = 0;
+	int32 AnswersUsed = 0;
+	/** Why the latest unused answer was not used. Never holds the key. */
+	FString LastTurnedDown;
 };

@@ -8,7 +8,11 @@
 #include "Game/LFSessionSubsystem.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
+#include "InputCoreTypes.h"
+#include "InputKeyEventArgs.h"
 #include "LowFerry.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Operator/LFOperatorCall.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
@@ -29,6 +33,10 @@
  * call a frame. The runner outlives the level; the game mode, the controller, the player
  * and the town do not. So every step fetches them fresh, and the only things kept between
  * frames are plain numbers in a small state block of the step's own.
+ *
+ * The nights call the game's own functions (the same ones the keys call). Only the "keys"
+ * script presses keys: it hands raw key and mouse events to the player controller, as the
+ * engine does for a person, and needs the game started with -AutoPlayRealInput.
  */
 namespace LFAutoPlayScriptsPrivate
 {
@@ -493,7 +501,11 @@ namespace LFAutoPlayScriptsPrivate
 		return Do(TEXT("go to ") + PointTag(Kind, Id), [Kind, Id](ULFAutoPlaySubsystem& Auto) { StandAt(Auto, Kind, Id); });
 	}
 
-	/** Walks up to something and presses E on it, through the controller's own focus so the key is proven too. */
+	/**
+	 * Stands in front of something and presses E on it, through the controller's own focus.
+	 * If E would reach something else from there, or nothing, that is a failure and nothing is
+	 * used: a person standing on that spot could not have used it either.
+	 */
 	void Use(FSteps& Out, ELFInteractKind Kind, int32 Id)
 	{
 		const FString Tag = PointTag(Kind, Id);
@@ -516,14 +528,9 @@ namespace LFAutoPlayScriptsPrivate
 			const FLFInteractPoint* Focus = Controller->GetFocus();
 			const bool bFocused = Focus != nullptr && Focus->Kind == Kind && Focus->Id == Id;
 			const FString Found = Focus ? PointTag(Focus->Kind, Focus->Id) : FString(TEXT("nothing"));
-			if (Auto.Check(bFocused, FString::Printf(TEXT("standing at %s the E key would reach %s instead"), *Tag, *Found)))
+			if (Auto.Check(bFocused, FString::Printf(TEXT("standing at %s the E key would reach %s instead, so it was not used"), *Tag, *Found)))
 			{
 				Controller->PressInteract();
-			}
-			else
-			{
-				// The failure is on record. Use it by the back door so the rest of the night can still be seen.
-				GM(Auto)->Interact(*Point);
 			}
 		}));
 	}
@@ -865,10 +872,14 @@ namespace LFAutoPlayScriptsPrivate
 		});
 	}
 
-	/** Hands the fight to the script and looks through his eyes, so screenshots show the line as the player would see it. */
-	FLFAutoStep TakeTheFight()
+	/**
+	 * Hands the fight to the script. Through his eyes by default, so screenshots show the line
+	 * along the barrel; from behind his shoulder when asked, which is how the game opens and
+	 * how a player who never presses V will fight.
+	 */
+	FLFAutoStep TakeTheFight(bool bFirstPerson = true)
 	{
-		return Do(TEXT("fight by script, first person"), [](ULFAutoPlaySubsystem& Auto)
+		return Do(bFirstPerson ? TEXT("fight by script, first person") : TEXT("fight by script, third person"), [bFirstPerson](ULFAutoPlaySubsystem& Auto)
 		{
 			ALFFightDirector* Fight = Director(Auto);
 			ALFPlayerCharacter* Player = Auto.GetPlayer();
@@ -879,7 +890,31 @@ namespace LFAutoPlayScriptsPrivate
 			Fight->ScriptHold(false, false);
 			Fight->ScriptAim(LFDeck::PropCentre(ELFProp::Lamp));
 			Fight->SetScripted(true);
-			Player->SetFirstPerson(true);
+			Player->SetFirstPerson(bFirstPerson);
+		});
+	}
+
+	/** Switches the camera in the middle of a scripted fight, and checks it took. */
+	FLFAutoStep FightCamera(bool bFirstPerson)
+	{
+		return Do(bFirstPerson ? TEXT("camera to first person") : TEXT("camera to third person"), [bFirstPerson](ULFAutoPlaySubsystem& Auto)
+		{
+			ALFPlayerCharacter* Player = Auto.GetPlayer();
+			if (Auto.Check(Player != nullptr, TEXT("no player to switch the camera of")))
+			{
+				Player->SetFirstPerson(bFirstPerson);
+				Auto.Check(Player->IsFirstPerson() == bFirstPerson, TEXT("the camera did not switch"));
+			}
+		});
+	}
+
+	/** For a step that must be seen from behind his shoulder: fails if the camera is in his eyes. */
+	FLFAutoStep CheckThirdPerson(const FString& What)
+	{
+		return Do(TEXT("check third person: ") + What, [What](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			Auto.Check(Player != nullptr && !Player->IsFirstPerson(), FString::Printf(TEXT("%s should be in third person but the camera is in first person"), *What));
 		});
 	}
 
@@ -1059,6 +1094,9 @@ namespace LFAutoPlayScriptsPrivate
 						++State->SolverAsks;
 						UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY note: the line drawn at %s will not do (it must %s%s); trying the solver's aim %s (ask %d)"),
 							*What, *WantWhat, bWarningOnly ? TEXT(" and end in nobody") : TEXT(""), *Better.ToCompactString(), State->SolverAsks);
+						UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY note: the line that will not do: valid=%d bounces=%d through_lamp=%d meets_winch=%d end=%d man=%d stops at %s"),
+							Line.bValid ? 1 : 0, Line.Bounces, Line.bThroughLamp ? 1 : 0, Line.bHitsWinch ? 1 : 0, static_cast<int32>(Line.End), Line.Man,
+							Line.Points.Num() > 0 ? *Line.Points.Last().ToCompactString() : TEXT("nowhere"));
 						State->SolverAim = Better;
 						State->bHasSolverAim = true;
 						Fight->ScriptAim(Better);
@@ -1709,6 +1747,242 @@ namespace LFAutoPlayScriptsPrivate
 		}));
 	}
 
+	/**
+	 * With the offer up: puts the phone down the way Escape does, checks the phone keeps quiet
+	 * (no prompt, and E gets nothing) until it rings again, picks it up, and checks she is
+	 * back at the same offer with nothing given and nothing spent.
+	 */
+	void PutDownAndPickUpAtTheOffer(FSteps& Out, const TArray<ELFReturned>& Wanted, int32 LiveRounds)
+	{
+		struct FState
+		{
+			double PutDownAt = 0.0;
+			int32 CallerLines = 0;
+			int32 HerLines = 0;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		Out.Add(Do(TEXT("put the phone down at the offer"), [State, LiveRounds](ULFAutoPlaySubsystem& Auto)
+		{
+			const ULFOperatorCall* Call = Phone(Auto);
+			ALFPlayerController* Controller = PC(Auto);
+			const ALFGameMode* Mode = GM(Auto);
+			if (!Auto.Check(Call != nullptr && Controller != nullptr && Mode != nullptr && Call->IsOpen() && Call->GetSession().State() == FLFCallSession::EState::OfferUp,
+				TEXT("the offer is not up, so the phone cannot be put down on it")))
+			{
+				return;
+			}
+			State->CallerLines = Call->GetSession().CallerLines();
+			State->HerLines = OperatorLineCount(Rec(Auto));
+			State->PutDownAt = FPlatformTime::Seconds();
+
+			// What Escape in the call panel runs. Taken as a copy: putting the phone down clears it.
+			const TFunction<void()> PressEscape = Controller->Hud().OnCallEscape;
+			if (!Auto.Check(static_cast<bool>(PressEscape), TEXT("the call panel has nothing for Escape to run, so the phone cannot be put down")))
+			{
+				return;
+			}
+			PressEscape();
+
+			const FLFNightRecord& Record = Rec(Auto);
+			Auto.Check(!Call->IsOpen() && !Controller->Hud().bCallOpen, TEXT("the call panel is still open after the phone was put down"));
+			Auto.Check(Record.Phone == ELFPhoneState::Ringing, TEXT("the record does not say the phone will ring again after it was put down"));
+			CheckPhase(Auto, ELFPhase::Aftermath);
+			Auto.Check(Mode->IsPhoneQuiet(), TEXT("the phone is not quiet just after it was put down"));
+			Auto.Check(Record.Returned == ELFReturned::Nobody, TEXT("putting the phone down brought somebody back"));
+			CheckEqual(Auto, Record.LiveRounds(), LiveRounds, TEXT("live rounds after putting the phone down"));
+		}));
+		Out.Add(Wait(TEXT("the phone keeps quiet"), 0.5));
+		Out.Add(Do(TEXT("check the quiet phone offers nothing"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ULFOperatorCall* Call = Phone(Auto);
+			ALFPlayerController* Controller = PC(Auto);
+			const ALFGameMode* Mode = GM(Auto);
+			const ALFTown* Place = Town(Auto);
+			if (!Auto.Check(Call != nullptr && Controller != nullptr && Mode != nullptr && Place != nullptr, TEXT("the night is not running, so the quiet phone cannot be checked")))
+			{
+				return;
+			}
+			Auto.Check(Mode->IsPhoneQuiet(), TEXT("the phone stopped being quiet within a second of being put down"));
+
+			const FLFInteractPoint* Reached = Controller->GetFocus();
+			Auto.Check(Reached == nullptr || Reached->Kind != ELFInteractKind::Phone, TEXT("the phone still offers itself to E while it is quiet"));
+			const FLFInteractPoint* PhonePoint = Place->FindPoint(ELFInteractKind::Phone, 0);
+			if (PhonePoint != nullptr && !PhonePoint->Label.IsEmpty())
+			{
+				Auto.Check(!Controller->Hud().Prompt.Contains(PhonePoint->Label),
+					FString::Printf(TEXT("the prompt still reads '%s' while the phone is quiet"), *Controller->Hud().Prompt));
+			}
+			if (Reached == nullptr)
+			{
+				// E with nothing in reach: nothing may happen.
+				Controller->PressInteract();
+				Auto.Check(!Call->IsOpen() && !Controller->IsSpeechOpen(), TEXT("pressing E at the quiet phone did something"));
+			}
+		}));
+		Snap(Out, TEXT("phone_quiet_after_put_down"));
+		Out.Add(Until(TEXT("the phone rings again"), 10.0, [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFGameMode* Mode = GM(Auto);
+			return Mode != nullptr && !Mode->IsPhoneQuiet() && Mode->GetRecord().Phone == ELFPhoneState::Ringing;
+		}));
+		Out.Add(Do(TEXT("check how long the phone was quiet"), [State](ULFAutoPlaySubsystem& Auto)
+		{
+			const double Quiet = FPlatformTime::Seconds() - State->PutDownAt;
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY phone: rang again %.1f s after it was put down"), Quiet);
+			Auto.Check(State->PutDownAt > 0.0 && Quiet >= LFTuning::PhoneRingAgainSeconds - 0.1,
+				FString::Printf(TEXT("the phone rang again after %.1f s, sooner than the %.0f s it should keep quiet"), Quiet, LFTuning::PhoneRingAgainSeconds));
+		}));
+
+		Use(Out, ELFInteractKind::Phone, 0);
+		Out.Add(Until(TEXT("call open again"), 10.0, [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ULFOperatorCall* Call = Phone(Auto);
+			return Call != nullptr && Call->IsOpen() && !Call->IsBusy();
+		}));
+		Out.Add(Wait(TEXT("her line is up"), 0.3));
+		Out.Add(Do(TEXT("check she resumes at the offer"), [State, Wanted, LiveRounds](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			const ULFOperatorCall* Call = Phone(Auto);
+			if (!Auto.Check(Call != nullptr && Call->IsOpen(), TEXT("the phone was not picked up the second time")))
+			{
+				return;
+			}
+			Auto.Check(Record.Phone == ELFPhoneState::InCall && Record.Phase == ELFPhase::Call, TEXT("the phone was picked up again but the record does not say a call is on"));
+			Auto.Check(LastOperatorLine(Record) == LFStory::OperatorStillHere(),
+				FString::Printf(TEXT("picked up again at the offer, she should say \"%s\" but said \"%s\""), *LFStory::OperatorStillHere(), *LastOperatorLine(Record)));
+			CheckEqual(Auto, OperatorLineCount(Record), State->HerLines + 1, TEXT("her lines on record after picking up again"));
+			Auto.Check(Call->GetSession().State() == FLFCallSession::EState::OfferUp, TEXT("picked up again, the call is not back at the offer"));
+			CheckEqual(Auto, Call->GetSession().CallerLines(), State->CallerLines, TEXT("the caller's lines carried over the put-down"));
+			CheckOfferOnScreen(Auto, Wanted);
+			Auto.Check(Record.Returned == ELFReturned::Nobody, TEXT("somebody was returned by picking the phone up again"));
+			CheckEqual(Auto, Record.LiveRounds(), LiveRounds, TEXT("live rounds after picking up again"));
+		}));
+		Snap(Out, TEXT("call_resumed_at_offer"));
+	}
+
+	/**
+	 * With the phone answered: talks until she names the price, then keeps the rounds and checks
+	 * that nothing was spent and nobody came back. With an empty gun there is no price to hear:
+	 * she says so and the call ends, and that is checked instead.
+	 */
+	void KeepTheRounds(FSteps& Out)
+	{
+		struct FState
+		{
+			int32 Said = 0;
+			double LastSaid = 0.0;
+			int32 LiveRounds = 0;
+			int32 Population = 0;
+			bool bOffered = false;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep TalkStep;
+		TalkStep.Name = TEXT("talk until she names the price");
+		// Each of her turns may take the whole wait for the AI.
+		TalkStep.TimeoutSeconds = 150.0;
+		TalkStep.Run = [State](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			static const TCHAR* const CallerLines[] =
+			{
+				TEXT("Who is this?"),
+				TEXT("What do you want from me?"),
+				TEXT("What does it cost?"),
+				TEXT("I'm listening.")
+			};
+
+			ULFOperatorCall* Call = Phone(Auto);
+			if (!Call)
+			{
+				return false;
+			}
+			if (!Call->IsOpen())
+			{
+				// Closed by itself: only right if the call is over. The check that follows says which.
+				return true;
+			}
+			if (Call->IsBusy())
+			{
+				return false;
+			}
+			const FLFCallSession::EState Stage = Call->GetSession().State();
+			if (Stage == FLFCallSession::EState::OfferUp || Stage == FLFCallSession::EState::Over)
+			{
+				return true;
+			}
+			const double Now = FPlatformTime::Seconds();
+			if (Stage != FLFCallSession::EState::WaitingForCaller || Now - State->LastSaid < 0.5)
+			{
+				return false;
+			}
+			if (State->Said >= LFTuning::OfferByPlayerLine)
+			{
+				Auto.Fail(FString::Printf(TEXT("she has heard %d lines and has neither made the offer nor ended the call"), State->Said));
+				return true;
+			}
+			Call->SubmitCallerLine(CallerLines[FMath::Min(State->Said, static_cast<int32>(UE_ARRAY_COUNT(CallerLines)) - 1)]);
+			++State->Said;
+			State->LastSaid = Now;
+			return false;
+		};
+		Out.Add(TalkStep);
+		Snap(Out, TEXT("call_before_keeping"));
+
+		Out.Add(Do(TEXT("keep the rounds"), [State](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			ULFOperatorCall* Call = Phone(Auto);
+			if (!Auto.Check(Call != nullptr, TEXT("no call to keep the rounds on")))
+			{
+				return;
+			}
+			State->LiveRounds = Record.LiveRounds();
+			State->Population = Record.Population();
+
+			if (Call->IsOpen() && Call->GetSession().State() == FLFCallSession::EState::OfferUp)
+			{
+				State->bOffered = true;
+				// Keeping the rounds is always the last choice on screen.
+				const TArray<ELFReturned> Options = Record.TradeOptions();
+				TArray<ELFReturned> OnOffer = Options;
+				OnOffer.Add(ELFReturned::Nobody);
+				CheckOfferOnScreen(Auto, OnOffer);
+				Call->ChooseOffer(Options.Num());
+				return;
+			}
+
+			// No offer. That is only right when there was nothing to trade.
+			Auto.Check(Record.LiveRounds() == 0 && Record.CallEnding == ELFCallEnding::NoRounds && Record.Phone == ELFPhoneState::Dead,
+				FString::Printf(TEXT("the call ended with no offer, though %d live rounds were there to trade"), Record.LiveRounds()));
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY note: the gun was empty at the phone, so there was no offer and no rounds to keep"));
+		}));
+		Out.Add(Until(TEXT("call closes after keeping"), 10.0, [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ULFOperatorCall* Call = Phone(Auto);
+			return Call != nullptr && !Call->IsOpen();
+		}));
+		Out.Add(Do(TEXT("check the rounds were kept"), [State](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			CheckPhase(Auto, ELFPhase::WalkHome);
+			Auto.Check(Record.Phone == ELFPhoneState::Dead, TEXT("the line is not dead after the call"));
+			Auto.Check(Record.Returned == ELFReturned::Nobody, TEXT("somebody was returned on a call where the rounds were kept"));
+			CheckEqual(Auto, Record.LiveRounds(), State->LiveRounds, TEXT("live rounds after the call"));
+			CheckEqual(Auto, Record.Population(), State->Population, TEXT("the population after the call"));
+			if (!State->bOffered)
+			{
+				return;
+			}
+			Auto.Check(Record.CallEnding == ELFCallEnding::KeptRounds, TEXT("the record does not say the rounds were kept"));
+			Auto.Check(LastOperatorLine(Record) == LFStory::OperatorLast(ELFReturned::Nobody), TEXT("her last line is not the written line for keeping the rounds"));
+			const FString Card = FString::Join(LFStory::NightCard(Record), TEXT("\n"));
+			Auto.Check(Card.Contains(TEXT("kept your rounds"), ESearchCase::IgnoreCase), TEXT("the night card does not say the rounds were kept"));
+		}));
+		Snap(Out, TEXT("after_keeping_the_rounds"));
+	}
+
 	// --- The last door -------------------------------------------------------------------------
 
 	/**
@@ -1951,9 +2225,12 @@ namespace LFAutoPlayScriptsPrivate
 		// Short: the first warning should go out before the men first show themselves.
 		Out.Add(Wait(TEXT("the deck at night"), 0.5));
 		Out.Add(Overview(TEXT("deck_at_night"), EOverview::Deck));
-		Out.Add(TakeTheFight());
+		// The lamp shot and the first call are made from behind his shoulder, the camera the game
+		// opens with. The rest of the fight is through his eyes, as in the other nights.
+		Out.Add(TakeTheFight(false));
+		Out.Add(CheckThirdPerson(TEXT("the lamp shot")));
 
-		Out.Add(ShootLamp(TEXT("lamp_line")));
+		Out.Add(ShootLamp(TEXT("lamp_line_third_person")));
 		Out.Add(Do(TEXT("check the lamp shot"), [](ULFAutoPlaySubsystem& Auto)
 		{
 			const FLFNightRecord& Record = Rec(Auto);
@@ -1961,12 +2238,14 @@ namespace LFAutoPlayScriptsPrivate
 			CheckEqual(Auto, Record.RoundsFired(), 1, TEXT("rounds fired"));
 			CheckEqual(Auto, Record.MenDead(), 0, TEXT("men dead"));
 		}));
-		Snap(Out, TEXT("lamp_out"));
+		Snap(Out, TEXT("lamp_out_third_person"));
 
 		// One warning leaves room for three calls. Each fits inside the wait for the next breath.
-		Out.Add(CallMan(ELFMan::Teague, TEXT("calling_teague")));
+		Out.Add(CheckThirdPerson(TEXT("the first call")));
+		Out.Add(CallMan(ELFMan::Teague, TEXT("calling_teague_third_person")));
 		Out.Add(Do(TEXT("check teague backed down"), [](ULFAutoPlaySubsystem& Auto) { CheckFate(Auto, ELFMan::Teague, ELFManFate::BackedDown); }));
-		Snap(Out, TEXT("teague_backs_down"));
+		Snap(Out, TEXT("teague_backs_down_third_person"));
+		Out.Add(FightCamera(true));
 		Out.Add(CallMan(ELFMan::Pike));
 		Out.Add(Do(TEXT("check pike backed down"), [](ULFAutoPlaySubsystem& Auto) { CheckFate(Auto, ELFMan::Pike, ELFManFate::BackedDown); }));
 		Out.Add(CallMan(ELFMan::Marrow));
@@ -2033,6 +2312,17 @@ namespace LFAutoPlayScriptsPrivate
 			{
 				Auto.Check(Call->GetSession().CallerLines() <= LFTuning::OfferByPlayerLine, TEXT("the offer came later than the caller's fourth line"));
 				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY call: offer after %d caller lines, %d of her lines generated"), Call->GetSession().CallerLines(), Call->CountAILines());
+
+				// This is the night that is meant to hear her own words. Scripts/autoplay.sh says so
+				// with -ExpectAI when the Operator is the well-behaved stand-in or the real one.
+				CheckHerLinesSoFar(Auto);
+				Auto.Note(TEXT("operator_lines"), OperatorLineCount(Record));
+				Auto.Note(TEXT("operator_ai_lines"), Call->CountAILines());
+				if (FParse::Param(FCommandLine::Get(), TEXT("ExpectAI")))
+				{
+					Auto.Check(Call->CountAILines() > 0,
+						TEXT("the run was started with -ExpectAI but none of her lines was generated: every answer was missing or turned down, and the call ran on written lines"));
+				}
 			}
 		}));
 		ChooseByReturned(Out, ELFReturned::OtherLine, TEXT("call_last_line"));
@@ -2175,6 +2465,10 @@ namespace LFAutoPlayScriptsPrivate
 			CheckEqual(Auto, Record.LiveRounds(), 3, TEXT("live rounds"));
 			CheckEqual(Auto, Record.Population(), 8, TEXT("the population"));
 		}));
+
+		// Think it over: put the phone down at the offer, hear it ring again, pick up, and find her where she was.
+		PutDownAndPickUpAtTheOffer(Out, { ELFReturned::Teague, ELFReturned::OtherLine, ELFReturned::Nobody }, 3);
+
 		ChooseByReturned(Out, ELFReturned::Teague, TEXT("call_last_line"));
 		Out.Add(Do(TEXT("check the trade"), [](ULFAutoPlaySubsystem& Auto)
 		{
@@ -2212,7 +2506,11 @@ namespace LFAutoPlayScriptsPrivate
 
 	// --- night-bounce ----------------------------------------------------------------------------------
 
-	/** Skip the town, learn nothing, win with straight and bounced rounds alone, and never answer the phone. */
+	/**
+	 * Skip the town, learn nothing and win with straight and bounced rounds alone. The night
+	 * card is read once with the phone still ringing, then the phone is answered and the
+	 * rounds are kept.
+	 */
 	void BuildNightBounce(FSteps& Out)
 	{
 		Arrive(Out);
@@ -2246,8 +2544,10 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(Overview(TEXT("deck_after_the_fight"), EOverview::Deck));
 		Out.Add(Do(TEXT("check the forgetting"), [](ULFAutoPlaySubsystem& Auto) { CheckNothingNamesTheForgotten(Auto); }));
 
-		// Straight to the last door. The phone rings on.
-		NightCardStepThrough(Out, [](ULFAutoPlaySubsystem& Auto)
+		// Straight to the last door, with the phone ringing on: the card says it was never answered.
+		Use(Out, ELFInteractKind::Readable, IdOf(ELFReadable::TicketHutDoor));
+		Out.Add(Until(TEXT("night card up, phone unanswered"), 10.0, [](ULFAutoPlaySubsystem& Auto) { return CardIsOpen(Auto); }));
+		Out.Add(Do(TEXT("check the card of an unanswered phone"), [](ULFAutoPlaySubsystem& Auto)
 		{
 			const FLFNightRecord& Record = Rec(Auto);
 			const FString Card = FString::Join(LFStory::NightCard(Record), TEXT("\n"));
@@ -2255,9 +2555,1404 @@ namespace LFAutoPlayScriptsPrivate
 			Auto.Check(Record.CallEnding == ELFCallEnding::NeverAnswered && Record.Phone == ELFPhoneState::Ringing && Record.Call.Num() == 0,
 				TEXT("the record does not show an unanswered phone"));
 			const ALFGameMode* Mode = GM(Auto);
-			Auto.Check(Mode != nullptr && !Mode->IsInLaundromat(), TEXT("the player is in the laundromat in a night that never went there"));
-		});
+			Auto.Check(Mode != nullptr && !Mode->IsInLaundromat(), TEXT("the player is in the laundromat before the night went there"));
+		}));
+		Choose(Out, TEXT("not yet"), 1, ELFScreenLine::CardNotYet, TEXT("night_card_phone_unanswered"));
+		Out.Add(Do(TEXT("check the night goes on"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(!CardIsOpen(Auto), TEXT("the night card is still up after 'not yet'"));
+			CheckPhase(Auto, ELFPhase::Aftermath);
+		}));
+
+		// Then answer it after all, hear the price, and keep the rounds.
+		ThroughTheCloset(Out);
+		Out.Add(ReadAll(TEXT("anything said on the way in"), false));
+		PickUpPhone(Out);
+		KeepTheRounds(Out);
+		BackThroughTheDoor(Out);
+
+		NightCardStepThrough(Out);
 		Out.Add(FinalCheck());
+	}
+
+	// --- night-shot --------------------------------------------------------------------------------------
+
+	/** Real seconds a line gets to reach the top of the screen before it is called missing. */
+	inline constexpr double BannerGraceSeconds = 1.0;
+	/** How long the restart line is left to fade in before its photograph: past the HUD's fade-in, short of the dark. */
+	inline constexpr double RestartLineShotSeconds = 0.6;
+	/** How near the start spot (cm) counts as having been put back there. */
+	inline constexpr double BackAtStartWithin = 30.0;
+
+	/**
+	 * Stands the player out from behind his crate, where the men's first covers have a clear
+	 * line to his chest, looking down the deck at them. The spot is chosen by asking the
+	 * fight's own scene which lines are clear, so a moved crate shows up here as a failure
+	 * and not as a fight in which nobody can hit him.
+	 */
+	FLFAutoStep StandInTheOpen()
+	{
+		return Do(TEXT("stand in the open"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			ALFFightDirector* Fight = Director(Auto);
+			ALFPlayerCharacter* Player = Auto.GetPlayer();
+			if (!Auto.Check(Fight != nullptr && Player != nullptr && Fight->IsFightOn(), TEXT("no fight is on to stand in the open of")))
+			{
+				return;
+			}
+			const FLFShotScene& Scene = Fight->GetSim().Scene();
+			const FVector Start = LFDeck::PlayerStartFeet();
+
+			// Marrow never fires, so he is not counted.
+			const ELFMan Shooters[] = { ELFMan::Teague, ELFMan::Pike, ELFMan::Reese };
+			const double StepsSouth[] = { 500.0, 600.0, 700.0, 400.0 };
+
+			FVector Best = Start + FVector(-StepsSouth[0], 0.0, 0.0);
+			int32 BestClear = -1;
+			for (const double South : StepsSouth)
+			{
+				const FVector Feet = Start + FVector(-South, 0.0, 0.0);
+				const FVector Chest = Feet + FVector(0.0, 0.0, LFDeck::PlayerChest);
+				int32 Clear = 0;
+				for (const ELFMan Man : Shooters)
+				{
+					const FVector Gun = LFDeck::Lane(Man).Covers[0].LeanFeet + FVector(0.0, 0.0, LFDeck::GunHeight);
+					Clear += Scene.IsBlocked(Gun, Chest) ? 0 : 1;
+				}
+				if (Clear > BestClear)
+				{
+					BestClear = Clear;
+					Best = Feet;
+				}
+			}
+			Auto.Check(BestClear >= 2, FString::Printf(TEXT("no spot in the open was found: at best %d of the three men who shoot have a clear line from their first cover"), BestClear));
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY standing in the open at %s, in clear view of %d of 3 first covers"), *Best.ToCompactString(), BestClear);
+
+			Player->PlaceAt(Best, LFDeck::PlayerStartYaw());
+			// Look down the deck at the men, a little below eye height.
+			Fight->ScriptHold(false, false);
+			Fight->ScriptAim(Best + FVector(-1500.0, 0.0, LFDeck::ChestStanding));
+		});
+	}
+
+	/**
+	 * Waits for a man to step out with his gun up, goes still so the moment crawls, checks the
+	 * word over his head says "aiming" (not "drawing": his hand can no longer be hit), takes
+	 * the picture and lets go.
+	 */
+	FLFAutoStep WatchAManLeanOut(const FString& ShotName)
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			int32 Man = -1;
+			double Began = 0.0;
+			double Mark = 0.0;
+			bool bShotTaken = false;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("watch a man lean out");
+		// Counted inside: the picture restarts the runner's own count.
+		Step.TimeoutSeconds = 120.0;
+		Step.Run = [State, ShotName](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			ALFFightDirector* Fight = Director(Auto);
+			ALFPlayerController* Controller = PC(Auto);
+			if (!Auto.Check(Fight != nullptr && Controller != nullptr && Fight->IsFightOn(), TEXT("no fight is on to watch a man lean out in")))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Fight->GetSim();
+			const double Now = FPlatformTime::Seconds();
+			if (State->Began == 0.0)
+			{
+				State->Began = Now;
+			}
+			if (Now - State->Began > 60.0)
+			{
+				Fight->ScriptHold(false, false);
+				Auto.Fail(TEXT("no man was caught leaned out in 60 s of standing in the open"));
+				return true;
+			}
+
+			if (State->Phase == 0)
+			{
+				if (Sim.IsRestartPending() || Sim.Player().RecoveryLeft > 0.0f)
+				{
+					return false;
+				}
+				for (int32 Index = 0; Index < LFManCount; ++Index)
+				{
+					if (Sim.Man(Index).State == ELFManState::LeanedOut)
+					{
+						State->Man = Index;
+						Fight->ScriptAim(Sim.Man(Index).Chest());
+						Fight->ScriptHold(true, false);
+						State->Phase = 1;
+						break;
+					}
+				}
+				return false;
+			}
+
+			const FLFManSim& Him = Sim.Man(State->Man);
+			Fight->ScriptAim(Him.Chest());
+
+			if (State->Phase == 1)
+			{
+				if (Sim.Player().bStill)
+				{
+					State->Mark = Now;
+					State->Phase = 2;
+				}
+				else if (Him.State != ELFManState::LeanedOut)
+				{
+					// He was back behind his crate before the breath was held. Wait for the next one.
+					Fight->ScriptHold(false, false);
+					State->Phase = 0;
+				}
+				return false;
+			}
+
+			if (!Sim.Player().bStill || Him.State != ELFManState::LeanedOut)
+			{
+				if (State->bShotTaken)
+				{
+					Fight->ScriptHold(false, false);
+					return true;
+				}
+				Fight->ScriptHold(false, false);
+				State->Phase = 0;
+				return false;
+			}
+			// Two frames and a little more, for the camera to turn and the screen to be told.
+			if (Now - State->Mark < 0.25)
+			{
+				return false;
+			}
+			if (!State->bShotTaken)
+			{
+				const FString Word = Sim.ManWord(State->Man);
+				Auto.Check(Word == TEXT("aiming"), FString::Printf(TEXT("a man leaned out with his gun up should read 'aiming' but the rules say '%s'"), *Word));
+				const TArray<FLFHudManWord>& Words = Controller->Hud().ManWords;
+				const bool bOnScreen = Words.IsValidIndex(State->Man) && Words[State->Man].bShown && Words[State->Man].Text.Contains(TEXT("aiming"));
+				Auto.Check(bOnScreen, FString::Printf(TEXT("the screen does not show 'aiming' over %s while he is leaned out (it has '%s')"),
+					LFStory::ManName(LFManAt(State->Man)), Words.IsValidIndex(State->Man) ? *Words[State->Man].Text : TEXT("no word")));
+				State->bShotTaken = true;
+				Auto.Shot(ShotName);
+				return false;
+			}
+			Fight->ScriptHold(false, false);
+			return true;
+		};
+		return Step;
+	}
+
+	/** Waits to be hit, and for the red flash that says so. The picture is taken while the flash is up. */
+	FLFAutoStep WaitToBeHit(const FString& ShotName)
+	{
+		struct FState
+		{
+			double Began = 0.0;
+			double HitSeenAt = 0.0;
+			int32 HitsAtStart = -1;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("wait to be hit");
+		Step.TimeoutSeconds = 150.0;
+		Step.Run = [State, ShotName](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			ALFPlayerController* Controller = PC(Auto);
+			if (!Auto.Check(Fight != nullptr && Controller != nullptr && Fight->IsFightOn(), TEXT("no fight is on to be hit in")))
+			{
+				return true;
+			}
+			const FLFNightRecord& Record = Rec(Auto);
+			const double Now = FPlatformTime::Seconds();
+			if (State->HitsAtStart < 0)
+			{
+				State->HitsAtStart = Record.HitsTaken;
+				State->Began = Now;
+			}
+
+			const FLFHudModel& Screen = Controller->Hud();
+			if (Screen.HurtAlpha > 0.0f)
+			{
+				Auto.Check(Record.HitsTaken > 0 || Record.FightAttempts > 1, TEXT("the red flash is up but the record has no hit"));
+				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY hit: the flash is at %.2f with %d hits on the record and %d on the screen"), Screen.HurtAlpha, Record.HitsTaken, Screen.Hits);
+				Auto.Shot(ShotName);
+				return true;
+			}
+			if (Record.HitsTaken > State->HitsAtStart)
+			{
+				if (State->HitSeenAt == 0.0)
+				{
+					State->HitSeenAt = Now;
+				}
+				else if (Now - State->HitSeenAt > 1.0)
+				{
+					Auto.Fail(FString::Printf(TEXT("the record counts %d hits but no red flash was drawn for the last one"), Record.HitsTaken));
+					return true;
+				}
+			}
+			if (Now - State->Began > 90.0)
+			{
+				Auto.Fail(TEXT("the player stood in the open for 90 s and was never hit"));
+				return true;
+			}
+			return false;
+		};
+		return Step;
+	}
+
+	/**
+	 * Waits for the beat before the fight starts over, checks the line that explains it is on
+	 * screen and takes its picture. bStuck says which restart is expected: empty and stuck,
+	 * or the third hit. OutAttempt is given the try that is ending.
+	 */
+	FLFAutoStep WaitRestartLine(bool bStuck, const FString& ShotName, TSharedRef<int32> OutAttempt)
+	{
+		struct FState
+		{
+			double Began = 0.0;
+			double PendingAt = 0.0;
+			double LineSeenAt = 0.0;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = bStuck ? TEXT("wait for the stuck restart") : TEXT("wait for the third hit");
+		Step.TimeoutSeconds = 240.0;
+		Step.Run = [State, bStuck, ShotName, OutAttempt](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			ALFPlayerController* Controller = PC(Auto);
+			if (!Auto.Check(Fight != nullptr && Controller != nullptr && Fight->IsFightOn(), TEXT("no fight is on to start over")))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Fight->GetSim();
+			const FLFNightRecord& Record = Rec(Auto);
+			const double Now = FPlatformTime::Seconds();
+			if (State->Began == 0.0)
+			{
+				State->Began = Now;
+				*OutAttempt = Record.FightAttempts;
+			}
+
+			if (!Sim.IsRestartPending())
+			{
+				if (Record.FightAttempts != *OutAttempt)
+				{
+					Auto.Fail(TEXT("the fight started over without the beat that says why ever being seen"));
+					return true;
+				}
+				if (Now - State->Began > 180.0)
+				{
+					Auto.Fail(bStuck ? TEXT("the gun was emptied and the fight did not start over") : TEXT("the player stood in the open for 180 s and the third hit never came"));
+					return true;
+				}
+				return false;
+			}
+
+			if (State->PendingAt == 0.0)
+			{
+				State->PendingAt = Now;
+				const bool bThirdHit = Record.HitsTaken > LFTuning::HitsSurvived;
+				Auto.Check(bThirdHit != bStuck, bStuck
+					? TEXT("the fight is starting over for a third hit, not for an empty gun")
+					: TEXT("the fight is starting over without a third hit on the record"));
+				if (bStuck)
+				{
+					CheckEqual(Auto, Record.LiveRounds(), 0, TEXT("live rounds as the stuck fight starts over"));
+				}
+				else
+				{
+					CheckEqual(Auto, Record.HitsTaken, LFTuning::HitsSurvived + 1, TEXT("hits on the record as the fight starts over"));
+					CheckEqual(Auto, Controller->Hud().Hits, LFTuning::HitsSurvived + 1, TEXT("hits on the screen as the fight starts over"));
+				}
+			}
+
+			const FString Wanted = LFStory::ScreenLine(bStuck ? ELFScreenLine::FightRestartStuck : ELFScreenLine::FightRestartHit);
+			const FLFHudModel& Screen = Controller->Hud();
+			const bool bLineUp = Screen.Banner == Wanted && Now < Screen.BannerUntil;
+			if (!bLineUp && Now - State->PendingAt < BannerGraceSeconds)
+			{
+				return false;
+			}
+			if (bLineUp)
+			{
+				// The line fades in, and the dark comes late in the beat: photograph it between the two.
+				if (State->LineSeenAt == 0.0)
+				{
+					State->LineSeenAt = Now;
+				}
+				if (Now - State->LineSeenAt < RestartLineShotSeconds)
+				{
+					return false;
+				}
+			}
+			Auto.Check(bLineUp, FString::Printf(TEXT("the fight is starting over and the screen should say \"%s\" but says \"%s\""), *Wanted, *Screen.Banner));
+			Auto.Shot(ShotName);
+			return true;
+		};
+		return Step;
+	}
+
+	/** After the beat: the dark has come and gone, and the player is back behind his crate. */
+	FLFAutoStep WaitStartedOver(TSharedRef<int32> EndedAttempt)
+	{
+		return Until(TEXT("the fight has started over"), 15.0, [EndedAttempt](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			const ALFPlayerController* Controller = PC(Auto);
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			if (!Fight || !Controller || !Player)
+			{
+				return false;
+			}
+			return Rec(Auto).FightAttempts > *EndedAttempt
+				&& !Fight->GetSim().IsRestartPending()
+				&& !Controller->IsFading()
+				&& FVector::Dist2D(Player->GetFeetLocation(), LFDeck::PlayerStartFeet()) < BackAtStartWithin;
+		});
+	}
+
+	/** The fight as it must stand at the start of a new try: everything given back. */
+	FLFAutoStep CheckStartedOver(TSharedRef<int32> EndedAttempt, const FString& After)
+	{
+		return Do(TEXT("check the fight started over after ") + After, [EndedAttempt, After](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			ALFPlayerController* Controller = PC(Auto);
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			if (!Auto.Check(Fight != nullptr && Controller != nullptr && Player != nullptr && Fight->IsFightOn(), FString::Printf(TEXT("no fight is on after %s"), *After)))
+			{
+				return;
+			}
+			const FLFNightRecord& Record = Rec(Auto);
+			const FLFFightSim& Sim = Fight->GetSim();
+			const FLFHudModel& Screen = Controller->Hud();
+
+			CheckPhase(Auto, ELFPhase::Fight);
+			CheckEqual(Auto, Record.FightAttempts, *EndedAttempt + 1, TEXT("tries at the fight"));
+			CheckEqual(Auto, Record.LiveRounds(), LFStartingRounds, TEXT("live rounds on the new try"));
+			CheckEqual(Auto, Record.RoundsFired(), 0, TEXT("rounds fired on the new try"));
+			CheckEqual(Auto, Record.HitsTaken, 0, TEXT("hits on the record on the new try"));
+			CheckEqual(Auto, Screen.Hits, 0, TEXT("hits on the screen on the new try"));
+			Auto.Check(!Record.bLampOut, TEXT("the lamp is not lit again on the new try"));
+			Auto.Check(!Record.bWinchTripped, TEXT("the winch is still tripped on the new try"));
+			Auto.Check(Screen.bInFight && Screen.bGunDrawn, TEXT("the screen does not show a fight with the gun drawn on the new try"));
+			for (int32 Index = 0; Index < LFStartingRounds && Index < LFChamberCount; ++Index)
+			{
+				Auto.Check(Screen.Chambers[Index] == ELFChamber::Live && Screen.CasingNames[Index].IsEmpty(),
+					FString::Printf(TEXT("chamber %d on the screen is not a live round on the new try"), Index + 1));
+			}
+			for (int32 Index = 0; Index < LFManCount; ++Index)
+			{
+				const FLFManSim& Him = Sim.Man(Index);
+				Auto.Check(Him.IsInFight() && Him.bArmed && Him.Cover == 0 && Record.Fate[Index] == ELFManFate::Standing,
+					FString::Printf(TEXT("%s is not back at his first cover, armed and standing, on the new try"), LFStory::ManName(LFManAt(Index))));
+			}
+			Auto.Check(FVector::Dist2D(Player->GetFeetLocation(), LFDeck::PlayerStartFeet()) < BackAtStartWithin, TEXT("the player is not back at the fight's start spot"));
+			Auto.Check(!Sim.Player().bStill && Sim.Player().RecoveryLeft <= 0.0f, TEXT("the new try does not begin with a full breath ready"));
+		});
+	}
+
+	/** Holds one breath to its end without firing: it must run out by itself, about when the rules say, and be counted as held. */
+	FLFAutoStep HoldABreathOut()
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double StillAt = 0.0;
+			int32 HeldBefore = 0;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("hold a breath until it runs out");
+		Step.TimeoutSeconds = 40.0;
+		Step.Run = [State](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			ALFFightDirector* Fight = Director(Auto);
+			if (!Auto.Check(Fight != nullptr && Fight->IsFightOn(), TEXT("no fight is on to hold a breath in")))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Fight->GetSim();
+			const FLFNightRecord& Record = Rec(Auto);
+			const double Now = FPlatformTime::Seconds();
+
+			if (State->Phase == 0)
+			{
+				if (Sim.IsRestartPending() || Sim.Player().RecoveryLeft > 0.0f)
+				{
+					return false;
+				}
+				// At the planks in front of his own crate: a line that can hurt nobody.
+				Fight->ScriptAim(LFDeck::PlayerStartFeet() + FVector(-250.0, 0.0, 0.0));
+				Fight->ScriptHold(true, false);
+				State->Phase = 1;
+				return false;
+			}
+			if (State->Phase == 1)
+			{
+				if (Sim.Player().bStill)
+				{
+					State->StillAt = Now;
+					State->HeldBefore = Record.BreathsHeld;
+					State->Phase = 2;
+				}
+				return false;
+			}
+
+			const double Held = Now - State->StillAt;
+			if (Sim.Player().bStill)
+			{
+				if (Held > LFTuning::BreathSeconds + 3.0)
+				{
+					Fight->ScriptHold(false, false);
+					Auto.Fail(FString::Printf(TEXT("the breath is still held after %.1f s; it should run out after %.0f"), Held, LFTuning::BreathSeconds));
+					return true;
+				}
+				return false;
+			}
+			Fight->ScriptHold(false, false);
+			Auto.Check(Held > LFTuning::BreathSeconds - 1.0, FString::Printf(TEXT("the breath ended after %.1f s with the key still held; it should last %.0f"), Held, LFTuning::BreathSeconds));
+			CheckEqual(Auto, Record.BreathsHeld, State->HeldBefore + 1, TEXT("breaths held without firing"));
+			Auto.Check(Sim.Player().RecoveryLeft > 0.0f, TEXT("a breath that ran out left no wait before the next one"));
+			return true;
+		};
+		return Step;
+	}
+
+	/**
+	 * Fires every round left into the deck, one a breath, at lines that end in nobody and
+	 * touch neither the lamp nor the winch. Done when the gun is empty. If the men land a
+	 * third hit on the way the fight starts over with a full gun, and this simply goes on.
+	 */
+	FLFAutoStep EmptyTheGunIntoTheDeck()
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double Began = 0.0;
+			double Mark = 0.0;
+			int32 Spot = 0;
+			int32 RoundsBefore = 0;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("empty the gun into the deck");
+		// Counted inside.
+		Step.TimeoutSeconds = 200.0;
+		Step.Run = [State](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			ALFFightDirector* Fight = Director(Auto);
+			if (!Auto.Check(Fight != nullptr && Fight->IsFightOn(), TEXT("no fight is on to empty the gun in")))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Fight->GetSim();
+			const FLFNightRecord& Record = Rec(Auto);
+			const double Now = FPlatformTime::Seconds();
+			if (State->Began == 0.0)
+			{
+				State->Began = Now;
+			}
+
+			if (Record.LiveRounds() == 0)
+			{
+				Fight->ScriptHold(false, false);
+				return true;
+			}
+			if (Now - State->Began > 150.0)
+			{
+				Fight->ScriptHold(false, false);
+				Auto.Fail(FString::Printf(TEXT("the gun could not be emptied into the deck in 150 s: %d rounds are still live"), Record.LiveRounds()));
+				return true;
+			}
+
+			// Planks and his own crate, a little to either side: nothing a round can do harm to.
+			const FVector Start = LFDeck::PlayerStartFeet();
+			const FVector Spots[] =
+			{
+				Start + FVector(-250.0, 0.0, 0.0),
+				Start + FVector(-320.0, 160.0, 0.0),
+				Start + FVector(-320.0, -160.0, 0.0),
+				Start + FVector(-420.0, 60.0, 0.0)
+			};
+			const int32 SpotCount = static_cast<int32>(UE_ARRAY_COUNT(Spots));
+
+			if (State->Phase == 0)
+			{
+				if (Sim.IsRestartPending() || Sim.Player().RecoveryLeft > 0.0f)
+				{
+					return false;
+				}
+				Fight->ScriptAim(Spots[State->Spot % SpotCount]);
+				Fight->ScriptHold(true, false);
+				State->Phase = 1;
+				return false;
+			}
+			if (State->Phase == 1)
+			{
+				if (Sim.Player().bStill)
+				{
+					State->Mark = Now;
+					State->Phase = 2;
+				}
+				else if (Sim.IsRestartPending())
+				{
+					Fight->ScriptHold(false, false);
+					State->Phase = 0;
+				}
+				return false;
+			}
+			if (State->Phase == 2)
+			{
+				if (!Sim.Player().bStill)
+				{
+					// The breath ran out, or the fight started over. Let go and go again.
+					Fight->ScriptHold(false, false);
+					State->Phase = 0;
+					return false;
+				}
+				// A moment for the camera to turn and the fight to draw its line from there.
+				if (Now - State->Mark < 0.25)
+				{
+					return false;
+				}
+				const FLFShotPlan& Line = Sim.Preview();
+				if (!Line.bValid || Line.End != ELFShotEnd::Nothing || Line.bThroughLamp || Line.bHitsWinch)
+				{
+					// Not a harmless line. Try the next spot in the same breath.
+					++State->Spot;
+					Fight->ScriptAim(Spots[State->Spot % SpotCount]);
+					State->Mark = Now;
+					return false;
+				}
+				State->RoundsBefore = Record.RoundsFired();
+				Fight->ScriptFire();
+				State->Mark = Now;
+				State->Phase = 3;
+				return false;
+			}
+
+			// Fire has been pressed. The round is counted on the next frame or two.
+			if (Record.RoundsFired() != State->RoundsBefore || Now - State->Mark > 2.0)
+			{
+				Fight->ScriptHold(false, false);
+				State->Phase = 0;
+			}
+			return false;
+		};
+		return Step;
+	}
+
+	/**
+	 * What a first fight is sure to show and no other night does: the men press and shoot,
+	 * the hit and its flash, the third hit and the fight starting over, a breath that runs
+	 * out, and an empty gun with nobody to call starting it over again. It does not win:
+	 * the script ends on the deck.
+	 */
+	void BuildNightShot(FSteps& Out)
+	{
+		TSharedRef<int32> EndedAttempt = MakeShared<int32>(0);
+
+		Arrive(Out);
+		TakeTheJob(Out, TEXT("bray_gives_the_job"));
+		StartTheFight(Out, TEXT("ready_card"));
+		Out.Add(TakeTheFight());
+		Out.Add(Do(TEXT("check nobody is known"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			CheckEqual(Auto, SecretsKnown(Record), 0, TEXT("secrets known"));
+			CheckEqual(Auto, Record.FightAttempts, 1, TEXT("tries at the fight"));
+			CheckEqual(Auto, Record.HitsTaken, 0, TEXT("hits taken"));
+		}));
+
+		// Out from behind the crate, doing nothing. They come.
+		Out.Add(StandInTheOpen());
+		Snap(Out, TEXT("standing_in_the_open"));
+		Out.Add(WatchAManLeanOut(TEXT("man_leaned_out")));
+		Out.Add(WaitToBeHit(TEXT("hit_flash")));
+		Out.Add(WaitRestartLine(false, TEXT("restart_line_third_hit"), EndedAttempt));
+		Out.Add(WaitStartedOver(EndedAttempt));
+		Out.Add(CheckStartedOver(EndedAttempt, TEXT("the third hit")));
+		Snap(Out, TEXT("started_over_after_third_hit"));
+
+		// Back behind the crate. One breath held to its end, then the lamp, then the rest into the planks.
+		Out.Add(HoldABreathOut());
+		Out.Add(ShootLamp(FString()));
+		Out.Add(Do(TEXT("check the lamp is out before the stuck restart"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			// So that "lit again" after the next restart means something. A third hit in between relights it; that is said, not failed.
+			const FLFNightRecord& Record = Rec(Auto);
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY before emptying the gun: try %d, lamp out %d, %d rounds live, %d hits"),
+				Record.FightAttempts, Record.bLampOut ? 1 : 0, Record.LiveRounds(), Record.HitsTaken);
+		}));
+		Out.Add(EmptyTheGunIntoTheDeck());
+		Out.Add(WaitRestartLine(true, TEXT("restart_line_stuck"), EndedAttempt));
+		Out.Add(WaitStartedOver(EndedAttempt));
+		Out.Add(CheckStartedOver(EndedAttempt, TEXT("the empty gun")));
+		Snap(Out, TEXT("started_over_after_empty_gun"));
+
+		Out.Add(LeaveTheFight());
+		Out.Add(Do(TEXT("check the night is still the fight"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			CheckPhase(Auto, ELFPhase::Fight);
+			Auto.Check(!Record.FightOver() && Record.MenStanding() == LFManCount, TEXT("somebody was dealt with in a fight where no round was aimed at a man"));
+			Auto.Check(Record.FightAttempts >= 3, FString::Printf(TEXT("the fight should have started over at least twice but is on try %d"), Record.FightAttempts));
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY night-shot done: try %d, %d breaths held"), Record.FightAttempts, Record.BreathsHeld);
+		}));
+	}
+
+	// --- keys ----------------------------------------------------------------------------------------------
+
+	/**
+	 * Hands one key event to the player controller, the way the game's window does for a
+	 * person's keyboard and mouse buttons. A press and its release are always sent on
+	 * different frames.
+	 */
+	void SendKey(ULFAutoPlaySubsystem& Auto, const FKey& Key, bool bDown)
+	{
+		if (APlayerController* Controller = Auto.GetPlayerController())
+		{
+			Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, bDown ? IE_Pressed : IE_Released, bDown ? 1.0f : 0.0f));
+		}
+	}
+
+	/** Hands one frame of mouse movement to the player controller. Key is EKeys::MouseX or EKeys::MouseY. */
+	void SendMouse(ULFAutoPlaySubsystem& Auto, const FKey& Key, float Delta)
+	{
+		if (APlayerController* Controller = Auto.GetPlayerController())
+		{
+			Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Axis, Delta));
+		}
+	}
+
+	/** Presses a key on one frame and lets it go on the next. */
+	void Tap(FSteps& Out, const FKey& Key, const FString& KeyName)
+	{
+		Out.Add(Do(TEXT("press ") + KeyName, [Key](ULFAutoPlaySubsystem& Auto) { SendKey(Auto, Key, true); }));
+		Out.Add(Do(TEXT("release ") + KeyName, [Key](ULFAutoPlaySubsystem& Auto) { SendKey(Auto, Key, false); }));
+	}
+
+	FLFAutoStep ReleaseKey(const FKey& Key, const FString& KeyName)
+	{
+		return Do(TEXT("release ") + KeyName, [Key](ULFAutoPlaySubsystem& Auto) { SendKey(Auto, Key, false); });
+	}
+
+	/**
+	 * Like Expect, for what a key should have done. If the key did not do it the failure is
+	 * recorded and Otherwise does it directly, so the keys after this one can still be tried.
+	 */
+	FLFAutoStep ExpectOfKey(const FString& What, FTest Test, FAction Otherwise = nullptr, double GraceSeconds = 1.0)
+	{
+		FLFAutoStep Step;
+		Step.Name = TEXT("expect: ") + What;
+		Step.TimeoutSeconds = GraceSeconds + 30.0;
+		Step.Run = [What, GraceSeconds, Test = MoveTemp(Test), Otherwise = MoveTemp(Otherwise)](ULFAutoPlaySubsystem& Auto, double StepSeconds) -> bool
+		{
+			if (Test(Auto))
+			{
+				return true;
+			}
+			if (StepSeconds < GraceSeconds)
+			{
+				return false;
+			}
+			Auto.Fail(TEXT("expected: ") + What);
+			if (Otherwise)
+			{
+				Otherwise(Auto);
+			}
+			return true;
+		};
+		return Step;
+	}
+
+	/**
+	 * Holds a move key for most of a second and checks he went the way that key should take
+	 * him, measured against where the camera faces; then lets go and checks he stops.
+	 * Forward and Right are 1, 0 or -1.
+	 */
+	FLFAutoStep HoldMoveKey(const FKey& Key, const FString& KeyName, double Forward, double Right)
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double Mark = 0.0;
+			FVector From = FVector::ZeroVector;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("walk with ") + KeyName;
+		Step.Run = [State, Key, KeyName, Forward, Right](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			const ALFPlayerController* Controller = PC(Auto);
+			if (!Player || !Controller)
+			{
+				return false;
+			}
+			const double Now = FPlatformTime::Seconds();
+
+			if (State->Phase == 0)
+			{
+				Auto.Check(!Controller->IsScreenTaken(), FString::Printf(TEXT("something has the screen, so %s cannot be tried for walking"), *KeyName));
+				State->From = Player->GetFeetLocation();
+				State->Mark = Now;
+				State->Phase = 1;
+				SendKey(Auto, Key, true);
+				return false;
+			}
+			if (State->Phase == 1)
+			{
+				if (Now - State->Mark < 0.8)
+				{
+					return false;
+				}
+				const FVector Moved = Player->GetFeetLocation() - State->From;
+				const FRotator Facing(0.0, Controller->GetControlRotation().Yaw, 0.0);
+				const FVector Wanted = (Facing.Vector() * Forward + FRotationMatrix(Facing).GetUnitAxis(EAxis::Y) * Right).GetSafeNormal2D();
+				const double Along = FVector::DotProduct(Moved.GetSafeNormal2D(), Wanted);
+				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key %s: moved %.0f cm, %.2f of it the way the key should go"), *KeyName, Moved.Size2D(), Along);
+				Auto.Check(Moved.Size2D() > 120.0, FString::Printf(TEXT("holding %s for 0.8 s moved the player only %.0f cm"), *KeyName, Moved.Size2D()));
+				Auto.Check(Moved.Size2D() <= 120.0 || Along > 0.9, FString::Printf(TEXT("holding %s moved the player the wrong way (%.2f along the way it should go, 1 is right)"), *KeyName, Along));
+				SendKey(Auto, Key, false);
+				State->Mark = Now;
+				State->Phase = 2;
+				return false;
+			}
+			if (Now - State->Mark < 0.6)
+			{
+				return false;
+			}
+			Auto.Check(Player->GetVelocity().Size2D() <= LFTuning::StillMaxSpeed,
+				FString::Printf(TEXT("letting go of %s did not stop the player (still moving at %.0f cm/s)"), *KeyName, Player->GetVelocity().Size2D()));
+			return true;
+		};
+		return Step;
+	}
+
+	/**
+	 * Moves the mouse along one axis for four frames and checks the view turned the way a
+	 * person expects: right for mouse right, up for mouse up.
+	 */
+	FLFAutoStep MoveMouse(const FKey& AxisKey, const FString& What, bool bYaw)
+	{
+		struct FState
+		{
+			int32 Frames = -1;
+			double Mark = 0.0;
+			FRotator Before = FRotator::ZeroRotator;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("move the ") + What;
+		Step.Run = [State, AxisKey, What, bYaw](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			const ALFPlayerController* Controller = PC(Auto);
+			if (!Controller)
+			{
+				return false;
+			}
+			const double Now = FPlatformTime::Seconds();
+			if (State->Frames < 0)
+			{
+				State->Before = Controller->GetControlRotation();
+				State->Frames = 0;
+			}
+			if (State->Frames < 4)
+			{
+				SendMouse(Auto, AxisKey, 2.0f);
+				++State->Frames;
+				State->Mark = Now;
+				return false;
+			}
+			if (Now - State->Mark < 0.2)
+			{
+				return false;
+			}
+			const FRotator After = Controller->GetControlRotation();
+			const double Turned = bYaw
+				? FRotator::NormalizeAxis(After.Yaw - State->Before.Yaw)
+				: FRotator::NormalizeAxis(After.Pitch - State->Before.Pitch);
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY %s: the view turned %.1f degrees"), *What, Turned);
+			Auto.Check(Turned > 1.0, FString::Printf(TEXT("moving the %s should turn the view %s, but it turned %.1f degrees"), *What, bYaw ? TEXT("right") : TEXT("up"), Turned));
+			return true;
+		};
+		return Step;
+	}
+
+	/**
+	 * Reads speech to its end with one key, pressed and let go as a person would, a quarter
+	 * second a line. If the key does not move the speech on, that is recorded and the speech
+	 * is closed directly so the keys after it can still be tried.
+	 */
+	FLFAutoStep ReadAllWithKey(const FKey& Key, const FString& KeyName, const FString& What)
+	{
+		struct FState
+		{
+			double LastPress = 0.0;
+			int32 Presses = 0;
+			bool bDown = false;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = FString::Printf(TEXT("read %s with %s"), *What, *KeyName);
+		Step.TimeoutSeconds = 40.0;
+		Step.Run = [State, Key, KeyName, What](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			ALFPlayerController* Controller = PC(Auto);
+			if (!Controller)
+			{
+				return false;
+			}
+			if (State->bDown)
+			{
+				SendKey(Auto, Key, false);
+				State->bDown = false;
+				return false;
+			}
+			if (!Controller->IsSpeechOpen())
+			{
+				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key %s: read %s in %d presses"), *KeyName, *What, State->Presses);
+				return true;
+			}
+			const double Now = FPlatformTime::Seconds();
+			if (Now - State->LastPress < 0.25)
+			{
+				return false;
+			}
+			if (State->Presses >= 30)
+			{
+				Auto.Fail(FString::Printf(TEXT("%s was pressed %d times and the speech of %s is still open: the key does not move speech on"), *KeyName, State->Presses, *What));
+				for (int32 Guard = 0; Guard < 60 && Controller->IsSpeechOpen(); ++Guard)
+				{
+					Controller->AdvanceSpeech();
+				}
+				return true;
+			}
+			SendKey(Auto, Key, true);
+			State->bDown = true;
+			State->LastPress = Now;
+			++State->Presses;
+			return false;
+		};
+		return Step;
+	}
+
+	/** Stands in front of someone, presses the real E key, checks speech opened, and reads it out with ReadKey. */
+	void TalkWithKeys(FSteps& Out, ELFTownsperson Who, const FKey& ReadKey, const FString& ReadKeyName, const FString& ShotName = FString())
+	{
+		const FString Tag = TownspersonTag(Who);
+		const int32 Id = IdOf(Who);
+		Out.Add(GoTo(ELFInteractKind::Townsperson, Id));
+		Out.Add(Wait(TEXT("face ") + Tag, 0.3));
+		Out.Add(Do(TEXT("check E would reach ") + Tag, [Id, Tag](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerController* Controller = PC(Auto);
+			const FLFInteractPoint* Reached = Controller ? Controller->GetFocus() : nullptr;
+			Auto.Check(Reached != nullptr && Reached->Kind == ELFInteractKind::Townsperson && Reached->Id == Id,
+				FString::Printf(TEXT("standing at %s the E key would reach %s instead"), *Tag, Reached ? *PointTag(Reached->Kind, Reached->Id) : TEXT("nothing")));
+		}));
+		Tap(Out, EKeys::E, TEXT("E"));
+		Out.Add(ExpectOfKey(FString::Printf(TEXT("the E key opens speech with %s"), *Tag),
+			[](ULFAutoPlaySubsystem& Auto)
+			{
+				const ALFPlayerController* Controller = PC(Auto);
+				return Controller != nullptr && Controller->IsSpeechOpen();
+			},
+			[](ULFAutoPlaySubsystem& Auto)
+			{
+				if (ALFPlayerController* Controller = PC(Auto))
+				{
+					Controller->PressInteract();
+				}
+			}));
+		if (!ShotName.IsEmpty())
+		{
+			Snap(Out, ShotName);
+		}
+		Out.Add(ReadAllWithKey(ReadKey, ReadKeyName, Tag));
+	}
+
+	/** In the keys script the view is put on its target directly: the mouse has had its own check, and this is about the keys. */
+	void LookFromTheCamera(ULFAutoPlaySubsystem& Auto, const FVector& Target)
+	{
+		ALFPlayerController* Controller = PC(Auto);
+		const ALFPlayerCharacter* Player = Auto.GetPlayer();
+		if (!Controller || !Player)
+		{
+			return;
+		}
+		FVector Eye = FVector::ZeroVector;
+		FVector Looking = FVector::ForwardVector;
+		Player->GetAim(Eye, Looking);
+		const FVector ToTarget = Target - Eye;
+		if (!ToTarget.IsNearlyZero())
+		{
+			Controller->SetControlRotation(ToTarget.Rotation());
+		}
+	}
+
+	/** The fight as the keys script needs it: on, not won, and not in the beat before starting over. */
+	bool KeysFightIsLive(ULFAutoPlaySubsystem& Auto)
+	{
+		const ALFFightDirector* Fight = Director(Auto);
+		return Fight != nullptr && Fight->IsFightOn() && !Fight->GetSim().IsWon() && Auto.GetPlayer() != nullptr && PC(Auto) != nullptr;
+	}
+
+	/**
+	 * Waits out the last breath, then holds a key down and checks the fight's rules and the
+	 * screen both say he has gone still. The key is left down. The view is kept on Target.
+	 */
+	FLFAutoStep GoStillWithKey(const FKey& Key, const FString& KeyName, FPointSource Target, const FString& ShotName = FString())
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double Mark = 0.0;
+			bool bShotTaken = false;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("go still with ") + KeyName;
+		Step.TimeoutSeconds = 40.0;
+		Step.Run = [State, Key, KeyName, Target = MoveTemp(Target), ShotName](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			if (!Auto.Check(KeysFightIsLive(Auto), FString::Printf(TEXT("no fight is on to go still in with %s"), *KeyName)))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Director(Auto)->GetSim();
+			const double Now = FPlatformTime::Seconds();
+			LookFromTheCamera(Auto, Target(Auto));
+
+			if (State->Phase == 0)
+			{
+				if (Sim.IsRestartPending() || Sim.Player().RecoveryLeft > 0.0f || PC(Auto)->IsFading())
+				{
+					return false;
+				}
+				if (!Auto.Check(!Sim.Player().bStill, FString::Printf(TEXT("Haldane is already still before %s was pressed: an earlier key has not let go"), *KeyName)))
+				{
+					return true;
+				}
+				SendKey(Auto, Key, true);
+				State->Mark = Now;
+				State->Phase = 1;
+				return false;
+			}
+
+			if (!Sim.Player().bStill)
+			{
+				if (Now - State->Mark < 2.0)
+				{
+					return false;
+				}
+				Auto.Fail(FString::Printf(TEXT("holding %s did not make Haldane go still: the fight's rules report not still after 2 s"), *KeyName));
+				return true;
+			}
+			if (!ShotName.IsEmpty() && !State->bShotTaken)
+			{
+				// Time crawls while still, so the picture costs the fight next to nothing.
+				State->bShotTaken = true;
+				Auto.Shot(ShotName);
+				return false;
+			}
+			const FLFHudModel& Screen = PC(Auto)->Hud();
+			Auto.Check(Screen.bStill && Screen.bInFight, FString::Printf(TEXT("holding %s: the rules say still but the screen does not show it"), *KeyName));
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key %s: still"), *KeyName);
+			return true;
+		};
+		return Step;
+	}
+
+	/** Lets a held still key go and checks the stillness ended. */
+	void LetGoOfStill(FSteps& Out, const FKey& Key, const FString& KeyName)
+	{
+		Out.Add(ReleaseKey(Key, KeyName));
+		Out.Add(ExpectOfKey(FString::Printf(TEXT("letting go of %s ends the stillness"), *KeyName), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			return Fight != nullptr && !Fight->GetSim().Player().bStill;
+		}));
+	}
+
+	/**
+	 * While still: presses a fire key once and checks the record counts one more round.
+	 * The view is kept on Target for a few frames first, so the line drawn is the line fired.
+	 */
+	FLFAutoStep FireWithKey(const FKey& Key, const FString& KeyName, FPointSource Target)
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double Mark = 0.0;
+			int32 RoundsBefore = 0;
+			bool bLineValid = false;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = TEXT("fire with ") + KeyName;
+		Step.Run = [State, Key, KeyName, Target = MoveTemp(Target)](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			if (State->Phase == 2)
+			{
+				// Always let the key go, whatever has become of the fight.
+				SendKey(Auto, Key, false);
+				State->Mark = FPlatformTime::Seconds();
+				State->Phase = 3;
+				return false;
+			}
+			if (!Auto.Check(KeysFightIsLive(Auto), FString::Printf(TEXT("no fight is on to fire in with %s"), *KeyName)))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Director(Auto)->GetSim();
+			const FLFNightRecord& Record = Rec(Auto);
+			const double Now = FPlatformTime::Seconds();
+
+			if (State->Phase == 0)
+			{
+				if (!Auto.Check(Sim.Player().bStill, FString::Printf(TEXT("%s cannot be tried for firing: Haldane is not still"), *KeyName)))
+				{
+					return true;
+				}
+				State->Mark = Now;
+				State->Phase = 1;
+			}
+			if (State->Phase == 1)
+			{
+				LookFromTheCamera(Auto, Target(Auto));
+				if (!Sim.Player().bStill)
+				{
+					Auto.Fail(FString::Printf(TEXT("the breath ended before %s could be pressed"), *KeyName));
+					return true;
+				}
+				if (Now - State->Mark < 0.3)
+				{
+					return false;
+				}
+				State->RoundsBefore = Record.RoundsFired();
+				State->bLineValid = Sim.Preview().bValid;
+				SendKey(Auto, Key, true);
+				State->Phase = 2;
+				return false;
+			}
+
+			if (Record.RoundsFired() > State->RoundsBefore)
+			{
+				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key %s: fired, %d rounds fired now"), *KeyName, Record.RoundsFired());
+				Auto.Check(!Sim.Player().bStill, FString::Printf(TEXT("firing with %s did not end the breath"), *KeyName));
+				return true;
+			}
+			if (Now - State->Mark < 1.5)
+			{
+				return false;
+			}
+			Auto.Fail(FString::Printf(TEXT("%s was pressed while still and no round was fired (rounds fired is still %d of try %d; a line was drawn: %s; live rounds: %d)"),
+				*KeyName, Record.RoundsFired(), Record.FightAttempts, State->bLineValid ? TEXT("yes") : TEXT("no"), Record.LiveRounds()));
+			return true;
+		};
+		return Step;
+	}
+
+	/** While still on a man whose secret is known: holds Left Shift and checks the screen says the round is being bent. The key is left down. */
+	FLFAutoStep BendWithShift(ELFMan Man, const FString& ShotName)
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double Mark = 0.0;
+			bool bShotTaken = false;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = FString::Printf(TEXT("bend with Left Shift at %s"), ManTag(Man));
+		Step.Run = [State, Man, ShotName](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			if (!Auto.Check(KeysFightIsLive(Auto), TEXT("no fight is on to try Left Shift in")))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Director(Auto)->GetSim();
+			const FLFHudModel& Screen = PC(Auto)->Hud();
+			const double Now = FPlatformTime::Seconds();
+			LookFromTheCamera(Auto, Sim.Man(Man).Chest());
+
+			if (State->Phase == 0)
+			{
+				Auto.Check(Rec(Auto).bSecretKnown[LFIndex(Man)], FString::Printf(TEXT("nothing is known about %s, so Left Shift has nobody to bend to"), LFStory::ManName(Man)));
+				Auto.Check(!Screen.bBending, TEXT("the screen says bending before Left Shift was pressed"));
+				if (!Auto.Check(Sim.Player().bStill, TEXT("Left Shift cannot be tried: Haldane is not still")))
+				{
+					return true;
+				}
+				SendKey(Auto, EKeys::LeftShift, true);
+				State->Mark = Now;
+				State->Phase = 1;
+				return false;
+			}
+
+			if (Screen.bBending)
+			{
+				if (!ShotName.IsEmpty() && !State->bShotTaken)
+				{
+					State->bShotTaken = true;
+					Auto.Shot(ShotName);
+					return false;
+				}
+				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key Left Shift: bending at %s, a curve is clear: %d"), LFStory::ManName(Man), Screen.bCanBend ? 1 : 0);
+				return true;
+			}
+			if (Sim.Player().bStill && Now - State->Mark < 2.0)
+			{
+				return false;
+			}
+			Auto.Fail(FString::Printf(TEXT("holding Left Shift at %s did not show bending on the screen (still: %s; the man in the aim is index %d; the screen names '%s')"),
+				LFStory::ManName(Man), Sim.Player().bStill ? TEXT("yes") : TEXT("no"), Sim.AimedMan(), *Screen.AimedName));
+			return true;
+		};
+		return Step;
+	}
+
+	/**
+	 * While still on a known man: presses F and checks a call went out. A call always ends the
+	 * breath. If the screen had the call lit he must also back down; if it had not, the screen
+	 * must have said why beside the key.
+	 */
+	FLFAutoStep CallWithF(ELFMan Man)
+	{
+		struct FState
+		{
+			int32 Phase = 0;
+			double Mark = 0.0;
+			bool bCouldCall = false;
+			FString Hint;
+		};
+		TSharedRef<FState> State = MakeShared<FState>();
+
+		FLFAutoStep Step;
+		Step.Name = FString::Printf(TEXT("call out with F to %s"), ManTag(Man));
+		Step.Run = [State, Man](ULFAutoPlaySubsystem& Auto, double) -> bool
+		{
+			if (State->Phase == 1)
+			{
+				// Always let the key go, whatever has become of the fight.
+				SendKey(Auto, EKeys::F, false);
+				State->Mark = FPlatformTime::Seconds();
+				State->Phase = 2;
+				return false;
+			}
+			if (!Auto.Check(KeysFightIsLive(Auto), TEXT("no fight is on to try F in")))
+			{
+				return true;
+			}
+			const FLFFightSim& Sim = Director(Auto)->GetSim();
+			const FLFHudModel& Screen = PC(Auto)->Hud();
+			const FLFNightRecord& Record = Rec(Auto);
+			const double Now = FPlatformTime::Seconds();
+
+			if (State->Phase == 0)
+			{
+				LookFromTheCamera(Auto, Sim.Man(Man).Chest());
+				if (!Auto.Check(Sim.Player().bStill && Sim.Player().BreathLeft > 2.0f, TEXT("F cannot be tried: Haldane is not still, or the breath is nearly out")))
+				{
+					return true;
+				}
+				if (!Auto.Check(Sim.AimedMan() == LFIndex(Man) && Sim.CanCall(), FString::Printf(TEXT("F cannot be tried: %s is not the man in the aim"), LFStory::ManName(Man))))
+				{
+					return true;
+				}
+				State->bCouldCall = Screen.bCanCall;
+				State->Hint = Screen.CallHint;
+				SendKey(Auto, EKeys::F, true);
+				State->Phase = 1;
+				return false;
+			}
+
+			if (!Sim.Player().bStill)
+			{
+				// The breath went out with the call.
+				if (State->bCouldCall)
+				{
+					Auto.Check(Record.Fate[LFIndex(Man)] == ELFManFate::BackedDown,
+						FString::Printf(TEXT("the screen lit the call for %s, F was pressed, and he did not back down"), LFStory::ManName(Man)));
+				}
+				else
+				{
+					Auto.Check(!State->Hint.IsEmpty(), TEXT("a call would not work and the screen gave no reason beside the call key"));
+					Auto.Check(Record.Fate[LFIndex(Man)] == ELFManFate::Standing, FString::Printf(TEXT("%s backed down to a call the screen said would not work"), LFStory::ManName(Man)));
+				}
+				UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY key F: called out to %s; the call was lit: %d; the reason shown: '%s'; he is %s"),
+					LFStory::ManName(Man), State->bCouldCall ? 1 : 0, *State->Hint, FateWord(Record.Fate[LFIndex(Man)]));
+				return true;
+			}
+			if (Now - State->Mark < 1.5)
+			{
+				return false;
+			}
+			Auto.Fail(FString::Printf(TEXT("F was pressed while still on %s and no call went out: the breath is still held (the call was lit: %s; the reason shown: '%s')"),
+				LFStory::ManName(Man), State->bCouldCall ? TEXT("yes") : TEXT("no"), *State->Hint));
+			return true;
+		};
+		return Step;
+	}
+
+	/**
+	 * Presses every key the game binds, once, as raw key and mouse events handed to the player
+	 * controller, and checks each by what it did to the record, the fight's rules or the screen.
+	 * Needs -AutoPlayRealInput, which makes a scripted run bind its keys as a played game does;
+	 * the runner adds it for this script. The fight is not handed to the script here: the
+	 * director reads the keys. Nobody should touch the real keyboard or mouse while it runs.
+	 * It ends on the deck, mid-fight.
+	 */
+	void BuildKeys(FSteps& Out)
+	{
+		Arrive(Out);
+		Out.Add(Do(TEXT("check the keys are live"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(ALFPlayerController::IsRealInputLive(),
+				TEXT("the keys script needs the game started with -AutoPlayRealInput: without it no key is bound, and every check after this one will fail"));
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			Auto.Check(Player != nullptr && !Player->IsFirstPerson(), TEXT("the night should open in third person"));
+		}));
+
+		// Walking: W, S, A and D, out on the lakebed where there is room.
+		Out.Add(HoldMoveKey(EKeys::W, TEXT("W"), 1.0, 0.0));
+		Out.Add(HoldMoveKey(EKeys::S, TEXT("S"), -1.0, 0.0));
+		Out.Add(HoldMoveKey(EKeys::A, TEXT("A"), 0.0, -1.0));
+		Out.Add(HoldMoveKey(EKeys::D, TEXT("D"), 0.0, 1.0));
+
+		// Looking: the mouse, through the same door as the keys.
+		Out.Add(MoveMouse(EKeys::MouseX, TEXT("mouse to the right"), true));
+		Out.Add(MoveMouse(EKeys::MouseY, TEXT("mouse up"), false));
+
+		// The camera: V, there and back, and there again. The fight below is through his eyes.
+		Tap(Out, EKeys::V, TEXT("V"));
+		Out.Add(ExpectOfKey(TEXT("the V key switches to first person"),
+			[](ULFAutoPlaySubsystem& Auto) { const ALFPlayerCharacter* Player = Auto.GetPlayer(); return Player != nullptr && Player->IsFirstPerson(); }));
+		Snap(Out, TEXT("keys_first_person"));
+		Tap(Out, EKeys::V, TEXT("V"));
+		Out.Add(ExpectOfKey(TEXT("the V key switches back to third person"),
+			[](ULFAutoPlaySubsystem& Auto) { const ALFPlayerCharacter* Player = Auto.GetPlayer(); return Player != nullptr && !Player->IsFirstPerson(); }));
+		Tap(Out, EKeys::V, TEXT("V"));
+		Out.Add(ExpectOfKey(TEXT("the V key switches to first person again"),
+			[](ULFAutoPlaySubsystem& Auto) { const ALFPlayerCharacter* Player = Auto.GetPlayer(); return Player != nullptr && Player->IsFirstPerson(); },
+			[](ULFAutoPlaySubsystem& Auto) { if (ALFPlayerCharacter* Player = Auto.GetPlayer()) { Player->SetFirstPerson(true); } }));
+
+		// The pause card: P opens it, Escape closes it.
+		Tap(Out, EKeys::P, TEXT("P"));
+		Out.Add(ExpectOfKey(TEXT("the P key opens the pause card"), [](ULFAutoPlaySubsystem& Auto) { return CardIsOpen(Auto); }));
+		Snap(Out, TEXT("keys_pause_card"));
+		Tap(Out, EKeys::Escape, TEXT("Escape"));
+		Out.Add(ExpectOfKey(TEXT("the Escape key closes the pause card"),
+			[](ULFAutoPlaySubsystem& Auto) { return !CardIsOpen(Auto); },
+			[](ULFAutoPlaySubsystem& Auto) { if (ALFPlayerController* Controller = PC(Auto)) { Controller->PickCardChoice(0); } }));
+
+		// Talking: E opens speech; Enter, Space and E each move it on.
+		TalkWithKeys(Out, ELFTownsperson::Bray, EKeys::Enter, TEXT("Enter"), TEXT("keys_e_on_bray"));
+		Out.Add(Expect(TEXT("the job is taken after talking to the Captain with the keys (phase AskAround)"), [](ULFAutoPlaySubsystem& Auto) { return Rec(Auto).Phase == ELFPhase::AskAround; }));
+		TalkWithKeys(Out, LFStory::SecretHolder(ELFMan::Teague), EKeys::SpaceBar, TEXT("Space"));
+		Out.Add(Expect(TEXT("the secret about Teague is on the record after the talk with the keys"), [](ULFAutoPlaySubsystem& Auto) { return Rec(Auto).bSecretKnown[LFIndex(ELFMan::Teague)]; }));
+		Out.Add(Do(TEXT("check Space outside the fight fires nothing"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckEqual(Auto, Rec(Auto).RoundsFired(), 0, TEXT("rounds fired before the fight"));
+			CheckPhase(Auto, ELFPhase::AskAround);
+		}));
+
+		// Ready: the talk again, read with E, and the 1 key on the card.
+		TalkWithKeys(Out, ELFTownsperson::Bray, EKeys::E, TEXT("E"));
+		Out.Add(Until(TEXT("card up: ready"), 10.0, [](ULFAutoPlaySubsystem& Auto) { return CardIsOpen(Auto); }));
+		Snap(Out, TEXT("keys_ready_card"));
+		Out.Add(Do(TEXT("check the ready card"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			ALFPlayerController* Controller = PC(Auto);
+			if (!Auto.Check(Controller != nullptr && Controller->IsCardOpen(), TEXT("no ready card is open for the 1 key to answer")))
+			{
+				return;
+			}
+			const TArray<FString>& Choices = Controller->Hud().CardChoices;
+			Auto.Check(Choices.Num() > 0 && Choices[0].Contains(LFStory::ScreenLine(ELFScreenLine::ReadyYes)),
+				FString::Printf(TEXT("choice 1 on the card should read '%s' but the card offers [%s]"), *LFStory::ScreenLine(ELFScreenLine::ReadyYes), *FString::Join(Choices, TEXT(" | "))));
+		}));
+		Tap(Out, EKeys::One, TEXT("1"));
+		Out.Add(ExpectOfKey(TEXT("the 1 key answers the ready card"),
+			[](ULFAutoPlaySubsystem& Auto) { return !CardIsOpen(Auto); },
+			[](ULFAutoPlaySubsystem& Auto) { if (ALFPlayerController* Controller = PC(Auto)) { Controller->PickCardChoice(0); } }));
+		Out.Add(WaitFightOn());
+		Out.Add(Do(TEXT("check the fight is the keys' own"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			Auto.Check(Player != nullptr && Player->IsFirstPerson(), TEXT("the keys script fights in first person, and the camera is not there"));
+			CheckEqual(Auto, Rec(Auto).RoundsFired(), 0, TEXT("rounds fired as the fight opens"));
+		}));
+
+		const FPointSource AtTheLamp = [](ULFAutoPlaySubsystem&) { return LFDeck::PropCentre(ELFProp::Lamp); };
+		const FPointSource AtThePlanks = [](ULFAutoPlaySubsystem&) { return LFDeck::PlayerStartFeet() + FVector(-250.0, 0.0, 0.0); };
+		const FPointSource AtTeague = [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			return Fight ? Fight->GetSim().Man(ELFMan::Teague).Chest() : LFDeck::PropCentre(ELFProp::Lamp);
+		};
+
+		// Going still: Right Mouse, let go, wait out the breath, then Q.
+		Out.Add(GoStillWithKey(EKeys::RightMouseButton, TEXT("Right Mouse"), AtTheLamp, TEXT("keys_still_right_mouse")));
+		LetGoOfStill(Out, EKeys::RightMouseButton, TEXT("Right Mouse"));
+		Out.Add(GoStillWithKey(EKeys::Q, TEXT("Q"), AtTheLamp));
+
+		// Firing: Left Mouse at the lamp, and on the next breath Space into the planks.
+		Out.Add(FireWithKey(EKeys::LeftMouseButton, TEXT("Left Mouse"), AtTheLamp));
+		Out.Add(ReleaseKey(EKeys::Q, TEXT("Q")));
+		Out.Add(Do(TEXT("note the lamp"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			// The lamp is only the handiest harmless thing to shoot at; whether it went out is night-talk's to check.
+			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY keys: after the Left Mouse round the lamp is %s"), Rec(Auto).bLampOut ? TEXT("out, and the men are rattled") : TEXT("still lit"));
+		}));
+		Out.Add(GoStillWithKey(EKeys::RightMouseButton, TEXT("Right Mouse"), AtThePlanks));
+		Out.Add(FireWithKey(EKeys::SpaceBar, TEXT("Space"), AtThePlanks));
+		Out.Add(ReleaseKey(EKeys::RightMouseButton, TEXT("Right Mouse")));
+		Out.Add(Do(TEXT("check two rounds are spent"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			if (Record.FightAttempts == 1)
+			{
+				CheckEqual(Auto, Record.RoundsFired(), 2, TEXT("rounds fired with Left Mouse and Space"));
+				CheckEqual(Auto, Record.MenDead(), 0, TEXT("men dead"));
+			}
+		}));
+
+		// Bending and calling, on the man whose secret is known: Left Shift, then F.
+		Out.Add(GoStillWithKey(EKeys::Q, TEXT("Q"), AtTeague));
+		Out.Add(BendWithShift(ELFMan::Teague, TEXT("keys_bending_at_teague")));
+		Out.Add(CallWithF(ELFMan::Teague));
+		Out.Add(ReleaseKey(EKeys::LeftShift, TEXT("Left Shift")));
+		Out.Add(ReleaseKey(EKeys::Q, TEXT("Q")));
+		Out.Add(ExpectOfKey(TEXT("with every key let go the screen shows no stillness and no bend"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			ALFPlayerController* Controller = PC(Auto);
+			return Controller != nullptr && !Controller->Hud().bStill && !Controller->Hud().bBending;
+		}));
+		Snap(Out, TEXT("keys_done"));
 	}
 }
 
@@ -2281,6 +3976,16 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 	if (ScriptName == TEXT("night-bounce"))
 	{
 		LFAutoPlayScriptsPrivate::BuildNightBounce(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("night-shot"))
+	{
+		LFAutoPlayScriptsPrivate::BuildNightShot(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("keys"))
+	{
+		LFAutoPlayScriptsPrivate::BuildKeys(Out);
 		return true;
 	}
 	return false;

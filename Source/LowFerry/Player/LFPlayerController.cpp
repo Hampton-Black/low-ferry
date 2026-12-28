@@ -1,9 +1,12 @@
 #include "Player/LFPlayerController.h"
 
+#include "CollisionQueryParams.h"
 #include "Dev/LFAutoPlaySubsystem.h"
 #include "Engine/Engine.h"
+#include "Engine/EngineTypes.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/HitResult.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
@@ -17,7 +20,10 @@
 #include "InputAction.h"
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Player/LFPlayerCharacter.h"
+#include "Rules/LFDeckLayout.h"
 #include "Rules/LFTuning.h"
 #include "UI/LFHudModel.h"
 #include "UI/SLFHud.h"
@@ -25,11 +31,31 @@
 
 namespace LFPlayerControllerPrivate
 {
-	/** A scripted run plays the game by itself: the real keyboard and mouse are left alone. */
+	/**
+	 * A scripted run plays the game by itself: the real keyboard and mouse are left alone.
+	 * Not so when it was started with -AutoPlayRealInput: that run presses real keys, so
+	 * everything is bound and live as it is for a person.
+	 */
 	bool IsScripted()
 	{
-		static const bool bScripted = ULFAutoPlaySubsystem::IsRequested();
+		static const bool bScripted = ULFAutoPlaySubsystem::IsRequested()
+			&& !FParse::Param(FCommandLine::Get(), TEXT("AutoPlayRealInput"));
 		return bScripted;
+	}
+
+	/** A thing counts as hidden when the sight line to it stops this much (cm) shorter than it does from the thing's own stand spot. Less than the thinnest wall. */
+	inline constexpr double SightSlack = 15.0;
+
+	/** How far short of To (cm) a sight line from From stops. 0 when nothing solid is in the way. */
+	double SightShortfall(const UWorld& World, const FVector& From, const FVector& To, const AActor* Ignored)
+	{
+		const FCollisionQueryParams Params(FName(TEXT("LFFocusSight")), false, Ignored);
+		FHitResult Hit;
+		if (!World.LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params))
+		{
+			return 0.0;
+		}
+		return Hit.bStartPenetrating ? FVector::Dist(From, To) : FVector::Dist(FVector(Hit.ImpactPoint), To);
 	}
 
 	/** The E key reaches things within about 70 degrees either side of where the camera looks. */
@@ -70,6 +96,11 @@ namespace LFPlayerControllerPrivate
 	{
 		return FLinearColor(0.85f, 0.55f, 0.3f);
 	}
+}
+
+bool ALFPlayerController::IsRealInputLive()
+{
+	return !LFPlayerControllerPrivate::IsScripted();
 }
 
 ALFPlayerController::ALFPlayerController()
@@ -189,7 +220,7 @@ void ALFPlayerController::SetupInputComponent()
 
 	Super::SetupInputComponent();
 
-	// Made once; a scripted run has no keys at all.
+	// Made once; a scripted run has no keys at all, unless it presses real ones.
 	if (UiContext || LFPlayerControllerPrivate::IsScripted())
 	{
 		return;
@@ -212,11 +243,15 @@ void ALFPlayerController::SetupInputComponent()
 		return Action;
 	};
 
-	// Enter and Space move speech on.
+	// Enter moves speech on.
 	UInputAction* Advance = MakeKeyAction(TEXT("IA_Advance"));
 	UiContext->MapKey(Advance, EKeys::Enter);
-	UiContext->MapKey(Advance, EKeys::SpaceBar);
 	Input->BindAction(Advance, ETriggerEvent::Started, this, &ALFPlayerController::AdvanceSpeech);
+
+	// Space moves speech on too, and in the fight it fires: a trackpad cannot hold one button and click the other.
+	UInputAction* Space = MakeKeyAction(TEXT("IA_Space"));
+	UiContext->MapKey(Space, EKeys::SpaceBar);
+	Input->BindAction(Space, ETriggerEvent::Started, this, &ALFPlayerController::OnSpaceKey);
 
 	// 1 to 4 answer a card.
 	const FKey ChoiceKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
@@ -227,7 +262,7 @@ void ALFPlayerController::SetupInputComponent()
 		Input->BindAction(Choice, ETriggerEvent::Started, this, &ALFPlayerController::OnChoiceKey, Index);
 	}
 
-	// Escape and P: out of speech, or the pause card.
+	// Escape and P: the pause card, open and shut.
 	UInputAction* Pause = MakeKeyAction(TEXT("IA_Pause"));
 	UiContext->MapKey(Pause, EKeys::Escape);
 	UiContext->MapKey(Pause, EKeys::P);
@@ -374,6 +409,8 @@ bool ALFPlayerController::IsSpeechOpen() const
 void ALFPlayerController::ShowCard(const FString& Title, const TArray<FString>& Lines, const TArray<FString>& Choices, TFunction<void(int32)> OnChoice)
 {
 	CardChoice = MoveTemp(OnChoice);
+	// Whoever shows the pause card says so after this call.
+	bPauseCardUp = false;
 
 	HudModel->CardTitle = Title;
 	HudModel->CardLines = Lines;
@@ -391,6 +428,7 @@ void ALFPlayerController::PickCardChoice(int32 Index)
 	// Close first, then run the choice: it may open another card.
 	TFunction<void(int32)> Chosen = MoveTemp(CardChoice);
 	CardChoice = nullptr;
+	bPauseCardUp = false;
 	HudModel->bCardOpen = false;
 	HudModel->CardTitle.Reset();
 	HudModel->CardLines.Reset();
@@ -412,17 +450,39 @@ void ALFPlayerController::OnChoiceKey(int32 Index)
 	PickCardChoice(Index);
 }
 
-void ALFPlayerController::OnPauseKey()
+void ALFPlayerController::OnSpaceKey()
 {
 	if (IsSpeechOpen())
 	{
-		// Walk away from the talk. Whatever would have followed it does not happen.
-		SpeechDone = nullptr;
-		SpeechLines.Reset();
-		SpeechIndex = 0;
-		HudModel->bSpeechOpen = false;
-		HudModel->Speaker.Reset();
-		HudModel->SpeechText.Reset();
+		AdvanceSpeech();
+		return;
+	}
+	if (IsScreenTaken())
+	{
+		return;
+	}
+
+	// Space is a second trigger, and only on the deck. Anywhere else it does nothing.
+	const UWorld* World = GetWorld();
+	const ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
+	ALFPlayerCharacter* Haldane = Cast<ALFPlayerCharacter>(GetPawn());
+	if (GameMode && Haldane && GameMode->GetRecord().Phase == ELFPhase::Fight)
+	{
+		Haldane->PressFire();
+	}
+}
+
+void ALFPlayerController::OnPauseKey()
+{
+	// Speech is only ever moved on, so what a talk gives (a job, a secret) cannot be lost by leaving it.
+	if (IsSpeechOpen())
+	{
+		return;
+	}
+	// The key that opened the pause card also closes it: the first choice is Resume.
+	if (IsCardOpen() && bPauseCardUp)
+	{
+		PickCardChoice(0);
 		return;
 	}
 	if (IsCardOpen() || IsFading() || FPlatformTime::Seconds() < PauseQuietUntil)
@@ -456,6 +516,7 @@ void ALFPlayerController::OnPauseKey()
 		}
 		FPlatformMisc::RequestExit(false, TEXT("LowFerry.Quit"));
 	});
+	bPauseCardUp = true;
 }
 
 // --- Banner, hint, fades ----------------------------------------------------------
@@ -466,6 +527,11 @@ void ALFPlayerController::Announce(const FString& Text, float Seconds)
 	HudModel->Banner = Text;
 	HudModel->BannerShownAt = Now;
 	HudModel->BannerUntil = Now + FMath::Max(Seconds, 0.0f);
+}
+
+bool ALFPlayerController::IsBannerUp() const
+{
+	return HudModel.IsValid() && !HudModel->Banner.IsEmpty() && FPlatformTime::Seconds() < HudModel->BannerUntil;
 }
 
 void ALFPlayerController::SetHint(const FString& Text)
@@ -586,13 +652,16 @@ const FLFInteractPoint* ALFPlayerController::GetFocus() const
 	}
 
 	const FVector Chest = Player->GetChestLocation();
+	const FVector Eye = Player->GetFeetLocation() + FVector(0.0, 0.0, LFDeck::PlayerEye);
 	const FVector Forward = FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector();
+	// A phone just put down does not offer itself until it rings again.
+	const bool bPhoneQuiet = GameMode->IsPhoneQuiet();
 
 	const FLFInteractPoint* Best = nullptr;
 	double BestDistance = LFTuning::InteractRange;
 	for (const FLFInteractPoint& Point : Town->GetInteractPoints())
 	{
-		if (!Point.bEnabled)
+		if (!Point.bEnabled || (bPhoneQuiet && Point.Kind == ELFInteractKind::Phone))
 		{
 			continue;
 		}
@@ -617,6 +686,17 @@ const FLFInteractPoint* ALFPlayerController::GetFocus() const
 			{
 				continue;
 			}
+		}
+
+		// Nothing is offered through a wall. Some things sit inside their own shape (a person, a
+		// door in its frame), so the sight line is judged against the one from the thing's stand
+		// spot, where it is certainly meant to be used: only a line that stops well short of that
+		// one is blocked.
+		const FVector StandEye = Point.StandFeet + FVector(0.0, 0.0, LFDeck::PlayerEye);
+		const double Allowed = Local::SightShortfall(*World, StandEye, Point.Location, Player) + Local::SightSlack;
+		if (Local::SightShortfall(*World, Eye, Point.Location, Player) > Allowed)
+		{
+			continue;
 		}
 
 		Best = &Point;
