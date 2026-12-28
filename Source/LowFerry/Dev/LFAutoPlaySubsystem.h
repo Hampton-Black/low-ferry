@@ -1,0 +1,85 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Containers/Ticker.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "LFAutoPlaySubsystem.generated.h"
+
+class ULFAutoPlaySubsystem;
+class APlayerController;
+class ALFPlayerCharacter;
+class ACameraActor;
+
+/**
+ * One step of a scripted play-through. Run is called every frame with real
+ * (undilated) seconds since the step began, and returns true when the step is done.
+ */
+struct FLFAutoStep
+{
+	FString Name;
+	TFunction<bool(ULFAutoPlaySubsystem& Auto, double StepSeconds)> Run;
+	double TimeoutSeconds = 30.0;
+};
+
+/**
+ * Plays the game by itself for verification. Exists only when the game is
+ * started with -AutoPlay=<script>. It calls game code directly, saves
+ * screenshots and a verdict under Saved/AutoPlay/<script>/, then quits.
+ */
+UCLASS()
+class ULFAutoPlaySubsystem : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	/** True when the game was started with -AutoPlay=<script>. Real mouse and keyboard are ignored then. */
+	static bool IsRequested();
+
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+
+	/** Saves a screenshot with the on-screen text and panels. The current step does not advance until it is on disk. */
+	void Shot(const FString& Name);
+
+	/**
+	 * Saves a screenshot from a camera placed at From and looking at LookAt, then
+	 * gives the view back to the player. For overviews the player's own eyes can't show.
+	 */
+	void ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt);
+
+	/** Records a failure. The run carries on so later screenshots still exist. */
+	void Fail(const FString& Message);
+
+	/** Fails with Message when bCondition is false. Returns bCondition. */
+	bool Check(bool bCondition, const FString& Message);
+
+	UWorld* GetGameWorld() const;
+	APlayerController* GetPlayerController() const;
+	ALFPlayerCharacter* GetPlayer() const;
+
+	const FString& GetScriptName() const { return ScriptName; }
+
+private:
+	bool Tick(float DeltaSeconds);
+	void Finish();
+	FString GetOutputDir() const;
+
+	FTSTicker::FDelegateHandle TickHandle;
+	TArray<FLFAutoStep> Steps;
+	TArray<FString> Failures;
+	FString ScriptName;
+	FString PendingShot;
+	FString DeferredShot;
+	TWeakObjectPtr<ACameraActor> OverviewCamera;
+	int32 DeferredFrames = 0;
+	int32 StepIndex = 0;
+	int32 ShotCount = 0;
+	int32 ShotWaitFrames = 0;
+	double StepStart = 0.0;
+	bool bStarted = false;
+	bool bFinished = false;
+};
+
+/** Fills Out with the steps of the named script. Returns false when the name is unknown. */
+bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out);

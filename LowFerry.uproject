@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.9",
+	"Category": "",
+	"Description": "Five Rounds at Low Ferry: a small gunslinger demo",
+	"Modules": [
+		{
+			"Name": "LowFerry",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}
