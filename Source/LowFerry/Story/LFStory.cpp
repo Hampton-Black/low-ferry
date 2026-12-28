@@ -1,6 +1,7 @@
 #include "Story/LFStory.h"
 
 #include "Rules/LFNightRecord.h"
+#include "Rules/LFShotSolver.h"
 #include "Rules/LFTuning.h"
 #include "Rules/LFTypes.h"
 
@@ -1197,12 +1198,71 @@ namespace LFStory
 		return FString();
 	}
 
+	FString ShotReadout(const FLFNightRecord& Record, const FLFShotPlan& Plan, bool bAssisted, bool bLost)
+	{
+		if (Record.LiveRounds() == 0) return TEXT("Empty cylinder");
+		if (bLost) return TEXT("Line lost   ·   Aim again");
+		if (!Plan.bValid) return TEXT("Bend blocked   ·   Release Shift");
+
+		FString Line;
+		auto Add = [&Line](const TCHAR* Words)
+		{
+			if (!Line.IsEmpty()) Line += TEXT("   ·   ");
+			Line += Words;
+		};
+
+		if (Plan.bBent) Add(TEXT("Bend"));
+		else if (bAssisted) Add(TEXT("Assisted bank"));
+		for (const ELFProp Prop : Plan.Touched)
+		{
+			switch (Prop)
+			{
+			case ELFProp::Bell:        Add(TEXT("Bell")); break;
+			case ELFProp::Winch:       Add(TEXT("Winch")); break;
+			case ELFProp::AnchorChain: Add(TEXT("Chain")); break;
+			case ELFProp::Lamp:        Add(TEXT("Lamp")); break;
+			case ELFProp::Wheelhouse:  Add(TEXT("Wheelhouse")); break;
+			case ELFProp::Cover:       Add(TEXT("Cover")); break;
+			case ELFProp::Deck:        Add(TEXT("Deck")); break;
+			default: break;
+			}
+		}
+		if ((Plan.bThroughLamp && !Record.bLampOut) || (Plan.bHitsWinch && !Record.bWinchTripped))
+		{
+			Add(TEXT("Warning"));
+		}
+		if (Plan.End == ELFShotEnd::Killed || Plan.End == ELFShotEnd::Disarmed)
+		{
+			const bool bKnown = LFIsManIndex(Plan.Man) && Record.bSecretKnown[Plan.Man] && !Record.IsForgotten(LFManAt(Plan.Man));
+			if (Plan.End == ELFShotEnd::Disarmed) Add(TEXT("Disarm"));
+			else Add(bKnown ? TEXT("Kill") : TEXT("Lethal hit"));
+			if (bKnown)
+			{
+				Line += TEXT(" ");
+				Line += ManFirstName(LFManAt(Plan.Man));
+			}
+		}
+		else if (Line.IsEmpty() || (Plan.Bounces > 0 && !(Plan.bThroughLamp && !Record.bLampOut) && !(Plan.bHitsWinch && !Record.bWinchTripped)))
+		{
+			Add(TEXT("No hit"));
+		}
+		return Line;
+	}
+
+	FString WarningHint(const FLFNightRecord& Record)
+	{
+		if (Record.bLampOut && Record.bWinchTripped) return TEXT("Both warnings spent. Aim for a drawing hand to disarm.");
+		if (Record.bLampOut) return TEXT("Hit the winch to rattle the men.");
+		if (Record.bWinchTripped) return TEXT("Break the lamp to rattle the men.");
+		return TEXT("Break the lamp or hit the winch to rattle the men.");
+	}
+
 	FString ScreenLine(ELFScreenLine Line)
 	{
 		switch (Line)
 		{
 		case ELFScreenLine::Arrival:
-			return FString(TEXT("Five rounds. One chamber empty, with no casing in it. You can't remember who it was for.\nE to talk or look. V to change camera."));
+			return FString(TEXT("Five rounds. One chamber empty, with no casing in it. You can't remember who it was for.\nE to talk or look. V to change camera. Esc for controls."));
 		case ELFScreenLine::FightHowToStill:
 			return FString(TEXT("Stand and hold Right Mouse or Q to go still. You have one breath."));
 		case ELFScreenLine::FightHowToFire:

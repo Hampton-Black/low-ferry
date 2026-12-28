@@ -133,6 +133,12 @@ void ALFPlayerController::BeginPlay()
 		}
 	};
 
+	HudModel->OnCombatSetting = [WeakThis](int32 FunctionKey)
+	{
+		if (ALFPlayerController* Self = WeakThis.Get()) Self->OnCombatSetting(FunctionKey);
+	};
+	ShowCombatSettings();
+
 	// There is no viewport to draw on in a headless run.
 	if (IsLocalController() && FSlateApplication::IsInitialized() && !HudWidget.IsValid())
 	{
@@ -199,6 +205,7 @@ void ALFPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		HudModel->OnOfferChoice = nullptr;
 		HudModel->OnCallEscape = nullptr;
 		HudModel->OnCardChoice = nullptr;
+		HudModel->OnCombatSetting = nullptr;
 	}
 	SpeechDone = nullptr;
 	CardChoice = nullptr;
@@ -260,6 +267,14 @@ void ALFPlayerController::SetupInputComponent()
 		UInputAction* Choice = MakeKeyAction(FString::Printf(TEXT("IA_Choice%d"), Index + 1));
 		UiContext->MapKey(Choice, ChoiceKeys[Index]);
 		Input->BindAction(Choice, ETriggerEvent::Started, this, &ALFPlayerController::OnChoiceKey, Index);
+	}
+
+	const FKey SettingKeys[] = { EKeys::F6, EKeys::F7, EKeys::F8, EKeys::F9, EKeys::F10 };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(SettingKeys); ++Index)
+	{
+		UInputAction* Setting = MakeKeyAction(FString::Printf(TEXT("IA_CombatSetting%d"), Index));
+		UiContext->MapKey(Setting, SettingKeys[Index]);
+		Input->BindAction(Setting, ETriggerEvent::Started, this, &ALFPlayerController::OnCombatSetting, 6 + Index);
 	}
 
 	// Escape and P: the pause card, open and shut.
@@ -411,6 +426,7 @@ void ALFPlayerController::ShowCard(const FString& Title, const TArray<FString>& 
 	CardChoice = MoveTemp(OnChoice);
 	// Whoever shows the pause card says so after this call.
 	bPauseCardUp = false;
+	HudModel->bPauseHelp = false;
 
 	HudModel->CardTitle = Title;
 	HudModel->CardLines = Lines;
@@ -428,7 +444,13 @@ void ALFPlayerController::PickCardChoice(int32 Index)
 	// Close first, then run the choice: it may open another card.
 	TFunction<void(int32)> Chosen = MoveTemp(CardChoice);
 	CardChoice = nullptr;
+	if (bPauseCardUp && !LFPlayerControllerPrivate::IsScripted())
+	{
+		SetShowMouseCursor(false);
+		SetInputMode(FInputModeGameOnly());
+	}
 	bPauseCardUp = false;
+	HudModel->bPauseHelp = false;
 	HudModel->bCardOpen = false;
 	HudModel->CardTitle.Reset();
 	HudModel->CardLines.Reset();
@@ -517,6 +539,57 @@ void ALFPlayerController::OnPauseKey()
 		FPlatformMisc::RequestExit(false, TEXT("LowFerry.Quit"));
 	});
 	bPauseCardUp = true;
+	HudModel->bPauseHelp = true;
+	if (!LFPlayerControllerPrivate::IsScripted())
+	{
+		SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+		SetShowMouseCursor(true);
+	}
+}
+
+void ALFPlayerController::ShowCombatSettings()
+{
+	const UGameInstance* Instance = GetGameInstance();
+	const ULFSessionSubsystem* Session = Instance ? Instance->GetSubsystem<ULFSessionSubsystem>() : nullptr;
+	if (!Session) return;
+	const FLFCombatSettings& Options = Session->Combat;
+	HudModel->bClassic = Options.bClassic;
+	HudModel->bAssist = Options.bAssist;
+	HudModel->bLongWarning = Options.bLongWarning;
+	HudModel->bToggle = Options.bToggle;
+	HudModel->bExtended = Options.bExtended;
+}
+
+void ALFPlayerController::OnCombatSetting(int32 FunctionKey)
+{
+	ALFGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ALFGameMode>() : nullptr;
+	ULFSessionSubsystem* Session = Mode ? Mode->GetSession() : nullptr;
+	if (!Session || (IsScreenTaken() && !bPauseCardUp)) return;
+	FLFCombatSettings& Options = Session->Combat;
+	const bool bOnDeck = Mode->GetRecord().Phase == ELFPhase::Fight || HudModel->bInFight;
+	if (FunctionKey == 7) Options.bToggle = !Options.bToggle;
+	else if (FunctionKey == 8) Options.bExtended = !Options.bExtended;
+	else if (bOnDeck) return;
+	else if (FunctionKey == 6)
+	{
+		FLFCombatSettings Next = Options.bClassic ? FLFCombatSettings() : FLFCombatSettings::Classic();
+		Next.bExtended = Options.bExtended;
+		Next.bToggle = Options.bToggle;
+		Options = Next;
+	}
+	else if (Options.bClassic) return;
+	else if (FunctionKey == 9) Options.bAssist = !Options.bAssist;
+	else if (FunctionKey == 10) Options.bLongWarning = !Options.bLongWarning;
+	else return;
+
+	ShowCombatSettings();
+	if (!bPauseCardUp && !bOnDeck)
+	{
+		Announce(FString::Printf(TEXT("%s   /   %s   /   %.0f s breath   /   %s   /   %.0f s warning"),
+			Options.bClassic ? TEXT("Classic") : TEXT("Trial"),
+			Options.bToggle ? TEXT("Toggle") : TEXT("Hold"), Options.Breath(),
+			Options.bAssist ? TEXT("Assisted aim") : TEXT("Free aim"), Options.Rattled()), 3.0f);
+	}
 }
 
 // --- Banner, hint, fades ----------------------------------------------------------

@@ -19,6 +19,19 @@ namespace LFTuning
 	/** Moving faster than this (cm/s) ends the stillness. */
 	inline constexpr float StillMaxSpeed = 20.0f;
 
+	// The playable trial. Keep the original numbers above for Classic comparisons.
+	inline constexpr float TrialTimeScale = 0.02f;
+	inline constexpr float TrialBreath = 10.0f;
+	inline constexpr float ExtendedBreath = 12.0f;
+	inline constexpr float FireRecovery = 1.5f;
+	inline constexpr float CancelRecovery = 0.3f;
+	inline constexpr float TrialAimDegrees = 12.0f;
+	inline constexpr float LongWarning = 15.0f;
+	inline constexpr int32 CallsPerWarning = 3;
+	inline constexpr float FirstDrawSeconds = 2.5f;
+	inline constexpr float OpeningStagger = 1.0f;
+	inline constexpr double ReselectDegrees = 0.65;
+
 	// --- The shot ----------------------------------------------------------
 
 	inline constexpr int32 MaxBounces = 2;
@@ -28,6 +41,15 @@ namespace LFTuning
 	inline constexpr float AimConeDegrees = 7.0f;
 	/** How fast the round is seen to fly once you let go, in cm/s. */
 	inline constexpr float BulletSpeed = 9000.0f;
+
+	// While looking at metal, let the hand occupy more of the surface than a lethal shot.
+	inline constexpr double AssistHandDegrees = 3.6;
+	inline constexpr double AssistWarningDegrees = 1.8;
+	inline constexpr double AssistBodyDegrees = 0.85;
+	/** Maximum correction when the reticle has just missed the edge of the metal. */
+	inline constexpr double AssistEdgeDegrees = 0.95;
+	/** Keep a verified line steady through small hand movements. */
+	inline constexpr double AssistHoldDegrees = 0.32;
 
 	// --- The men -----------------------------------------------------------
 
@@ -79,4 +101,11 @@ namespace LFTuning
 	inline constexpr float OperatorDeadlineSeconds = 7.0f;
 	/** Longest line the player may type. */
 	inline constexpr int32 PlayerLineMaxChars = 200;
+
+	// Grey-box presentation. The simulated result remains fixed on the firing tick.
+	inline constexpr float StraightTravelSeconds = 0.14f;
+	inline constexpr float TrickTravelSeconds = 0.34f;
+	inline constexpr float ShotAfterglowSeconds = 0.19f;
+	inline constexpr float RecoilSeconds = 0.25f;
+	inline constexpr float LowerToSpeakSeconds = 0.80f;
 }

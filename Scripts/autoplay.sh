@@ -1,8 +1,8 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys
-#   (keys presses the real keys: the runner adds -AutoPlayRealInput for it by itself)
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck
+#   keys and deck exercise the real input bindings.
 # Output lands in Saved/AutoPlay/<script>/ (PNG files and result.json).
 # It renders off screen, so no window appears. Set LF_VISIBLE=1 to watch it.
 #
@@ -32,6 +32,9 @@ trap 'stop_started; echo "AUTOPLAY FAILED: interrupted"; exit 1' INT TERM
 
 SCRIPT="${1:?usage: Scripts/autoplay.sh <script>}"
 shift
+if [ "$SCRIPT" = "deck" ]; then
+	set -- -LFDeck -AutoPlayRealInput "$@"
+fi
 OUT="$PROJ_DIR/Saved/AutoPlay/$SCRIPT"
 OFFSCREEN="-RenderOffScreen"
 if [ "${LF_VISIBLE:-0}" = "1" ]; then OFFSCREEN=""; fi

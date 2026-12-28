@@ -25,6 +25,29 @@ To build without playing:
 Scripts/build.sh
 ```
 
+## Combat playtest
+
+Run `Scripts/play.sh -LFDeck` to start on the ferry with the job taken, all four secrets known and five rounds. The rest of the night plays normally. Crossing the last door in this mode starts another rehearsal. Run `Scripts/play.sh` for the full walk into town.
+
+Press **P** or **Esc** and click a setting. Changes last for this session, including subsequent nights. Set the preset, ricochet assist and warning length before the fight. Stillness input and breath extension can also change during a fight.
+
+| Shortcut | Setting | Default |
+| - | - | - |
+| F6 | Trial or Classic timing and opening | Trial |
+| F7 | Hold or toggle Stillness | Hold |
+| F8 | Extend a breath to 12 seconds | Off |
+| F9 | Assist nearby ricochets in Trial | On |
+| F10 | Warning length in Trial, 9 or 15 seconds | 15 seconds |
+
+For comparisons at launch, add `-LFClassic`, `-LFNoAssist`, `-LFShortWarning`, `-LFOriginalOpening`, `-LFToggle` or `-LFExtended`. Classic restores the original unassisted fight with the six-second breath and simultaneous opening. The accessibility settings still apply. The improved HUD remains visible in both presets.
+
+Trial slows enemy clocks to 2%. Letting go or moving costs 0.3 seconds to recover. Firing costs 1.5 seconds. Calling or running out of breath costs 2.5 seconds. The original 7° cone for a call or a bend widens to 12°. After three successful calls on one warning, the remaining man steadies. A disarm leaves all three calls available. The bell and chain reflect, the lamp breaks and the winch trips once. Both warning props on a single shot count as one warning.
+
+### Two things to try on deck
+
+- As Teague draws, go still and look for the glint on the inner end of the winch by the gangway. Slide the reticle until the readout shows a disarm. If he stops drawing, move your aim again. The lost selection cannot spend a round.
+- Shoot the lamp. Watch for the white listening marks. Take another breath, aim at a man whose secret you know and compare the dashed bend with the call prompt. The solid line is the shot. A bend is always lethal. F spends the breath and keeps the round. If your target changes just as you press F or fire, check the new line and press again.
+
 ## Keys
 
 | Key | What it does |
@@ -40,10 +63,10 @@ On the deck, once the fight starts:
 
 | Key | What it does |
 | - | - |
-| Hold Right Mouse or Q | Stand still and hold your breath. The world crawls and you see where the round will go. You get six seconds. |
+| Hold Right Mouse or Q | Stand still and hold your breath. The world crawls and you see where the round will go. Trial gives you ten seconds. In toggle mode, tap once to enter and again to cancel. |
 | Left Mouse or Space | Fire along the line you see |
 | Hold Shift | Bend the round around cover, if you know the man's secret |
-| F | Call out a man who is rattled and whose secret you know. He may walk away. |
+| F | Call out a man who is rattled and whose secret you know. A call to a steady man uses the breath without changing his mind. |
 
 Everything in the fight can be done from the keyboard (Q and Space), so a trackpad is enough.
 
@@ -82,7 +105,7 @@ Runs the unit tests with no window and prints `TESTS OK: N passed, 0 failed`.
 Scripts/autoplay.sh night-talk
 ```
 
-Lets the game play a whole night by itself, off screen, and saves screenshots and a verdict in `Saved/AutoPlay/night-talk/`. There are three whole nights and two shorter scripts:
+Lets the game play a whole night by itself, off screen, and saves screenshots and a verdict in `Saved/AutoPlay/night-talk/`. The available checks include full nights and short rehearsals.
 
 | Script | The night it plays |
 | - | - |
@@ -90,22 +113,26 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `night-kill` | Kills Teague with a bent round, sees him forgotten, buys him back |
 | `night-bounce` | Skips the town, wins on bounces alone, lets the phone ring once, then answers and keeps the rounds |
 | `night-shot` | Stands in the open and is shot three times, then empties the gun: both ways the fight starts over |
-| `keys` | Presses the real keys and moves the real mouse: walking, looking, V, P and Escape, E, Enter, Space, Right Mouse, Q, Left Mouse, Shift and F |
+| `deck` | Starts a rehearsal, checks the assisted winch disarm in both cameras and fires via Space |
+| `smoke` | Checks startup |
+| `keys` | Checks settings F6–F10, then presses the real keys and moves the real mouse: walking, looking, V, P and Escape, E, Enter, Space, Right Mouse, Q, Left Mouse, Shift and F |
 
 These runs talk to a stand-in for the Operator (`Scripts/standin_operator.py`), so they cost nothing and repeat exactly. `LF_OPERATOR` picks another: `bad` (a stand-in that misbehaves; the default for `night-kill`), `fault/1` to `fault/6` (one chosen fault every time), `slow` (never answers in time), `none` (no key at all, written lines only) or `live` (the real one, with your key). The script stops with `AUTOPLAY FAILED` if the stand-in cannot start.
 
-A scripted run calls the game's code directly and presses no real keys. The one exception is `keys`, which hands real key and mouse events to the game to prove the bindings; leave the keyboard and mouse alone while it runs with `LF_VISIBLE=1`. It does not type on the phone.
+The `keys` and `deck` scripts inject key and mouse input. Leave the controls alone while running either with `LF_VISIBLE=1`. Other runs use scripted actions.
 
 ## The play log
 
 Every night you play is written to `Saved/PlayLog/<date-time>.jsonl`, one event per line: each breath, each shot and what it touched, each call, the whole phone conversation, and a summary of the night. It is there so two play-throughs can be compared. Scripted runs and test runs write theirs to `Saved/PlayLog/auto/`, out of the way.
+
+A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` includes the number of known listeners, and `breath_end` distinguishes a bend offered from a bend selected, a lost aim from an ordinary release and a manual release on a live lethal preview from expiry or movement. `shot` records the actual contacts and assistance. These facts can suggest what to ask the player. They cannot establish intent.
 
 ## Known limits
 
 - The people and the town are blocky placeholder figures made of engine shapes. There is no art.
 - There is no sound at all: no gunshots, no bell, no ringing phone. Everything is told on screen.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
-- Only the `keys` script presses real keys, and it stops in the fight. Typing on the phone is proven only by playing.
+- The input tests stop in the fight. Typing on the phone is proven only by playing.
 
 ## How it is put together
 

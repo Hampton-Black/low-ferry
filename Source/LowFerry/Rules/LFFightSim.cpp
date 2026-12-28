@@ -89,8 +89,9 @@ namespace LFFightSimPrivate
 	}
 }
 
-void FLFFightSim::Begin(FLFNightRecord& InRecord, int32 InSeed)
+void FLFFightSim::Begin(FLFNightRecord& InRecord, int32 InSeed, FLFCombatSettings InSettings)
 {
+	Combat = InSettings;
 	Record = &InRecord;
 	Seed = InSeed;
 	Random.Initialize(Seed);
@@ -101,10 +102,7 @@ void FLFFightSim::Begin(FLFNightRecord& InRecord, int32 InSeed)
 	Events.Reset();
 
 	PlayerState = FLFPlayerFightState();
-	PlayerState.BreathLeft = LFTuning::BreathSeconds;
-	PreviewPlan = FLFShotPlan();
-	AimedManIndex = -1;
-
+	PlayerState.BreathLeft = Combat.Breath();
 	ResetMen();
 	RebuildScene();
 }
@@ -146,9 +144,7 @@ void FLFFightSim::Tick(float RealDeltaSeconds, const FLFFightInput& Input)
 
 			ResetMen();
 			PlayerState = FLFPlayerFightState();
-			PlayerState.BreathLeft = LFTuning::BreathSeconds;
-			PreviewPlan = FLFShotPlan();
-			AimedManIndex = -1;
+			PlayerState.BreathLeft = Combat.Breath();
 			RebuildScene();
 
 			Emit(ELFFightEventType::Restarted).Count = Record->FightAttempts;
@@ -189,7 +185,7 @@ void FLFFightSim::Tick(float RealDeltaSeconds, const FLFFightInput& Input)
 
 float FLFFightSim::TimeScale() const
 {
-	return PlayerState.bStill ? LFTuning::StillTimeScale : 1.0f;
+	return PlayerState.bStill ? Combat.Scale() : 1.0f;
 }
 
 bool FLFFightSim::CanCall() const
@@ -215,23 +211,23 @@ bool FLFFightSim::IsAnyoneLeaving() const
 
 bool FLFFightSim::CanBend() const
 {
-	if (!CanCall())
-	{
-		return false;
-	}
+	return CanCall() && Curve.bValid;
+}
 
-	// With the bend key held the preview is already the bent line, or the lack of one.
-	if (PreviewPlan.bBent)
+void FLFFightSim::SetAccessibility(bool bToggle, bool bExtended)
+{
+	if (Combat.bToggle != bToggle)
 	{
-		return PreviewPlan.bValid;
+		Combat.bToggle = bToggle;
+		bToggleOn = bToggle && PlayerState.bStill;
 	}
-
-	// Otherwise the preview is the straight line, whose first point is the muzzle.
-	if (PreviewPlan.Points.Num() == 0)
+	if (Combat.bExtended != bExtended)
 	{
-		return false;
+		// Switching lengths preserves the fraction left. Cycling the setting cannot refill a breath.
+		const float Portion = PlayerState.BreathLeft / Combat.Breath();
+		Combat.bExtended = bExtended;
+		PlayerState.BreathLeft = Portion * Combat.Breath();
 	}
-	return LFShotSolver::SolveBend(CurrentScene, PreviewPlan.Points[0], AimedManIndex, Men[AimedManIndex].Chest()).bValid;
 }
 
 const TCHAR* FLFFightSim::ManWord(int32 Index) const
@@ -277,14 +273,30 @@ int32 FLFFightSim::Attempt() const
 
 void FLFFightSim::ResetMen()
 {
+	ResetAim();
+	bStillKeyDown = false;
+	CallsSinceWarning = 0;
 	for (int32 Index = 0; Index < LFManCount; ++Index)
 	{
 		FLFManSim Fresh;
 		Fresh.Who = LFManAt(Index);
 		Fresh.State = ELFManState::Hiding;
 		Fresh.Intent = ELFManIntent::None;
-		// The first hide of every try is the longest one: the same opening every time.
 		Fresh.TimeLeft = LFTuning::HideMaxSeconds;
+		if (Combat.bEarlyDraw)
+		{
+			// Offer a bank off the winch even to someone who goes still immediately.
+			if (Fresh.Who == ELFMan::Teague)
+			{
+				Fresh.State = ELFManState::Telegraphing;
+				Fresh.Intent = ELFManIntent::Shoot;
+				Fresh.TimeLeft = LFTuning::FirstDrawSeconds;
+			}
+			else
+			{
+				Fresh.TimeLeft -= (LFManCount - 1 - Index) * LFTuning::OpeningStagger;
+			}
+		}
 		Fresh.Cover = 0;
 		Fresh.Feet = LFDeck::Lane(Fresh.Who).Covers[0].Feet;
 		Fresh.MoveTo = Fresh.Feet;
@@ -318,11 +330,20 @@ void FLFFightSim::RebuildScene()
 	}
 }
 
+void FLFFightSim::ResetAim()
+{
+	Assist.Reset();
+	PreviewPlan = FLFShotPlan();
+	Curve = FLFShotPlan();
+	AimedManIndex = -1;
+	bAssisted = false;
+	bSelectionLost = false;
+	bToggleOn = false;
+	Trace = FLFBreathTrace();
+}
+
 void FLFFightSim::UpdateAim(const FLFFightInput& Input)
 {
-	AimedManIndex = -1;
-	PreviewPlan = FLFShotPlan();
-
 	if (Record == nullptr || !PlayerState.bStill)
 	{
 		return;
@@ -339,7 +360,7 @@ void FLFFightSim::UpdateAim(const FLFFightInput& Input)
 	FLFSceneHit Looked;
 	const FVector AimPoint = CurrentScene.Trace(Input.AimOrigin, FarEnd, Looked) ? Looked.Point : FarEnd;
 
-	const FLFShotPlan Straight = LFShotSolver::SolveStraight(CurrentScene, Input.Muzzle, AimPoint);
+	FLFShotPlan Straight = LFShotSolver::SolveStraight(CurrentScene, Input.Muzzle, AimPoint);
 
 	// Who a call or a bend would go to: the man nearest the aim, cover or not.
 	FVector Chests[LFManCount];
@@ -353,33 +374,81 @@ void FLFFightSim::UpdateAim(const FLFFightInput& Input)
 		Input.AimOrigin, AimDirection,
 		TConstArrayView<FVector>(Chests, LFManCount),
 		TConstArrayView<bool>(Eligible, LFManCount),
-		LFTuning::AimConeDegrees);
+		Combat.Cone());
 
 	// A bullet only bends to a man whose secret is known.
 	const bool bKnown = LFIsManIndex(AimedManIndex) && Record->bSecretKnown[AimedManIndex];
-	FLFShotPlan Bent;
-	Bent.bBent = true;
+	Curve = FLFShotPlan();
 	if (bKnown)
 	{
-		Bent = LFShotSolver::SolveBend(CurrentScene, Input.Muzzle, AimedManIndex, Men[AimedManIndex].Chest());
+		Curve = LFShotSolver::SolveBend(CurrentScene, Input.Muzzle, AimedManIndex, Men[AimedManIndex].Chest());
 	}
 
-	// A kill line only counts with a round to fire it: an empty gun has no fire to hold.
-	if (Record->LiveRounds() > 0 && (Straight.End == ELFShotEnd::Killed || (bKnown && Bent.bValid)))
+	// Clear the latch before finding the next candidate. Otherwise a free line
+	// could fire for one frame before the hand is acquired again.
+	if (bSelectionLost && FVector::DotProduct(LostDirection, AimDirection)
+		< FMath::Cos(FMath::DegreesToRadians(LFTuning::ReselectDegrees)))
 	{
-		PlayerState.bBreathHadKillLine = true;
+		bSelectionLost = false;
 	}
-
-	// Bend held at a known man: the curve, or no line at all if no curve is clear.
-	// Bend held at a stranger, or at nobody: the straight line.
-	if (Input.bBendHeld && bKnown)
+	const bool bBending = Input.bBendHeld && bKnown;
+	const bool bLive = Record->LiveRounds() > 0;
+	bool bNewAssist = false;
+	if (Combat.bAssist && bLive && !bBending && !bSelectionLost)
 	{
-		PreviewPlan = MoveTemp(Bent);
+		bNewAssist = Assist.TryAssist(CurrentScene, Input.AimOrigin, AimDirection, Input.Muzzle, Straight);
 	}
 	else
 	{
-		PreviewPlan = Straight;
+		Assist.Reset();
 	}
+
+	// Keep the old counter for comparisons, and record what was actually selected separately.
+	PlayerState.bBreathHadKillLine |= bLive && (Straight.End == ELFShotEnd::Killed || Curve.bValid);
+	Trace.bBendAvailable |= bLive && Curve.bValid;
+	Trace.bBendSelected |= bLive && bBending && Curve.bValid;
+
+	FLFShotPlan Next = bBending ? FLFShotPlan(Curve) : MoveTemp(Straight);
+	const bool bChanged = PreviewPlan.End != Next.End || PreviewPlan.Man != Next.Man;
+	const bool bWasHand = PreviewPlan.End == ELFShotEnd::Disarmed;
+	const bool bWasWarning = (PreviewPlan.bThroughLamp && !Record->bLampOut)
+		|| (PreviewPlan.bHitsWinch && !Record->bWinchTripped);
+	const bool bLostRoute = (bWasHand && bChanged)
+		|| (bAssisted && bChanged && Next.End == ELFShotEnd::Killed)
+		|| (bAssisted && PreviewPlan.Man >= 0 && Next.Man >= 0 && PreviewPlan.Man != Next.Man);
+	const bool bUnsafe = bWasWarning && PreviewPlan.End == ELFShotEnd::Nothing && Next.End == ELFShotEnd::Killed;
+	const bool bBendSwitched = PreviewPlan.bBent && Input.bBendHeld && PreviewPlan.Man != Next.Man;
+
+	// Keep a vanished hand or changed target from becoming an unintended kill. A fresh
+	// direction is required after a loss. No key is queued while the line is absent.
+	if (!Combat.bClassic && !bSelectionLost && PreviewPlan.bValid &&
+		((!bBending && (bLostRoute || bUnsafe)) || bBendSwitched))
+	{
+		bSelectionLost = true;
+		Trace.bLostSelection = true;
+		LostDirection = AimDirection;
+		Assist.Reset();
+	}
+	if (bSelectionLost)
+	{
+		PreviewPlan = FLFShotPlan();
+		bAssisted = false;
+		return;
+	}
+
+	PreviewPlan = MoveTemp(Next);
+	bAssisted = bNewAssist;
+	Trace.bHadAssistance |= bAssisted;
+	Trace.bAssisted = bAssisted;
+	Trace.bLive = bLive && PreviewPlan.bValid;
+	Trace.End = PreviewPlan.End;
+	Trace.Man = PreviewPlan.Man;
+	Trace.Surface = PreviewPlan.Touched.IsEmpty() ? ELFProp::None : PreviewPlan.Touched[0];
+}
+
+void FLFFightSim::Decline(ELFRefusal Why)
+{
+	if (!Combat.bClassic) Emit(ELFFightEventType::InputDeclined, AimedManIndex).Reason = Why;
 }
 
 void FLFFightSim::TickPlayer(float RealDeltaSeconds, const FLFFightInput& Input)
@@ -390,9 +459,17 @@ void FLFFightSim::TickPlayer(float RealDeltaSeconds, const FLFFightInput& Input)
 		PlayerState.RecoveryLeft = FMath::Max(PlayerState.RecoveryLeft - RealDeltaSeconds, 0.0f);
 	}
 
+	if (Combat.bToggle && Input.bStillHeld && !bStillKeyDown && !Input.bMoving)
+	{
+		bToggleOn = !bToggleOn;
+	}
+	bStillKeyDown = Input.bStillHeld;
+	const bool bRequested = Combat.bToggle ? bToggleOn : Input.bStillHeld;
+	if (Input.bMoving) bToggleOn = false;
+
 	if (PlayerState.bStill)
 	{
-		if (!Input.bStillHeld)
+		if (!bRequested)
 		{
 			EndStill(ELFStillEnd::LetGo);
 		}
@@ -401,29 +478,61 @@ void FLFFightSim::TickPlayer(float RealDeltaSeconds, const FLFFightInput& Input)
 			EndStill(ELFStillEnd::Moved);
 		}
 	}
-	else if (Input.bStillHeld && !Input.bMoving && PlayerState.RecoveryLeft <= 0.0f)
+	else if (bRequested && !Input.bMoving && PlayerState.RecoveryLeft <= 0.0f)
 	{
 		PlayerState.bStill = true;
-		PlayerState.BreathLeft = LFTuning::BreathSeconds;
+		PlayerState.BreathLeft = Combat.Breath();
 		PlayerState.bBreathHadKillLine = false;
-		Emit(ELFFightEventType::WentStill);
+		FLFFightEvent& Started = Emit(ELFFightEventType::WentStill);
+		for (const FLFManSim& Him : Men)
+		{
+			if (Him.State == ELFManState::Rattled && Record->bSecretKnown[LFIndex(Him.Who)])
+			{
+				++Started.Listeners;
+			}
+		}
 	}
 
 	if (!PlayerState.bStill)
 	{
-		// Not still: no line, no shot, no call.
+		if (Input.bCallPressed)
+		{
+			Decline(PlayerState.RecoveryLeft > 0.f ? ELFRefusal::Recovering : ELFRefusal::NotStill);
+		}
 		return;
 	}
 
+	// A click can arrive in the same input frame as a mouse move or Shift. Confirm
+	// the visible outcome, never an unseen replacement. Panning itself stays free.
+	const int32 ShownMan = AimedManIndex;
+	const bool bCheckTrigger = Input.bFirePressed && !Combat.bClassic;
+	const bool bWasLost = bSelectionLost;
+	const FLFShotPlan Shown = bCheckTrigger ? PreviewPlan : FLFShotPlan();
 	UpdateAim(Input);
 
 	if (Input.bFirePressed)
 	{
-		Fire(Input);
+		const bool bChanged = Shown.End != PreviewPlan.End || Shown.Man != PreviewPlan.Man
+			|| Shown.bBent != PreviewPlan.bBent || Shown.Touched != PreviewPlan.Touched;
+		if (bCheckTrigger && PreviewPlan.bValid && (bWasLost || ((Shown.bValid || Shown.bBent) && bChanged)))
+		{
+			Decline(ELFRefusal::ShotChanged);
+		}
+		else
+		{
+			Fire(Input);
+		}
 	}
 	else if (Input.bCallPressed)
 	{
-		Call(Input);
+		if (!Combat.bClassic && LFIsManIndex(ShownMan) && ShownMan != AimedManIndex)
+		{
+			Decline(ELFRefusal::ListenerChanged);
+		}
+		else
+		{
+			Call(Input);
+		}
 	}
 
 	if (PlayerState.bStill)
@@ -547,20 +656,7 @@ void FLFFightSim::TickMan(FLFManSim& Him, float GameDeltaSeconds, const FLFFight
 		Him.RattledLeft -= GameDeltaSeconds;
 		if (Him.RattledLeft <= 0.0f)
 		{
-			Him.RattledLeft = 0.0f;
-			Him.ShotsFromCover = 0;
-			Emit(ELFFightEventType::ManSteadied, Index);
-
-			if (Him.bMoving)
-			{
-				// Still on his way back: he finishes the run, then hides as any runner does.
-				Him.State = ELFManState::Running;
-				Him.Intent = ELFManIntent::None;
-			}
-			else
-			{
-				LFFightSimPrivate::GoToGround(Him, Random);
-			}
+			Steady(Him);
 		}
 		break;
 
@@ -586,6 +682,22 @@ void FLFFightSim::TickMan(FLFManSim& Him, float GameDeltaSeconds, const FLFFight
 	}
 }
 
+void FLFFightSim::Steady(FLFManSim& Him)
+{
+	Him.RattledLeft = 0.0f;
+	Him.ShotsFromCover = 0;
+	Emit(ELFFightEventType::ManSteadied, LFIndex(Him.Who));
+	if (Him.bMoving)
+	{
+		Him.State = ELFManState::Running;
+		Him.Intent = ELFManIntent::None;
+	}
+	else
+	{
+		LFFightSimPrivate::GoToGround(Him, Random);
+	}
+}
+
 void FLFFightSim::Fire(const FLFFightInput& Input)
 {
 	if (Record == nullptr || !PlayerState.bStill)
@@ -596,14 +708,14 @@ void FLFFightSim::Fire(const FLFFightInput& Input)
 	// No line (a bend that cannot be made) or nothing in the gun: a click, and the breath goes on.
 	if (!PreviewPlan.bValid || Record->LiveRounds() <= 0)
 	{
-		Emit(ELFFightEventType::DryFire);
+		Emit(ELFFightEventType::DryFire).bFlag = bSelectionLost;
 		return;
 	}
 
 	const int32 Chamber = Record->FireRound();
 	if (Chamber < 0)
 	{
-		Emit(ELFFightEventType::DryFire);
+		Emit(ELFFightEventType::DryFire).bFlag = bSelectionLost;
 		return;
 	}
 
@@ -623,6 +735,7 @@ void FLFFightSim::Fire(const FLFFightInput& Input)
 
 	{
 		FLFFightEvent& Fired = Emit(ELFFightEventType::Fired, Plan.Man);
+		Fired.Trace = Trace;
 		Fired.Plan = Plan;
 		Fired.Shot = Shot;
 		Fired.From = Input.Muzzle;
@@ -672,7 +785,7 @@ void FLFFightSim::Call(const FLFFightInput& Input)
 {
 	if (!CanCall())
 	{
-		// Nobody in the aim, or a stranger: there is nothing to call out.
+		Decline(LFIsManIndex(AimedManIndex) ? ELFRefusal::Unknown : ELFRefusal::NoMan);
 		return;
 	}
 
@@ -691,6 +804,16 @@ void FLFFightSim::Call(const FLFFightInput& Input)
 	if (bBackedDown)
 	{
 		Emit(ELFFightEventType::ManBackedDown, Heard);
+		// The longer window is for finding a listener. A fourth surrender still takes
+		// a second warning. A disarm costs no call, so the one-round trick remains legal.
+		++CallsSinceWarning;
+		if (!Combat.bClassic && CallsSinceWarning >= LFTuning::CallsPerWarning)
+		{
+			for (FLFManSim& Remaining : Men)
+			{
+				if (Remaining.State == ELFManState::Rattled) Steady(Remaining);
+			}
+		}
 	}
 
 	// Calling out is breathing out.
@@ -700,6 +823,7 @@ void FLFFightSim::Call(const FLFFightInput& Input)
 
 void FLFFightSim::RattleAll()
 {
+	CallsSinceWarning = 0;
 	for (int32 Index = 0; Index < LFManCount; ++Index)
 	{
 		Rattle(Men[Index]);
@@ -714,7 +838,7 @@ void FLFFightSim::Rattle(FLFManSim& Him)
 	}
 
 	// A second warning resets the clock. It does not add to it, and it does not send him back again.
-	Him.RattledLeft = LFTuning::RattledSeconds;
+	Him.RattledLeft = Combat.Rattled();
 	if (Him.State == ELFManState::Rattled)
 	{
 		return;
@@ -752,9 +876,14 @@ void FLFFightSim::EndStill(ELFStillEnd Why)
 	}
 
 	PlayerState.bStill = false;
-	PlayerState.BreathLeft = LFTuning::BreathSeconds;
-	// Every way out costs the same wait. "Costs nothing" only ever meant no round.
-	PlayerState.RecoveryLeft = LFTuning::BreathRecoverySeconds;
+	PlayerState.BreathLeft = Combat.Breath();
+	PlayerState.RecoveryDuration = LFTuning::BreathRecoverySeconds;
+	if (!Combat.bClassic)
+	{
+		if (Why == ELFStillEnd::Fired) PlayerState.RecoveryDuration = LFTuning::FireRecovery;
+		if (Why == ELFStillEnd::Moved || Why == ELFStillEnd::LetGo) PlayerState.RecoveryDuration = LFTuning::CancelRecovery;
+	}
+	PlayerState.RecoveryLeft = PlayerState.RecoveryDuration;
 
 	// A breath that ended with no round fired and no call made is one the player held.
 	const bool bHeld = Why == ELFStillEnd::LetGo || Why == ELFStillEnd::Moved || Why == ELFStillEnd::OutOfBreath;
@@ -767,8 +896,9 @@ void FLFFightSim::EndStill(ELFStillEnd Why)
 	Left.StillEnd = Why;
 	Left.bFlag = PlayerState.bBreathHadKillLine;
 
-	AimedManIndex = -1;
-	PreviewPlan = FLFShotPlan();
+	Left.Trace = Trace;
+	Left.Trace.bLive &= !bSelectionLost;
+	ResetAim();
 }
 
 void FLFFightSim::CheckEnd()

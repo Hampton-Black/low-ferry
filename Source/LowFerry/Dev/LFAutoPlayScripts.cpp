@@ -34,9 +34,9 @@
  * and the town do not. So every step fetches them fresh, and the only things kept between
  * frames are plain numbers in a small state block of the step's own.
  *
- * The nights call the game's own functions (the same ones the keys call). Only the "keys"
- * script presses keys: it hands raw key and mouse events to the player controller, as the
- * engine does for a person, and needs the game started with -AutoPlayRealInput.
+ * The nights call the game's own functions (the same ones the keys call). The "keys" and "deck"
+ * scripts hand raw key and mouse events to the player controller, as the
+ * engine does for a person, and need the game started with -AutoPlayRealInput.
  */
 namespace LFAutoPlayScriptsPrivate
 {
@@ -2251,6 +2251,18 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(CallMan(ELFMan::Marrow));
 		Out.Add(Do(TEXT("check marrow backed down"), [](ULFAutoPlaySubsystem& Auto) { CheckFate(Auto, ELFMan::Marrow, ELFManFate::BackedDown); }));
 
+		Out.Add(Do(TEXT("a fourth surrender needs a fresh warning"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			if (const ALFFightDirector* Fight = Director(Auto))
+			{
+				const FLFFightSim& Sim = Fight->GetSim();
+				if (!Sim.Settings().bClassic)
+				{
+					Auto.Check(Sim.Man(ELFMan::Reese).State != ELFManState::Rattled,
+						TEXT("Reese would still listen on the first warning"));
+				}
+			}
+		}));
 		Out.Add(ShootWinch(TEXT("winch_line")));
 		Out.Add(Do(TEXT("check the winch shot"), [](ULFAutoPlaySubsystem& Auto)
 		{
@@ -3015,16 +3027,16 @@ namespace LFAutoPlayScriptsPrivate
 			const double Held = Now - State->StillAt;
 			if (Sim.Player().bStill)
 			{
-				if (Held > LFTuning::BreathSeconds + 3.0)
+				if (Held > Sim.Settings().Breath() + 3.0)
 				{
 					Fight->ScriptHold(false, false);
-					Auto.Fail(FString::Printf(TEXT("the breath is still held after %.1f s; it should run out after %.0f"), Held, LFTuning::BreathSeconds));
+					Auto.Fail(FString::Printf(TEXT("the breath is still held after %.1f s; it should run out after %.0f"), Held, Sim.Settings().Breath()));
 					return true;
 				}
 				return false;
 			}
 			Fight->ScriptHold(false, false);
-			Auto.Check(Held > LFTuning::BreathSeconds - 1.0, FString::Printf(TEXT("the breath ended after %.1f s with the key still held; it should last %.0f"), Held, LFTuning::BreathSeconds));
+			Auto.Check(Held > Sim.Settings().Breath() - 1.0, FString::Printf(TEXT("the breath ended after %.1f s with the key still held; it should last %.0f"), Held, Sim.Settings().Breath()));
 			CheckEqual(Auto, Record.BreathsHeld, State->HeldBefore + 1, TEXT("breaths held without firing"));
 			Auto.Check(Sim.Player().RecoveryLeft > 0.0f, TEXT("a breath that ran out left no wait before the next one"));
 			return true;
@@ -3864,6 +3876,23 @@ namespace LFAutoPlayScriptsPrivate
 		Tap(Out, EKeys::P, TEXT("P"));
 		Out.Add(ExpectOfKey(TEXT("the P key opens the pause card"), [](ULFAutoPlaySubsystem& Auto) { return CardIsOpen(Auto); }));
 		Snap(Out, TEXT("keys_pause_card"));
+		for (const FKey& Key : { EKeys::F6, EKeys::F7, EKeys::F8, EKeys::F9, EKeys::F10 })
+		{
+			const auto Active = [Key](ULFAutoPlaySubsystem& Auto)
+			{
+				const FLFHudModel& Screen = PC(Auto)->Hud();
+				if (Key == EKeys::F6) return Screen.bClassic;
+				if (Key == EKeys::F7) return Screen.bToggle;
+				if (Key == EKeys::F8) return Screen.bExtended;
+				if (Key == EKeys::F9) return !Screen.bAssist;
+				return !Screen.bLongWarning;
+			};
+			Tap(Out, Key, Key.ToString());
+			Out.Add(ExpectOfKey(TEXT("pause setting changes on ") + Key.ToString(), Active));
+			Tap(Out, Key, Key.ToString());
+			Out.Add(ExpectOfKey(TEXT("pause setting restores on ") + Key.ToString(),
+				[Active](ULFAutoPlaySubsystem& Auto) { return !Active(Auto); }));
+		}
 		Tap(Out, EKeys::Escape, TEXT("Escape"));
 		Out.Add(ExpectOfKey(TEXT("the Escape key closes the pause card"),
 			[](ULFAutoPlaySubsystem& Auto) { return !CardIsOpen(Auto); },
@@ -3954,10 +3983,50 @@ namespace LFAutoPlayScriptsPrivate
 		}));
 		Snap(Out, TEXT("keys_done"));
 	}
+
+	/** Quick rehearsal using the playable pawn, actual inputs and both camera positions. */
+	void BuildDeck(FSteps& Out)
+	{
+		Out.Add(Expect(TEXT("deck rehearsal needs -LFDeck and -AutoPlayRealInput"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return KeysFightIsLive(Auto) && !PC(Auto)->IsFading();
+		}, 12.0));
+		const FPointSource AtWinch = [](ULFAutoPlaySubsystem&)
+		{
+			return LFDeck::PropCentre(ELFProp::Winch) + FVector(0.0, 127.0, 0.0);
+		};
+		for (const bool bFirst : { false, true })
+		{
+			if (bFirst) Tap(Out, EKeys::V, TEXT("V"));
+			Out.Add(GoStillWithKey(EKeys::Q, TEXT("Q"), AtWinch));
+			Out.Add(Expect(TEXT("a loose bank selects Teague's hand"), [](ULFAutoPlaySubsystem& Auto)
+			{
+				if (!KeysFightIsLive(Auto)) return false;
+				const FLFHudModel& Screen = PC(Auto)->Hud();
+				return Screen.bAssistedShot && Screen.bDisarm && Screen.bWarning && !Screen.bLethal;
+			}));
+			Snap(Out, bFirst ? TEXT("bank_first") : TEXT("bank_shoulder"));
+			if (!bFirst) LetGoOfStill(Out, EKeys::Q, TEXT("Q"));
+		}
+		Out.Add(FireWithKey(EKeys::SpaceBar, TEXT("Space"), AtWinch));
+		Out.Add(ReleaseKey(EKeys::Q, TEXT("Q")));
+		Out.Add(Do(TEXT("winch disarm and one cartridge"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Record = Rec(Auto);
+			Auto.Check(Record.bWinchTripped && Record.LiveRounds() == 4 && Record.MenDead() == 0, TEXT("winch route changed"));
+			CheckFate(Auto, ELFMan::Teague, ELFManFate::Disarmed);
+		}));
+		Snap(Out, TEXT("listening"));
+	}
 }
 
 bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 {
+	if (ScriptName == TEXT("deck"))
+	{
+		LFAutoPlayScriptsPrivate::BuildDeck(Out);
+		return true;
+	}
 	if (ScriptName == TEXT("smoke"))
 	{
 		LFAutoPlayScriptsPrivate::BuildSmoke(Out);

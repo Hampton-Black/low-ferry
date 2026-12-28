@@ -65,6 +65,8 @@ public:
 
 	/** Shows or hides the revolver in his hand. */
 	void SetGunDrawn(bool bDrawn);
+	/** Drives the visible revolver only. The control rotation and rules muzzle stay fixed. */
+	void SetGunPose(float Recoil, float Lower);
 
 	/** Puts him somewhere at once, facing Yaw, standing still. Used for the fight's start, the laundromat and scripted runs. */
 	void PlaceAt(const FVector& Feet, double YawDegrees);

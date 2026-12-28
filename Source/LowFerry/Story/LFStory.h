@@ -4,6 +4,8 @@
 #include "Rules/LFNightRecord.h"
 #include "Rules/LFTypes.h"
 
+struct FLFShotPlan;
+
 /** One line shown on screen. An empty Speaker means narration: something you see, not something said. */
 struct FLFSpeech
 {
@@ -138,6 +140,11 @@ namespace LFStory
 
 	/** A fixed on-screen line. None of them names anybody. */
 	FString ScreenLine(ELFScreenLine Line);
+
+	/** Name each contact in order. The shoulder view can aim at a different man than the one the shot hits. */
+	FString ShotReadout(const FLFNightRecord& Record, const FLFShotPlan& Plan, bool bAssisted, bool bLost);
+	/** Only offer warnings that still work. */
+	FString WarningHint(const FLFNightRecord& Record);
 
 	// --- Lines and prompts that name a man ---------------------------------
 	//

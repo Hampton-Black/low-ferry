@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
+#include "Rules/LFCombatSettings.h"
 #include "LFSessionSubsystem.generated.h"
 
 struct FLFNightRecord;
@@ -37,6 +38,9 @@ public:
 	/** The camera the player chose with V. Kept here so the next night opens the same way. */
 	bool PrefersFirstPerson() const { return bPrefersFirstPerson; }
 	void SetPrefersFirstPerson(bool bFirstPerson) { bPrefersFirstPerson = bFirstPerson; }
+
+	/** Session preferences survive the last door. Each fight takes its own snapshot. */
+	FLFCombatSettings Combat;
 
 	// --- The play log ---------------------------------------------------------
 	//

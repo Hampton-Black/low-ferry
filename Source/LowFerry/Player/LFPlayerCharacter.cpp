@@ -284,8 +284,20 @@ FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
 	return Out;
 }
 
+void ALFPlayerCharacter::SetGunPose(float Recoil, float Lower)
+{
+	if (GunPart)
+	{
+		// Rotate about the grip so the muzzle lifts as his wrist takes the kick.
+		const FRotator Pivot(32.0 * Recoil - 45.0 * Lower, 0.0, 0.0);
+		const FVector Grip(17.0 - 6.0 * Recoil, 26.0, 30.0 + 5.0 * Recoil - 8.0 * Lower);
+		GunPart->SetRelativeLocationAndRotation(Grip + Pivot.Vector() * 17.0, Pivot);
+	}
+}
+
 void ALFPlayerCharacter::SetGunDrawn(bool bDrawn)
 {
+	SetGunPose(0.0f, 0.0f);
 	if (GunPart)
 	{
 		GunPart->SetVisibility(bDrawn);

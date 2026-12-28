@@ -69,6 +69,8 @@ namespace LFHudPrivate
 	const FLinearColor Accent = Srgb(0xD9, 0xA4, 0x41);
 	const FLinearColor PanelBlack = Srgb(0x09, 0x08, 0x07, 0.72f);
 	const FLinearColor MutedRed = Srgb(0xB5, 0x48, 0x3A);
+	const FLinearColor LethalInk = Srgb(0xFF, 0x98, 0x88);
+	const FLinearColor DisarmInk = Srgb(0xAB, 0xDE, 0xFF);
 	const FLinearColor Soot = Srgb(0x0B, 0x0A, 0x09);
 	/** Text for something you can't do right now. */
 	const FLinearColor DimInk = Srgb(0xE9, 0xE2, 0xD0, 0.38f);
@@ -391,7 +393,7 @@ namespace LFHudPrivate
 
 			if (Model->bStill)
 			{
-				Pen.Box(LayerId, &White, FVector2f::ZeroVector, Size, StillWash);
+				Pen.Box(LayerId, &White, FVector2f::ZeroVector, Size, Faded(StillWash, FMath::Clamp(Model->Breath01 * 4.0f, 0.0f, 1.0f)));
 			}
 
 			const float Hurt = FMath::Clamp(Model->HurtAlpha, 0.0f, 1.0f);
@@ -481,6 +483,16 @@ namespace LFHudPrivate
 				const FVector2f PlatePad(8.0f, 3.0f);
 				TArray<FVector2f> PlacedAt;
 				TArray<FVector2f> PlacedSize;
+				// Reserve the reticle and the readout before placing any nameplates.
+				PlacedAt.Add(Centre - FVector2f(28.f, 28.f));
+				PlacedSize.Add(FVector2f(56.f, 56.f));
+				const FString& Readout = M.bStill ? M.ShotReadout : M.NextBreath;
+				if (!Readout.IsEmpty() || M.Recovery01 > 0.0f || M.bStill)
+				{
+					const float Half = FMath::Max(104.0f, Pen.Measure(Readout, WordFont).X * 0.5f + 16.f);
+					PlacedAt.Add(FVector2f(Centre.X - Half, Size.Y * 0.68f - 6.f));
+					PlacedSize.Add(FVector2f(Half * 2.f, 55.f));
+				}
 				for (const FLFHudManWord& Word : M.ManWords)
 				{
 					if (!Word.bShown || Word.Text.IsEmpty())
@@ -513,10 +525,23 @@ namespace LFHudPrivate
 							break;
 						}
 					}
+					if (PlateAt.Y < 0.0f) continue;
 					PlacedAt.Add(PlateAt);
 					PlacedSize.Add(PlateSize);
-					Pen.Box(UnderLayer, &White, PlateAt, PlateSize, Faded(Soot, 0.62f));
-					Pen.Words(OverLayer, Word.Text, WordFont, PlateAt + PlatePad, TextSize, Word.bRattled ? Accent : OffWhite);
+					Pen.Box(UnderLayer, &White, PlateAt, PlateSize, Faded(Soot, Word.bAimed ? 0.92f : 0.72f));
+					if (Word.bAimed)
+					{
+						Pen.Box(OverLayer, &White, PlateAt, FVector2f(3.0f, PlateSize.Y), Accent);
+					}
+					if (Word.bListening)
+					{
+						// The line runs on the man's clock. It barely moves during a breath.
+						const float Pulse = 0.78f + 0.22f * FMath::Sin(static_cast<float>(FPlatformTime::Seconds() * 5.0));
+						Pen.Box(OverLayer, &White, PlateAt + FVector2f(0.0f, PlateSize.Y - 2.0f),
+							FVector2f(PlateSize.X * Word.Listening01, 2.0f), Faded(ColdWhite, Pulse));
+					}
+					const FLinearColor Ink = Word.bListening ? ColdWhite : (Word.bAimed || Word.bRattled) ? Accent : OffWhite;
+					Pen.Words(OverLayer, Word.Text, WordFont, PlateAt + PlatePad, TextSize, Ink);
 				}
 			}
 
@@ -525,7 +550,7 @@ namespace LFHudPrivate
 				if (M.bLineValid)
 				{
 					// Four ticks and a dot. Warm while a bend is held and has a line.
-					const FLinearColor Ink = M.bBending ? Accent : OffWhite;
+					const FLinearColor Ink = M.bBending || M.bAssistedShot ? Accent : OffWhite;
 					for (int32 Index = 0; Index < 4; ++Index)
 					{
 						const float Angle = UE_HALF_PI * static_cast<float>(Index);
@@ -549,7 +574,7 @@ namespace LFHudPrivate
 			}
 
 			// The breath: a bar that closes toward its middle as the breath runs out.
-			const float BarY = Centre.Y + 46.0f;
+			const float BarY = Size.Y * 0.68f;
 			if (M.bStill)
 			{
 				const float FullWidth = 200.0f;
@@ -568,6 +593,19 @@ namespace LFHudPrivate
 				const float Width = 140.0f * FMath::Clamp(M.Recovery01, 0.0f, 1.0f);
 				Pen.Box(UnderLayer, &White, FVector2f(Centre.X - Width * 0.5f - 1.0f, BarY + 1.0f), FVector2f(Width + 2.0f, 4.0f), Faded(Soot, 0.35f));
 				Pen.Box(OverLayer, &White, FVector2f(Centre.X - Width * 0.5f, BarY + 2.0f), FVector2f(Width, 2.0f), Faded(OffWhite, 0.6f));
+			}
+
+			// Keep the result close to the aim. During recovery it gives way to the opening to speak.
+			const FString& Cue = M.bStill ? M.ShotReadout : M.NextBreath;
+			if (!M.bCardOpen && !Cue.IsEmpty())
+			{
+				const FVector2f Extent = Pen.Measure(Cue, WordFont);
+				const FVector2f At(Centre.X - Extent.X * 0.5f, BarY + 18.0f);
+				const FVector2f Pad(12.0f, 5.0f);
+				const FLinearColor Ink = M.bLethal ? LethalInk : M.bDisarm ? DisarmInk
+					: (M.bWarning || !M.bStill) ? Accent : OffWhite;
+				Pen.Box(UnderLayer, &White, At - Pad, Extent + Pad * 2.0f, Faded(Soot, 0.82f));
+				Pen.Words(OverLayer, Cue, WordFont, At, Extent, Ink);
 			}
 
 			// Hits: one pip for each the player can take, filled as they land, with the count beside
@@ -990,6 +1028,93 @@ namespace LFHudPrivate
 			];
 	}
 
+	/** Settings can be changed with a click or the labelled key. Keep the live values in one place. */
+	TSharedRef<SWidget> MakePauseHelp(TSharedPtr<FLFHudModel> M)
+	{
+		const FHudStyle& St = HudStyle();
+		TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox)
+			.Visibility_Lambda([M]() { return M->bPauseHelp ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(0.0f, 0.0f, 0.0f, 14.0f)
+			[
+				SNew(STextBlock)
+				.Font(St.Hint)
+				.ColorAndOpacity(OffWhite)
+				.LineHeightPercentage(1.3f)
+				.AutoWrapText(true)
+				.Text(FText::FromString(TEXT("Stand still. Q or Right Mouse to slow time. Move to cancel.\nLeft Mouse or Space to fire. Aim at metal to bank a shot.\nHold Shift to bend toward a man whose secret you know.\nShoot the lamp or winch, then call out with F while still.")))
+			];
+		static const TCHAR* const Labels[] = { TEXT("Combat"), TEXT("Stillness"), TEXT("Breath"), TEXT("Ricochet assist"), TEXT("Warning window") };
+		for (int32 Key = 6; Key <= 10; ++Key)
+		{
+			Rows->AddSlot().AutoHeight()
+			[
+				SNew(SButton)
+				.ButtonStyle(&St.Row)
+				.ContentPadding(FMargin(10.0f, 6.0f))
+				.HAlign(HAlign_Fill)
+				.IsFocusable(false)
+				.IsEnabled_Lambda([M, Key]()
+				{
+					return Key == 7 || Key == 8 || (!M->bInFight && (Key == 6 || !M->bClassic));
+				})
+				.OnClicked_Lambda([M, Key]()
+				{
+					if (M->bPauseHelp && M->OnCombatSetting) M->OnCombatSetting(Key);
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(62.0f)
+						[
+							SNew(STextBlock).Font(St.Key).ColorAndOpacity(Accent)
+							.Text(FText::FromString(FString::Printf(TEXT("F%d"), Key)))
+						]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f)
+					[
+						SNew(STextBlock).Font(St.Action).ColorAndOpacity(OffWhite)
+						.Text(FText::FromString(Labels[Key - 6]))
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(STextBlock).Font(St.Speaker).ColorAndOpacity(Accent)
+						.Text_Lambda([M, Key]()
+						{
+							switch (Key)
+							{
+							case 6: return FText::FromString(M->bClassic ? TEXT("Classic") : TEXT("Trial"));
+							case 7: return FText::FromString(M->bToggle ? TEXT("Toggle") : TEXT("Hold"));
+							case 8:
+							{
+								const float Seconds = M->bExtended ? LFTuning::ExtendedBreath : M->bClassic ? LFTuning::BreathSeconds : LFTuning::TrialBreath;
+								return FText::FromString(FString::Printf(TEXT("%.0f s"), Seconds));
+							}
+							case 9: return FText::FromString(M->bAssist ? TEXT("On") : TEXT("Off"));
+							default: return FText::FromString(FString::Printf(TEXT("%.0f s"), M->bLongWarning ? LFTuning::LongWarning : LFTuning::RattledSeconds));
+							}
+						})
+					]
+				]
+			];
+		}
+		Rows->AddSlot().AutoHeight().Padding(0.0f, 12.0f, 0.0f, 12.0f)
+		[
+			SNew(STextBlock).Font(St.Legend).ColorAndOpacity(Faded(OffWhite, 0.82f))
+			.Text_Lambda([M]()
+			{
+				if (M->bInFight) return FText::FromString(TEXT("Only Stillness and breath can change during a fight."));
+				if (M->bClassic) return FText::FromString(TEXT("Choose Trial to adjust ricochets and warning time."));
+				return FText::FromString(TEXT("Click a setting or press its key to change it."));
+			})
+		];
+		Rows->AddSlot().AutoHeight()[MakeRule(Faded(Accent, 0.6f))];
+		return Rows;
+	}
+
 	/** Centre: a title, some lines, and numbered choices that can also be clicked. The view behind it is dimmed. */
 	TSharedRef<SWidget> MakeCard(TSharedPtr<FLFHudModel> M)
 	{
@@ -1068,6 +1193,11 @@ namespace LFHudPrivate
 						]
 						+ SVerticalBox::Slot()
 						.AutoHeight()
+						[
+							MakePauseHelp(M)
+						]
+						+ SVerticalBox::Slot()
+						.AutoHeight()
 						.Padding(0.0f, 0.0f, 0.0f, 18.0f)
 						[
 							SNew(STextBlock)
@@ -1101,11 +1231,18 @@ namespace LFHudPrivate
 	TSharedRef<SWidget> MakeFightActions(TSharedPtr<FLFHudModel> M)
 	{
 		const FSlateBrush* White = &HudStyle().White;
+		const TAttribute<FSlateColor> FireInk = TAttribute<FSlateColor>::CreateLambda([M]() -> FSlateColor { return M->bLineValid ? OffWhite : DimInk; });
+		const TAttribute<FText> BendWords = TAttribute<FText>::CreateLambda([M]()
+		{
+			if (M->AimedName.IsEmpty() || !M->bHasRound) return FText::FromString(TEXT("bend"));
+			if (!M->bCanBend) return FText::FromString(TEXT("bend blocked"));
+			return FText::FromString(FString::Printf(TEXT("%s %s"), M->bBending ? TEXT("bending to") : TEXT("hold to bend to"), *M->AimedName));
+		});
 		const TAttribute<FSlateColor> BendInk = TAttribute<FSlateColor>::CreateLambda([M]() -> FSlateColor { return M->bCanBend ? Accent : DimInk; });
 		const TAttribute<FSlateColor> CallInk = TAttribute<FSlateColor>::CreateLambda([M]() -> FSlateColor { return M->bCanCall ? Accent : DimInk; });
 		const TAttribute<FText> CallWords = TAttribute<FText>::CreateLambda([M]()
 		{
-			return FText::FromString(M->AimedName.IsEmpty() ? FString(TEXT("call out")) : FString::Printf(TEXT("call out %s"), *M->AimedName));
+			return FText::FromString(M->bCanCall ? FString::Printf(TEXT("Call out %s"), *M->AimedName) : FString(TEXT("call out")));
 		});
 
 		return SNew(SBorder)
@@ -1119,7 +1256,7 @@ namespace LFHudPrivate
 				.AutoWidth()
 				.VAlign(VAlign_Center)
 				[
-					MakeKey(TEXT("Left Mouse"), OffWhite)
+					MakeKey(TEXT("Left Mouse"), FireInk)
 				]
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
@@ -1132,14 +1269,14 @@ namespace LFHudPrivate
 				.AutoWidth()
 				.VAlign(VAlign_Center)
 				[
-					MakeKey(TEXT("Space"), OffWhite)
+					MakeKey(TEXT("Space"), FireInk)
 				]
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
 				.VAlign(VAlign_Center)
 				.Padding(8.0f, 0.0f, 0.0f, 0.0f)
 				[
-					MakeVerb(FText::FromString(TEXT("fire")), OffWhite)
+					MakeVerb(FText::FromString(TEXT("fire")), FireInk)
 				]
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
@@ -1153,7 +1290,7 @@ namespace LFHudPrivate
 				.VAlign(VAlign_Center)
 				.Padding(8.0f, 0.0f, 0.0f, 0.0f)
 				[
-					MakeVerb(FText::FromString(TEXT("bend")), BendInk)
+					MakeVerb(BendWords, BendInk)
 				]
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
@@ -1179,7 +1316,7 @@ namespace LFHudPrivate
 					.Font(HudStyle().Hint)
 					.ColorAndOpacity(Faded(OffWhite, 0.7f))
 					.Visibility_Lambda([M]() { return (M->CallHint.IsEmpty() || M->bCanCall) ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
-					.Text_Lambda([M]() { return FText::FromString(FString::Printf(TEXT("(%s)"), *M->CallHint)); })
+					.Text_Lambda([M]() { return FText::FromString(M->AimedName.IsEmpty() ? M->CallHint : FString(TEXT("steady · costs a breath"))); })
 				]
 			];
 	}
@@ -1569,7 +1706,7 @@ void SLFHud::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Bottom)
-		.Padding(0.0f, 0.0f, 0.0f, 178.0f)
+		.Padding(0.0f, 0.0f, 0.0f, 112.0f)
 		[
 			Hud::MakeFightActions(M)
 		]

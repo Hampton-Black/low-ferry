@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "Math/RandomStream.h"
 #include "Rules/LFDeckLayout.h"
+#include "Rules/LFCombatSettings.h"
+#include "Rules/LFAimAssist.h"
 #include "Rules/LFNightRecord.h"
 #include "Rules/LFShotScene.h"
 #include "Rules/LFShotSolver.h"
@@ -88,6 +90,7 @@ struct FLFPlayerFightState
 	float BreathLeft = 0.0f;
 	/** Real seconds before the player can go still again. 0 when ready. */
 	float RecoveryLeft = 0.0f;
+	float RecoveryDuration = LFTuning::BreathRecoverySeconds;
 	/** True if, at any point in the current breath, there was a live round and the straight or bent line would have killed a man. */
 	bool bBreathHadKillLine = false;
 };
@@ -114,6 +117,25 @@ struct FLFFightInput
 	bool bCallPressed = false;
 };
 
+/** Facts observed in a single breath. A manual release can merit a question, never an inference of intent. */
+struct FLFBreathTrace
+{
+	bool bBendAvailable = false;
+	bool bBendSelected = false;
+	bool bLostSelection = false;
+	bool bAssisted = false;
+	bool bHadAssistance = false;
+	bool bLive = false;
+	ELFProp Surface = ELFProp::None;
+	ELFShotEnd End = ELFShotEnd::Nothing;
+	int32 Man = -1;
+};
+
+enum class ELFRefusal : uint8
+{
+	NotStill, Recovering, NoMan, Unknown, ListenerChanged, ShotChanged
+};
+
 enum class ELFFightEventType : uint8
 {
 	/** The player went still. */
@@ -127,6 +149,8 @@ enum class ELFFightEventType : uint8
 	Fired,
 	/** The fire key was pressed while still, but there is no live round or no valid line. */
 	DryFire,
+	/** A press was declined before any round or breath was spent. */
+	InputDeclined,
 	/** The player called a secret. Man is who heard it. bFlag is true if he backed down. */
 	Called,
 	/** Man lost his nerve. */
@@ -182,6 +206,10 @@ struct FLFFightEvent
 	FVector To = FVector::ZeroVector;
 	FLFShotPlan Plan;
 	FLFShotRecord Shot;
+	FLFBreathTrace Trace;
+	ELFRefusal Reason = ELFRefusal::NotStill;
+	/** Number of known opponents who will listen when a breath begins. */
+	int32 Listeners = 0;
 };
 
 /**
@@ -192,7 +220,7 @@ struct FLFFightEvent
  * The game calls Tick once a frame with real seconds and the player's input, draws what the
  * getters report, and plays back the events.
  *
- * Time: while the player is still the men's clocks run at LFTuning::StillTimeScale.
+ * Time: while the player is still the men's clocks run at Settings().Scale().
  * The breath, the recovery and the restart beat always run in real seconds.
  *
  * See docs/specs/2026-12-27-low-ferry-demo.md, "The gunfight" and "Settled after the design check".
@@ -202,10 +230,15 @@ class FLFFightSim
 public:
 	/**
 	 * Starts the fight. Record must be in the Fight phase and must outlive the sim.
-	 * Every man starts Hiding at cover 0 of his lane with a full LFTuning::HideMaxSeconds to wait.
+	 * Classic opens with everyone hiding. The trial shows Teague drawing at his first cover.
 	 * All rolls come from one FRandomStream seeded with Seed.
 	 */
-	void Begin(FLFNightRecord& InRecord, int32 InSeed);
+	void Begin(FLFNightRecord& InRecord, int32 InSeed, FLFCombatSettings InSettings = {});
+	const FLFCombatSettings& Settings() const { return Combat; }
+	void SetAccessibility(bool bToggle, bool bExtended);
+	bool IsAssisted() const { return bAssisted; }
+	bool LostSelection() const { return bSelectionLost; }
+	const FLFShotPlan& BendHint() const { return Curve; }
 
 	/**
 	 * Advances the fight by RealDeltaSeconds of real time.
@@ -227,7 +260,7 @@ public:
 	/** True during the short beat before the fight starts over. Input is ignored. */
 	bool IsRestartPending() const { return RestartLeft > 0.0f; }
 
-	/** 1 normally, LFTuning::StillTimeScale while the player is still. */
+	/** 1 normally, Settings().Scale() while the player is still. */
 	float TimeScale() const;
 
 	const FLFPlayerFightState& Player() const { return PlayerState; }
@@ -241,7 +274,7 @@ public:
 	 */
 	const FLFShotPlan& Preview() const { return PreviewPlan; }
 
-	/** The man in the fight nearest the aim, within LFTuning::AimConeDegrees, or -1. Cover does not matter. */
+	/** The man in the fight nearest the aim, within Settings().Cone(), or -1. Cover does not matter. */
 	int32 AimedMan() const { return AimedManIndex; }
 	/** Still, a man is aimed at and his secret is known. (Calling a man who is not rattled is allowed and does nothing.) */
 	bool CanCall() const;
@@ -272,6 +305,16 @@ private:
 	FLFPlayerFightState PlayerState;
 	FLFShotScene CurrentScene;
 	FLFShotPlan PreviewPlan;
+	FLFCombatSettings Combat;
+	FLFAimAssist Assist;
+	FLFShotPlan Curve;
+	FLFBreathTrace Trace;
+	bool bAssisted = false;
+	bool bSelectionLost = false;
+	FVector LostDirection = FVector::ZeroVector;
+	bool bStillKeyDown = false;
+	bool bToggleOn = false;
+	int32 CallsSinceWarning = 0;
 	int32 AimedManIndex = -1;
 	bool bWon = false;
 	float RestartLeft = 0.0f;
@@ -281,7 +324,10 @@ private:
 	// The implementer may add private members and helpers below this line.
 	void ResetMen();
 	void RebuildScene();
+	void ResetAim();
+	void Decline(ELFRefusal Why);
 	void UpdateAim(const FLFFightInput& Input);
+	void Steady(FLFManSim& Him);
 	void TickPlayer(float RealDeltaSeconds, const FLFFightInput& Input);
 	void TickMan(FLFManSim& Man, float GameDeltaSeconds, const FLFFightInput& Input);
 	void Fire(const FLFFightInput& Input);

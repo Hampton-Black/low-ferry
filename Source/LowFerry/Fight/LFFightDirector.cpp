@@ -26,6 +26,9 @@ namespace LFFightDirectorPrivate
 	const FLinearColor LineBounced(1.0f, 0.55f, 0.16f);
 	const FLinearColor LineKills(1.0f, 0.14f, 0.10f);
 	const FLinearColor LineDisarms(0.78f, 0.90f, 1.0f);
+	const FLinearColor Ice(0.20f, 0.80f, 1.7f);
+	const FLinearColor Crimson(1.45f, 0.032f, 0.08f);
+	const FLinearColor Amber(1.8f, 0.57f, 0.055f);
 	// Widths and sizes of drawn lines are in screen units: 1280 of them span the view, whatever its size.
 	const float LineThickness = 3.5f;
 	const float MarkerThickness = 2.5f;
@@ -93,6 +96,64 @@ namespace LFFightDirectorPrivate
 		OutUnit = 2.0 * FMath::Tan(HalfFov) / 1280.0;
 		return true;
 	}
+
+	// Tiny camera-facing strokes at a world point, in the same screen units as the trajectory.
+	struct FMark
+	{
+		ULineBatchComponent* Ink = nullptr;
+		FVector At;
+		FVector Right = FVector::ZeroVector;
+		FVector Up = FVector::ZeroVector;
+		float Unit = 0.0f;
+
+		FMark(UWorld* World, const FVector& Point) : At(Point)
+		{
+			FVector Eye;
+			double Scale;
+			if (ReadEye(World, Eye, Scale))
+			{
+				Ink = World->GetLineBatcher(UWorld::ELineBatcherType::Foreground);
+				Unit = static_cast<float>(Scale * FMath::Max(FVector::Dist(Eye, At), NearestSized));
+				const FVector Look = (At - Eye).GetSafeNormal();
+				Right = FVector::CrossProduct(FVector::UpVector, Look).GetSafeNormal() * Unit;
+				Up = FVector::CrossProduct(Look, Right);
+			}
+		}
+
+		void Stroke(double X, double Y, double U, double V, const FLinearColor& Color, float Width = 2.0f) const
+		{
+			if (Ink)
+			{
+				Ink->DrawLine(At + Right * X + Up * Y, At + Right * U + Up * V, Color, SDPG_Foreground, Width * Unit, 0.0f);
+			}
+		}
+
+		void Diamond(double R, const FLinearColor& Color) const
+		{
+			for (int32 Side : { -1, 1 })
+			{
+				Stroke(0, R, R * Side, 0, Color);
+				Stroke(0, -R, R * Side, 0, Color);
+			}
+		}
+
+		// Short deterministic streaks that fall away from a contact.
+		void Sparks(double Progress, const FLinearColor& Color) const
+		{
+			const double Fade = 1.0 - Progress;
+			const FLinearColor Tint = Color * static_cast<float>(Fade);
+			for (int32 I = 0; I < 8; ++I)
+			{
+				const double Angle = 2.4 * I + 0.26;
+				const double Radius = (1.0 - Fade * Fade) * (18.0 + (I % 3) * 8.0);
+				const double X = FMath::Cos(Angle);
+				const double Y = FMath::Sin(Angle);
+				const double Drop = 23.0 * Progress * Progress;
+				const double Tip = Radius + 11.0 * Fade;
+				Stroke(Radius * X, Radius * Y - Drop, Tip * X, Tip * Y - Drop, Tint);
+			}
+		}
+	};
 
 	// Rounds in the air.
 	const FLinearColor TracerOurs(1.0f, 0.95f, 0.78f);
@@ -202,6 +263,18 @@ namespace LFFightDirectorPrivate
 		return Out;
 	}
 
+	void DescribeSettings(const TSharedRef<FJsonObject>& Out, const FLFCombatSettings& Options)
+	{
+		Out->SetStringField(TEXT("preset"), Options.bClassic ? TEXT("classic") : TEXT("trial"));
+		Out->SetStringField(TEXT("input"), Options.bToggle ? TEXT("toggle") : TEXT("hold"));
+		Out->SetNumberField(TEXT("breath_seconds"), Options.Breath());
+		Out->SetNumberField(TEXT("warning_seconds"), Options.Rattled());
+		Out->SetNumberField(TEXT("aim_degrees"), Options.Cone());
+		Out->SetNumberField(TEXT("time_scale"), Options.Scale());
+		Out->SetBoolField(TEXT("assist_enabled"), Options.bAssist);
+		Out->SetBoolField(TEXT("early_draw"), Options.bEarlyDraw);
+	}
+
 	void LogFight(ULFSessionSubsystem* Session, const TCHAR* Event, const TSharedRef<FJsonObject>& EventFields)
 	{
 		if (Session)
@@ -247,7 +320,8 @@ void ALFFightDirector::BeginFight(FLFNightRecord& InRecord, int32 Seed)
 	}
 
 	Record = &InRecord;
-	Sim.Begin(InRecord, Seed);
+	const ULFSessionSubsystem* FightSession = GetGameInstance()->GetSubsystem<ULFSessionSubsystem>();
+	Sim.Begin(InRecord, Seed, FightSession ? FightSession->Combat : FLFCombatSettings());
 
 	if (!Men[0].IsBuilt())
 	{
@@ -278,7 +352,7 @@ void ALFFightDirector::BeginFight(FLFNightRecord& InRecord, int32 Seed)
 	RestartFadeIn = -1.0f;
 	bRestartHeld = false;
 	RestartHeldFor = 0.0f;
-	FlashLeft = 0.0f;
+	FlashLeft = RecoilLeft = LowerLeft = EffectTime = 0.0f;
 	Tracers.Reset();
 	BannerQueue.Reset();
 	BannerHold = 0.0f;
@@ -298,6 +372,7 @@ void ALFFightDirector::BeginFight(FLFNightRecord& InRecord, int32 Seed)
 	const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
 	Out->SetNumberField(TEXT("seed"), Seed);
 	Out->SetBoolField(TEXT("restart"), false);
+	Dir::DescribeSettings(Out, Sim.Settings());
 	Dir::LogFight(GameMode ? GameMode->GetSession() : nullptr, TEXT("fight_begin"), Out);
 
 	UpdateMen();
@@ -336,6 +411,18 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 		ALFGameMode* GameMode = World->GetAuthGameMode<ALFGameMode>();
 		ALFPlayerCharacter* Player = GameMode ? GameMode->GetLFPlayer() : nullptr;
 		ALFPlayerController* Controller = GameMode ? GameMode->GetLFController() : nullptr;
+
+		if (ULFSessionSubsystem* Session = GameMode ? GameMode->GetSession() : nullptr)
+		{
+			const FLFCombatSettings& Prefs = Session->Combat;
+			if (Prefs.bToggle != Sim.Settings().bToggle || Prefs.bExtended != Sim.Settings().bExtended)
+			{
+				Sim.SetAccessibility(Prefs.bToggle, Prefs.bExtended);
+				const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
+				Dir::DescribeSettings(Out, Sim.Settings());
+				Dir::LogFight(Session, TEXT("combat_settings"), Out);
+			}
+		}
 
 		// A card on screen (the pause card) holds the whole fight where it is.
 		const bool bHeldByCard = Controller && Controller->IsCardOpen();
@@ -397,7 +484,12 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 			// its keys whatever the screen shows, so it is never held.
 			const bool bCovered = !bScripted && Controller && Controller->IsFading() && !Sim.IsRestartPending();
 			KillLineBreathsSeen = Record->BreathsHeldWithKillLine;
+			const bool bWasLost = Sim.LostSelection();
 			Sim.Tick(bCovered ? 0.0f : RealSeconds, Input);
+			if (!bWasLost && Sim.LostSelection())
+			{
+				Dir::LogFight(GameMode->GetSession(), TEXT("selection_lost"), Dir::Fields(LoggedAttempt));
+			}
 			if (Sim.Player().bStill && Sim.Player().bBreathHadKillLine)
 			{
 				bBreathKillLine = true;
@@ -406,6 +498,17 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 
 			// 5. What just happened.
 			HandleEvents();
+
+			EffectTime += RealSeconds;
+			if (RecoilLeft > 0.0f || LowerLeft > 0.0f)
+			{
+				// Only the block in his hand moves. Aim, cover and the rules muzzle stay put.
+				RecoilLeft = FMath::Max(0.0f, RecoilLeft - RealSeconds);
+				LowerLeft = FMath::Max(0.0f, LowerLeft - RealSeconds);
+				const float Kick = RecoilLeft / LFTuning::RecoilSeconds;
+				const float Lower = LowerLeft / LFTuning::LowerToSpeakSeconds;
+				Player->SetGunPose(Kick * Kick, 4.0f * Lower * (1.0f - Lower));
+			}
 
 			if (RestartFadeIn >= 0.0f)
 			{
@@ -511,14 +614,73 @@ void ALFFightDirector::UpdateMen()
 		{
 			const FVector Hand = LFDeck::DrawingHand(Man.Feet);
 			Figure.HoldGunAt(Hand);
-			if (Sim.Player().bStill)
+			const bool bSelected = Sim.Preview().End == ELFShotEnd::Disarmed && Sim.Preview().Man == Index;
+			if (Sim.Player().bStill && (Sim.Settings().bClassic || (!bSelected && Record->LiveRounds() > 0)))
 			{
 				DrawHandTarget(Hand);
+			}
+		}
+		else if (!Sim.Settings().bClassic && Man.State == ELFManState::Rattled)
+		{
+			// The gun drops to his side, but this is never a shootable hand.
+			const double Startle = FMath::Clamp(1.0 - (Sim.Settings().Rattled() - Man.RattledLeft) * 4.0, 0.0, 1.0);
+			const FRotator Facing(0.0, ManYaw[Index], 0.0);
+			Figure.HoldGunAt(Man.Chest() + Facing.RotateVector(FVector(20.0, 34.0, -31.0 + Startle * 24.0)));
+			if (bFightLive && Record->bSecretKnown[Index])
+			{
+				// Two white voice arcs visible through cover, even while catching breath.
+				const double Pulse = 0.5 + 0.5 * FMath::Sin(EffectTime * 6.0f);
+				const double Radius = 15.0 + Pulse * 5.0;
+				const FLinearColor Tint = FLinearColor::White * static_cast<float>((0.5 + Pulse) * FMath::Min(1.0f, Man.RattledLeft));
+				const LFFightDirectorPrivate::FMark Voice(World, Man.Chest());
+				for (int32 Side : { -1, 1 })
+				{
+					const double X = Radius * Side;
+					Voice.Stroke(X, -9, X + 3 * Side, 0, Tint);
+					Voice.Stroke(X, 9, X + 3 * Side, 0, Tint);
+				}
 			}
 		}
 		else
 		{
 			Figure.HoldGunAtChest();
+		}
+	}
+}
+
+void ALFFightDirector::DrawMetalGlints()
+{
+	namespace Dir = LFFightDirectorPrivate;
+	FVector Eye;
+	double Unit;
+	if (!Dir::ReadEye(GetWorld(), Eye, Unit))
+	{
+		return;
+	}
+	// Look for a visible face. The middle of the stern fittings can be behind a crate.
+	for (const FLFShape& Metal : LFDeck::StaticShapes())
+	{
+		if (Metal.Surface != ELFSurface::Metal)
+		{
+			continue;
+		}
+		for (double Offset : { 0.80, -0.80, 0.0, -0.65, 0.65 })
+		{
+			const FVector Aim = Metal.Center + (Metal.bSphere ? FVector::ZeroVector :
+				FVector(0.0, Offset * Metal.HalfSize.Y, 0.0));
+			FLFSceneHit Hit;
+			if (Sim.Scene().Trace(Eye, Aim, Hit) && Hit.Prop == Metal.Prop)
+			{
+				const double R = 5.0 + 3.0 * FMath::Sin(4.0 * EffectTime + static_cast<int32>(Metal.Prop));
+				const Dir::FMark Glint(GetWorld(), Hit.Point);
+				Glint.Stroke(0, -R, 0, R, Dir::Amber, 1.6f);
+				Glint.Stroke(-0.7 * R, 0, 0.7 * R, 0, Dir::LineStraight, 1.6f);
+				break;
+			}
+			if (Metal.bSphere)
+			{
+				break;
+			}
 		}
 	}
 }
@@ -532,7 +694,32 @@ void ALFFightDirector::DrawPreview()
 		return;
 	}
 
+	const bool bTrial = !Sim.Settings().bClassic;
 	const FLFShotPlan& Plan = Sim.Preview();
+	if (bTrial)
+	{
+		if (!Record || Record->LiveRounds() <= 0 || Sim.LostSelection())
+		{
+			return;
+		}
+		DrawMetalGlints();
+		// The dashed line is a possibility. Only the solid line can be fired.
+		const FLFShotPlan& Hint = Sim.BendHint();
+		if (!Plan.bBent && Hint.bValid)
+		{
+			TArray<FVector> Ghost = Hint.Points;
+			Dir::DrawFromTheGun(GetWorld(), true, Ghost);
+			TArray<FVector> Dash;
+			Dash.SetNum(2);
+			for (int32 I = 1; I < Ghost.Num(); ++I)
+			{
+				Dash[0] = Ghost[I - 1];
+				Dash[1] = FMath::Lerp(Dash[0], Ghost[I], 0.56);
+				const float Glimmer = 0.65f + 0.30f * FMath::Sin(EffectTime * 5.0f - 0.45f * I);
+				DrawPolyline(Dash, FLinearColor(0.64f, 0.58f, 0.97f) * Glimmer, 1.8f, 0.0f);
+			}
+		}
+	}
 	const int32 Last = Plan.Points.Num() - 1;
 	if (!Plan.bValid || Last < 1)
 	{
@@ -545,6 +732,8 @@ void ALFFightDirector::DrawPreview()
 	// The world's line batcher is emptied after every frame it is drawn in, so the line is
 	// simply drawn again each frame with no lifetime and leaves no trail.
 	const bool bEndsInMan = Plan.End == ELFShotEnd::Killed;
+	const FLinearColor& Lethal = bTrial ? Dir::Crimson : Dir::LineKills;
+	const FLinearColor& Bank = bTrial ? Dir::Amber : Dir::LineBounced;
 
 	if (Plan.bBent)
 	{
@@ -556,7 +745,7 @@ void ALFFightDirector::DrawPreview()
 		}
 		if (RedFrom < Last)
 		{
-			DrawPolyline(TArray<FVector>(Drawn.GetData() + RedFrom, Last - RedFrom + 1), Dir::LineKills, Dir::LineThickness, 0.0f);
+			DrawPolyline(TArray<FVector>(Drawn.GetData() + RedFrom, Last - RedFrom + 1), Lethal, Dir::LineThickness, 0.0f);
 		}
 	}
 	else
@@ -567,20 +756,56 @@ void ALFFightDirector::DrawPreview()
 		{
 			Stretch[0] = Drawn[Index];
 			Stretch[1] = Drawn[Index + 1];
-			const FLinearColor& Color = (bEndsInMan && Index == Last - 1) ? Dir::LineKills
-				: (Index == 0 ? Dir::LineStraight : Dir::LineBounced);
+			const bool bHand = bTrial && Plan.End == ELFShotEnd::Disarmed;
+			const FLinearColor& Color = (bEndsInMan && Index == Last - 1) ? Lethal
+				: (bHand && Index == Last - 1) ? Dir::Ice : (Index == 0 ? Dir::LineStraight : Bank);
 			DrawPolyline(Stretch, Color, Dir::LineThickness, 0.0f);
 		}
 		// Every point between the muzzle and the end is a bounce.
 		for (int32 Index = 1; Index < Last; ++Index)
 		{
-			DrawMarker(Drawn[Index], Dir::LineBounced);
+			if (bTrial)
+			{
+				Dir::FMark(GetWorld(), Drawn[Index]).Diamond(Sim.IsAssisted() ? 10.0 : 6.0, Bank);
+			}
+			else
+			{
+				DrawMarker(Drawn[Index], Bank);
+			}
 		}
 	}
 
 	const FLinearColor& EndColor = bEndsInMan ? Dir::LineKills
 		: (Plan.End == ELFShotEnd::Disarmed ? Dir::LineDisarms
 		: (Plan.Bounces > 0 ? Dir::LineBounced : Dir::LineStraight));
+	if (bTrial)
+	{
+		// Mark a warning independently of any man the same round might reach.
+		if (Plan.bThroughLamp && !Record->bLampOut)
+		{
+			Dir::FMark(GetWorld(), LFDeck::PropCentre(ELFProp::Lamp)).Diamond(17.0, Dir::LineStraight);
+		}
+		if (Plan.bHitsWinch && !Record->bWinchTripped)
+		{
+			Dir::FMark(GetWorld(), LFDeck::PropCentre(ELFProp::Winch)).Diamond(17.0, Dir::LineStraight);
+		}
+		const Dir::FMark End(GetWorld(), Drawn[Last]);
+		if (bEndsInMan)
+		{
+			End.Stroke(-9, -9, 9, 9, Lethal, 4.0f);
+			End.Stroke(-9, 9, 9, -9, Lethal, 4.0f);
+			return;
+		}
+		if (Plan.End == ELFShotEnd::Disarmed)
+		{
+			// A broken pistol in an ice-blue lozenge, distinct from the open hand ring.
+			End.Diamond(18.0, Dir::Ice);
+			End.Stroke(-7, -6, -4, 3, Dir::Ice, 3.0f);
+			End.Stroke(-6, 3, 0, 3, Dir::Ice, 4.0f);
+			End.Stroke(4, 3, 10, 1, Dir::Ice, 3.0f);
+			return;
+		}
+	}
 	DrawMarker(Drawn[Last], EndColor);
 }
 
@@ -610,7 +835,11 @@ void ALFFightDirector::HandleEvents()
 		case ELFFightEventType::WentStill:
 		{
 			bBreathKillLine = false;
-			Dir::LogFight(Session, TEXT("still"), Dir::Fields(LoggedAttempt));
+			const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
+			Out->SetNumberField(TEXT("listeners"), Event.Listeners);
+			Out->SetBoolField(TEXT("first_person"), Player && Player->IsFirstPerson());
+			Out->SetStringField(TEXT("input"), Sim.Settings().bToggle ? TEXT("toggle") : TEXT("hold"));
+			Dir::LogFight(Session, TEXT("still"), Out);
 			break;
 		}
 
@@ -624,6 +853,17 @@ void ALFFightDirector::HandleEvents()
 			const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
 			Out->SetStringField(TEXT("why"), Dir::StillEndWord(Event.StillEnd));
 			Out->SetBoolField(TEXT("had_kill_line"), bHadKillLine);
+			const FLFBreathTrace& Trace = Event.Trace;
+			Out->SetBoolField(TEXT("bend_available"), Trace.bBendAvailable);
+			Out->SetBoolField(TEXT("bend_selected"), Trace.bBendSelected);
+			Out->SetBoolField(TEXT("had_assistance"), Trace.bHadAssistance);
+			Out->SetBoolField(TEXT("lost_selection"), Trace.bLostSelection);
+			Out->SetBoolField(TEXT("live_preview"), Trace.bLive);
+			Out->SetStringField(TEXT("preview_end"), Dir::ShotEndWord(Trace.End));
+			Out->SetStringField(TEXT("preview_man"), Dir::ManNameOrNone(Trace.Man));
+			Out->SetStringField(TEXT("preview_surface"), Dir::PropWord(Trace.Surface));
+			Out->SetBoolField(TEXT("released_on_lethal"), Event.StillEnd == ELFStillEnd::LetGo
+				&& Trace.bLive && Trace.End == ELFShotEnd::Killed);
 			Dir::LogFight(Session, TEXT("breath_end"), Out);
 			bBreathKillLine = false;
 			break;
@@ -631,15 +871,18 @@ void ALFFightDirector::HandleEvents()
 
 		case ELFFightEventType::Fired:
 		{
+			const bool bClassic = Sim.Settings().bClassic;
+			TArray<FVector> Seen = Event.Plan.Points;
+			Dir::DrawFromTheGun(GetWorld(), Event.Plan.bBent, Seen);
+			AddTracer(Seen, Dir::TracerOurs, 5.0f, bClassic ? nullptr : &Event);
+			if (!bClassic)
 			{
-				TArray<FVector> Seen = Event.Plan.Points;
-				Dir::DrawFromTheGun(GetWorld(), Event.Plan.bBent, Seen);
-				AddTracer(Seen, Dir::TracerOurs, 5.0f);
+				RecoilLeft = LFTuning::RecoilSeconds;
 			}
 
 			if (MuzzleFlash)
 			{
-				const FVector Muzzle = Event.Plan.Points.Num() > 0 ? Event.Plan.Points[0]
+				const FVector Muzzle = Seen.Num() > 0 ? (bClassic ? Event.Plan.Points[0] : Seen[0])
 					: (Player ? Player->GetMuzzleLocation() : GetActorLocation());
 				MuzzleFlash->SetWorldLocation(Muzzle);
 				MuzzleFlash->SetVisibility(true);
@@ -656,6 +899,8 @@ void ALFFightDirector::HandleEvents()
 			const TSharedRef<FJsonObject> Out = Dir::ManFields(LoggedAttempt, Shot.Man);
 			Out->SetNumberField(TEXT("chamber"), Shot.Chamber);
 			Out->SetBoolField(TEXT("bent"), Shot.bBent);
+			Out->SetBoolField(TEXT("assisted"), Event.Trace.bAssisted);
+			if (Event.Trace.bAssisted) Out->SetStringField(TEXT("assisted_surface"), Dir::PropWord(Event.Trace.Surface));
 			Out->SetNumberField(TEXT("bounces"), Shot.Bounces);
 			Out->SetArrayField(TEXT("touched"), MoveTemp(Touched));
 			Out->SetStringField(TEXT("end"), Dir::ShotEndWord(Shot.End));
@@ -668,18 +913,45 @@ void ALFFightDirector::HandleEvents()
 		case ELFFightEventType::DryFire:
 		{
 			const bool bEmpty = Record && Record->LiveRounds() == 0;
-			if (IsBannerFree())
+			if (IsBannerFree() && !Event.bFlag)
 			{
 				Say(bEmpty ? TEXT("Empty.") : TEXT("No way round."), 2.0f, 0.6f);
 			}
 			const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
-			Out->SetStringField(TEXT("why"), bEmpty ? TEXT("empty") : TEXT("no_line"));
+			Out->SetStringField(TEXT("why"), bEmpty ? TEXT("empty") : (Event.bFlag ? TEXT("selection_lost") : TEXT("no_line")));
 			Dir::LogFight(Session, TEXT("dry_fire"), Out);
+			break;
+		}
+
+		case ELFFightEventType::InputDeclined:
+		{
+			const TCHAR* Why = TEXT("not_still");
+			switch (Event.Reason)
+			{
+			case ELFRefusal::NotStill: break;
+			case ELFRefusal::Recovering: Why = TEXT("recovering"); break;
+			case ELFRefusal::NoMan: Why = TEXT("no_target"); break;
+			case ELFRefusal::Unknown: Why = TEXT("unknown_secret"); break;
+			case ELFRefusal::ListenerChanged: Why = TEXT("listener_changed"); break;
+			case ELFRefusal::ShotChanged: Why = TEXT("shot_changed"); break;
+			}
+			const bool bShot = Event.Reason == ELFRefusal::ShotChanged;
+			if ((bShot || Event.Reason == ELFRefusal::ListenerChanged) && IsBannerFree())
+			{
+				Say(bShot ? TEXT("The line changed. Check your shot.") : TEXT("Aim again before calling out."), 1.4f, 0.5f);
+			}
+			const TSharedRef<FJsonObject> Miss = Dir::ManFields(LoggedAttempt, Event.Man);
+			Miss->SetStringField(TEXT("reason"), Why);
+			Dir::LogFight(Session, bShot ? TEXT("shot_declined") : TEXT("call_missed"), Miss);
 			break;
 		}
 
 		case ELFFightEventType::Called:
 		{
+			if (!Sim.Settings().bClassic)
+			{
+				LowerLeft = LFTuning::LowerToSpeakSeconds;
+			}
 			if (LFIsManIndex(Event.Man))
 			{
 				// Haldane's line goes up now, over whatever was waiting: a line about an earlier moment would
@@ -695,6 +967,7 @@ void ALFFightDirector::HandleEvents()
 			}
 			const TSharedRef<FJsonObject> Out = Dir::ManFields(LoggedAttempt, Event.Man);
 			Out->SetBoolField(TEXT("backed_down"), Event.bFlag);
+			Out->SetStringField(TEXT("reason"), Event.bFlag ? TEXT("listening") : TEXT("steady"));
 			Dir::LogFight(Session, TEXT("call"), Out);
 			break;
 		}
@@ -807,6 +1080,7 @@ void ALFFightDirector::HandleEvents()
 
 			const TSharedRef<FJsonObject> Out = Dir::Fields(LoggedAttempt);
 			Out->SetBoolField(TEXT("restart"), true);
+			Dir::DescribeSettings(Out, Sim.Settings());
 			Dir::LogFight(Session, TEXT("fight_begin"), Out);
 
 			if (!Controller || Controller->Hud().FadeAlpha >= Dir::DarkEnough)
@@ -876,6 +1150,9 @@ void ALFFightDirector::UpdateHud()
 
 	// Only the fight's own fields. The cylinder, the banner and the rest belong to others.
 	FLFHudModel& Hud = Controller->Hud();
+	Hud.ShotReadout.Reset();
+	Hud.NextBreath.Reset();
+	Hud.bAssistedShot = Hud.bWarning = Hud.bDisarm = Hud.bLethal = Hud.bHasRound = false;
 
 	if (!bFightOn)
 	{
@@ -896,16 +1173,19 @@ void ALFFightDirector::UpdateHud()
 	}
 
 	const FLFPlayerFightState& Breath = Sim.Player();
-	const bool bStill = Breath.bStill && WonBeat < 0.0f;
+	const bool bLive = Record && WonBeat < 0.0f && !Sim.IsRestartPending() && !bRestartHeld;
+	const bool bStill = Breath.bStill && bLive;
+	const FLFCombatSettings& Settings = Sim.Settings();
 	const int32 Aimed = Sim.AimedMan();
 	const bool bKnownManAimed = bStill && Record && LFIsManIndex(Aimed) && Record->bSecretKnown[Aimed]
 		&& !Record->IsForgotten(LFManAt(Aimed));
 
 	Hud.bInFight = true;
-	Hud.bShowCrosshair = true;
+	Hud.bShowCrosshair = bLive;
 	Hud.bStill = bStill;
-	Hud.Breath01 = FMath::Clamp(Breath.BreathLeft / LFTuning::BreathSeconds, 0.0f, 1.0f);
-	Hud.Recovery01 = FMath::Clamp(Breath.RecoveryLeft / LFTuning::BreathRecoverySeconds, 0.0f, 1.0f);
+	Hud.Breath01 = FMath::Clamp(Breath.BreathLeft / Settings.Breath(), 0.0f, 1.0f);
+	Hud.Recovery01 = Breath.RecoveryDuration > 0.0f
+		? FMath::Clamp(Breath.RecoveryLeft / Breath.RecoveryDuration, 0.0f, 1.0f) : 0.0f;
 	Hud.Hits = Record ? Record->HitsTaken : 0;
 	if (bKnownManAimed)
 	{
@@ -934,20 +1214,25 @@ void ALFFightDirector::UpdateHud()
 	{
 		Hud.CallHint = LFStory::ScreenLine(ELFScreenLine::CallHintNotRattled);
 	}
-	Hud.bCanBend = bStill && Sim.CanBend();
-	// Bending means the key is down on a man it can work on, whether or not a curve is clear.
-	Hud.bBending = bKnownManAimed && bBendHeld;
-	Hud.bLineValid = !bStill || Sim.Preview().bValid;
-
-	// The standing line says what the keys do right now: how to go still, or, while still, what can be done with it.
-	if (WonBeat < 0.0f)
+	Hud.bHasRound = bLive && Record->LiveRounds() > 0;
+	Hud.bCanBend = bStill && Hud.bHasRound && Sim.CanBend();
+	Hud.bBending = bKnownManAimed && bBendHeld && Hud.bHasRound;
+	const FLFShotPlan& Plan = Sim.Preview();
+	Hud.bLineValid = !bStill || (Hud.bHasRound && Plan.bValid && !Sim.LostSelection());
+	if (bStill)
 	{
-		Controller->SetHint(LFStory::ScreenLine(bStill ? ELFScreenLine::FightHowToFire : ELFScreenLine::FightHowToStill));
+		Hud.ShotReadout = LFStory::ShotReadout(*Record, Plan, Sim.IsAssisted(), Sim.LostSelection());
+		Hud.bAssistedShot = Hud.bLineValid && Sim.IsAssisted();
+		Hud.bLethal = Hud.bLineValid && Plan.End == ELFShotEnd::Killed;
+		Hud.bDisarm = Hud.bLineValid && Plan.End == ELFShotEnd::Disarmed;
+		Hud.bWarning = Hud.bLineValid && ((Plan.bThroughLamp && !Record->bLampOut) || (Plan.bHitsWinch && !Record->bWinchTripped));
 	}
 
-	// The words over the men's heads, while the player is still: where each man's head is on the
-	// screen, and the rules' word for him, with his first name in front once his secret is known.
-	// The screen draws them at one size however far off he is.
+	// A warning changes what the next breath can do. Keep that information through recovery,
+	// including for a listener who is off screen. Only F during Stillness can make him leave.
+	bool bHasListener = false;
+	bool bKnownOpponent = false;
+	bool bDrawing = false;
 	Hud.ManWords.SetNum(LFManCount);
 	for (int32 Index = 0; Index < LFManCount; ++Index)
 	{
@@ -957,7 +1242,16 @@ void ALFFightDirector::UpdateHud()
 		const FLFManSim& Man = Sim.Man(Index);
 		// A man the town has forgotten gets no word and no name, whatever the rules hand back.
 		const bool bForgotten = Man.State == ELFManState::Down || (Record && Record->IsForgotten(LFManAt(Index)));
-		const TCHAR* Word = (bStill && !bRestartHeld && !bForgotten) ? Sim.ManWord(Index) : nullptr;
+		const bool bKnown = Record && Record->bSecretKnown[Index] && !bForgotten;
+		Shown.bAimed = bStill && Aimed == Index;
+		Shown.bRattled = Man.State == ELFManState::Rattled;
+		Shown.bListening = bKnown && Shown.bRattled;
+		Shown.Listening01 = FMath::Clamp(Man.RattledLeft / Settings.Rattled(), 0.0f, 1.0f);
+		bHasListener |= Shown.bListening;
+		bKnownOpponent |= bKnown && Man.IsInFight() && Index != Plan.Man;
+		bDrawing |= Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
+		const bool bShowWord = bLive && !bForgotten && (bStill || Shown.bListening);
+		const TCHAR* Word = bShowWord ? Sim.ManWord(Index) : nullptr;
 		if (!Word || !*Word)
 		{
 			Shown.Text.Reset();
@@ -972,14 +1266,47 @@ void ALFFightDirector::UpdateHud()
 			continue;
 		}
 
-		const bool bKnown = Record && Record->bSecretKnown[Index];
 		Shown.Screen = OnScreen;
 		Shown.Text = bKnown
-			? FString::Printf(TEXT("%s - %s"), LFStory::ManFirstName(LFManAt(Index)), Word)
+			? FString::Printf(TEXT("%s  ·  %s"), LFStory::ManFirstName(LFManAt(Index)), Shown.bListening ? TEXT("listening") : Word)
 			: FString(Word);
-		Shown.bRattled = Man.State == ELFManState::Rattled;
 		Shown.bShown = true;
 	}
+
+	FString Hint;
+	if (bLive && !bStill)
+	{
+		Hint = Settings.bToggle ? FString(TEXT("Stand still. Tap Right Mouse or Q to hold a breath. Tap again to let go."))
+			: LFStory::ScreenLine(ELFScreenLine::FightHowToStill);
+		if (bHasListener)
+		{
+			Hud.NextBreath = Breath.RecoveryLeft > 0.0f
+				? TEXT("Catching your breath   ·   Aim at a listening man on the next breath")
+				: TEXT("Go still   ·   Aim at a listening man   ·   F to call out");
+		}
+	}
+	else if (bStill)
+	{
+		if (bHasListener)
+		{
+			Hint = Hud.bCanCall ? TEXT("He'll listen. Call out his secret to send him home.")
+				: TEXT("Aim at a listening man and press F before he steadies.");
+		}
+		else if (Hud.bWarning)
+		{
+			Hint = bKnownOpponent ? TEXT("This will rattle the men. Call out a secret on your next breath.")
+				: TEXT("A warning makes the men fall back. Only a man whose secret you know will listen.");
+		}
+		else if (bDrawing && Settings.bAssist)
+		{
+			Hint = TEXT("Aim near the winch, chain or bell. Nudge the line onto a drawing hand.");
+		}
+		else
+		{
+			Hint = LFStory::WarningHint(*Record);
+		}
+	}
+	Controller->SetHint(Hint);
 }
 
 void ALFFightDirector::DrawPolyline(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness, float LifeTime)
@@ -1084,7 +1411,7 @@ void ALFFightDirector::DrawHandTarget(const FVector& At)
 	DrawMarker(At, Dir::LineDisarms);
 }
 
-void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness)
+void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness, const FLFFightEvent* Fired)
 {
 	namespace Dir = LFFightDirectorPrivate;
 
@@ -1101,7 +1428,94 @@ void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearCol
 	Tracer.Color = Color;
 	Tracer.Thickness = Thickness;
 	Tracer.Seconds = Dir::TracerSeconds;
-	Tracer.SecondsLeft = Dir::TracerSeconds;
+	if (Fired)
+	{
+		// Save visual distances now. The deck state may already differ when the tracer arrives.
+		const FLFShotPlan& Plan = Fired->Plan;
+		Tracer.End = Plan.End;
+		Tracer.Bounces = Plan.Bounces;
+		Tracer.Travel = Plan.bBent || Plan.Bounces > 0 ? LFTuning::TrickTravelSeconds : LFTuning::StraightTravelSeconds;
+		Tracer.Seconds = Tracer.Travel + LFTuning::ShotAfterglowSeconds;
+		const FVector Lamp = LFDeck::PropCentre(ELFProp::Lamp);
+		double Nearest = TNumericLimits<double>::Max();
+		for (int32 I = 1; I < Points.Num(); ++I)
+		{
+			const double Length = FVector::Dist(Points[I - 1], Points[I]);
+			if (Fired->Shot.bPutOutLamp)
+			{
+				// Glass is passed through, so the plan has no vertex for the lamp.
+				const FVector A = Plan.Points[I - 1];
+				const FVector Span = Plan.Points[I] - A;
+				const double T = FMath::Clamp(FVector::DotProduct(Lamp - A, Span) / FMath::Max(Span.SizeSquared(), 0.001), 0.0, 1.0);
+				const double Gap = FVector::DistSquared(A + T * Span, Lamp);
+				if (Gap < Nearest)
+				{
+					Nearest = Gap;
+					Tracer.LampDistance = Tracer.Length + T * Length;
+				}
+			}
+			Tracer.Length += Length;
+		}
+		// A round whose last segment ran to the horizon leaves no impact in the air.
+		Tracer.bHit = Plan.bBent || FVector::Dist(Plan.Points.Last(), Plan.Points.Last(1)) < LFTuning::MaxSegmentLength - 0.01;
+	}
+	Tracer.SecondsLeft = Tracer.Seconds;
+}
+
+void ALFFightDirector::DrawMovingTracer(const FLFFightTracer& Tracer)
+{
+	namespace Dir = LFFightDirectorPrivate;
+	const double Age = Tracer.Seconds - Tracer.SecondsLeft;
+	const double Head = FMath::Min(1.0, Age / Tracer.Travel) * Tracer.Length;
+	const float Fade = FMath::Min(1.0f, Tracer.SecondsLeft / LFTuning::ShotAfterglowSeconds);
+	auto Impact = [this, &Tracer, Age](double Distance, const FVector& At, const FLinearColor& Tint)
+	{
+		const double Since = Age - Tracer.Travel * Distance / FMath::Max(1.0, Tracer.Length);
+		if (Since >= 0.0 && Since < LFTuning::ShotAfterglowSeconds)
+		{
+			Dir::FMark(GetWorld(), At).Sparks(Since / LFTuning::ShotAfterglowSeconds, Tint);
+		}
+	};
+
+	// Advance the bright head with distance along the path, including every bend and rebound.
+	// Stop the wash of sparks at each real contact, even if a frame skips over it.
+	TArray<FVector> Path;
+	Path.Reserve(Tracer.Points.Num());
+	Path.Add(Tracer.Points[0]);
+	Impact(0.0, Path[0], Dir::Amber);
+	double Start = 0.0;
+	for (int32 I = 1; I < Tracer.Points.Num(); ++I)
+	{
+		const FVector A = Tracer.Points[I - 1];
+		const FVector B = Tracer.Points[I];
+		const double Length = FVector::Dist(A, B);
+		const double Stop = Start + Length;
+		if (Tracer.LampDistance >= Start && Tracer.LampDistance < Stop)
+		{
+			Impact(Tracer.LampDistance, LFDeck::PropCentre(ELFProp::Lamp), Dir::LineStraight);
+		}
+		if (Head < Stop)
+		{
+			Path.Add(FMath::Lerp(A, B, (Head - Start) / Length));
+			break;
+		}
+		Path.Add(B);
+		if (I <= Tracer.Bounces)
+		{
+			Impact(Stop, B, Dir::Amber);
+		}
+		Start = Stop;
+	}
+	DrawPolyline(Path, Tracer.Color * (0.60f * Fade), 2.5f, 0.0f);
+	if (Age < Tracer.Travel)
+	{
+		Dir::FMark(GetWorld(), Path.Last()).Stroke(-1, 0, 1, 0, Dir::LineStraight * 2.0f, Tracer.Thickness);
+	}
+	else if (Tracer.bHit)
+	{
+		Impact(Tracer.Length, Path.Last(), Tracer.End == ELFShotEnd::Disarmed ? Dir::Ice
+			: Tracer.End == ELFShotEnd::Killed ? Dir::Crimson : Dir::LineStraight);
+	}
 }
 
 void ALFFightDirector::DrawTracers(float GameSeconds)
@@ -1111,10 +1525,17 @@ void ALFFightDirector::DrawTracers(float GameSeconds)
 		FLFFightTracer& Tracer = Tracers[Index];
 
 		// Drawn before it is aged, so even a tracer shorter than a frame is seen once.
-		const float Left01 = Tracer.Seconds > 0.0f ? FMath::Clamp(Tracer.SecondsLeft / Tracer.Seconds, 0.0f, 1.0f) : 0.0f;
-		FLinearColor Color = Tracer.Color * Left01;
-		Color.A = Left01;
-		DrawPolyline(Tracer.Points, Color, Tracer.Thickness, 0.0f);
+		if (Tracer.Travel > 0.0f)
+		{
+			DrawMovingTracer(Tracer);
+		}
+		else
+		{
+			const float Left01 = Tracer.Seconds > 0.0f ? FMath::Clamp(Tracer.SecondsLeft / Tracer.Seconds, 0.0f, 1.0f) : 0.0f;
+			FLinearColor Color = Tracer.Color * Left01;
+			Color.A = Left01;
+			DrawPolyline(Tracer.Points, Color, Tracer.Thickness, 0.0f);
+		}
 
 		Tracer.SecondsLeft -= GameSeconds;
 		if (Tracer.SecondsLeft <= 0.0f)

@@ -18,6 +18,13 @@ struct FLFFightTracer
 	/** How long the whole fade takes, and how much of it is left. Counted on the men's clock, so it crawls when the world does. */
 	float Seconds = 0.25f;
 	float SecondsLeft = 0.25f;
+	/** Positive only for a moving player tracer. Distances run along the committed path. */
+	float Travel = 0.0f;
+	double Length = 0.0;
+	double LampDistance = -1.0;
+	int32 Bounces = 0;
+	ELFShotEnd End = ELFShotEnd::Nothing;
+	bool bHit = false;
 };
 
 /** A line for the top of the screen, waiting its turn so the one before it can be read. */
@@ -51,7 +58,7 @@ struct FLFFightBanner
  *    (GetWorld()->GetLineBatcher(UWorld::ELineBatcherType::World)->DrawLine, lifetime of one
  *    frame): pale gold for a straight line, a warmer orange once it has bounced, red for the
  *    last stretch if it ends in a man, and a small marker at each bounce and at the end.
- * 5. Events: Fired -> a tracer along the plan's points that fades in a quarter second, a
+ * 5. Events: Fired -> a short tracer along the committed path, a
  *    muzzle flash, the cylinder updated; LampOut / WinchTripped / kills / disarms / leaving
  *    -> ALFGameMode::RefreshWorld and a banner where the player needs telling ("The lamp is
  *    out.", "Odell Pike drops his gun and walks."); Called -> Haldane's line as a banner
@@ -139,7 +146,7 @@ private:
 	void UnsayMan(int32 Man);
 	/** Nothing is waiting and the line on screen has had its time. */
 	bool IsBannerFree() const { return BannerHold <= 0.0f && BannerQueue.Num() == 0; }
-	void AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness);
+	void AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness, const FLFFightEvent* Fired = nullptr);
 	void DrawTracers(float GameSeconds);
 	/** A small cross of three short lines, for a bounce or the end of the line. */
 	void DrawMarker(const FVector& At, const FLinearColor& Color);
@@ -151,6 +158,12 @@ private:
 	TObjectPtr<UPointLightComponent> MuzzleFlash;
 	/** Real seconds the flash has left. */
 	float FlashLeft = 0.0f;
+
+	void DrawMovingTracer(const FLFFightTracer& Tracer);
+	void DrawMetalGlints();
+	float RecoilLeft = 0.0f;
+	float LowerLeft = 0.0f;
+	float EffectTime = 0.0f;
 
 	TArray<FLFFightTracer> Tracers;
 	TArray<FLFFightBanner> BannerQueue;

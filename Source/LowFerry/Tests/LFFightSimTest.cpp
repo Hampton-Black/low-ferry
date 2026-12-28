@@ -45,6 +45,7 @@ namespace LFFightSimTestPrivate
 		case ELFFightEventType::LeftStill: return TEXT("LeftStill");
 		case ELFFightEventType::Fired: return TEXT("Fired");
 		case ELFFightEventType::DryFire: return TEXT("DryFire");
+		case ELFFightEventType::InputDeclined: return TEXT("InputDeclined");
 		case ELFFightEventType::Called: return TEXT("Called");
 		case ELFFightEventType::ManRattled: return TEXT("ManRattled");
 		case ELFFightEventType::ManSteadied: return TEXT("ManSteadied");
@@ -221,10 +222,11 @@ namespace LFFightSimTestPrivate
 		/** Frames ticked so far. */
 		int32 Frames = 0;
 
-		explicit FFight(const TArray<ELFMan>& Known = TArray<ELFMan>(), int32 Seed = TestSeed)
+		explicit FFight(const TArray<ELFMan>& Known = TArray<ELFMan>(), int32 Seed = TestSeed, FLFCombatSettings Settings = FLFCombatSettings::Classic())
 		{
 			Record = RecordReadyToFight(Known);
-			Sim.Begin(Record, Seed);
+			// The existing regression suite locks down the original timing and geometry.
+			Sim.Begin(Record, Seed, Settings);
 		}
 
 		// The sim keeps a pointer to Record, so a fight stays where it was made.
@@ -2485,6 +2487,180 @@ bool FLFFightDarkTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	return true;
+}
+
+// --- Playable trial. These exercise decisions across multiple breaths on the real deck. ---
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFTrialWindow, "LowFerry.Rules.Fight.TrialWarning", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFTrialWindow::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+	for (const bool bLong : { true, false })
+	{
+		FLFCombatSettings Settings;
+		Settings.bLongWarning = bLong;
+		FFight Fight(AllFour(), TestSeed, Settings);
+		const FLFFightSim& Sim = Fight.Sim;
+		Fight.Tick(Firing(Look(LFDeck::PropCentre(ELFProp::Lamp), true)));
+		TestTrue(TEXT("warning applied"), Fight.Record.bLampOut);
+		TestEqual(TEXT("the trial recovers sooner after firing"), Sim.Player().RecoveryLeft, LFTuning::FireRecovery);
+		TestEqual(TEXT("selected warning duration"), Sim.Man(0).RattledLeft, Settings.Rattled() - Step, 0.001f);
+		const FLFFightInput First = Look(Sim.Man(0).Chest(), true);
+		Fight.Tick(Calling(First));
+		TestEqual(TEXT("a press in recovery is recorded"), Fight.Log.Last().Reason, ELFRefusal::Recovering);
+		Fight.WaitUntilStill(First);
+		Fight.Tick(Calling(Look(Sim.Man(1).Chest(), true)));
+		TestTrue(TEXT("a late change of listener keeps the breath"), Sim.Player().bStill && Fight.Log.Last().Reason == ELFRefusal::ListenerChanged);
+		Fight.Tick(First);
+		for (int32 Target = 0; Target < 3; ++Target)
+		{
+			const FLFFightInput AtMan = Look(Sim.Man(Target).Chest(), true);
+			if (!TestTrue(TEXT("a fresh breath"), Fight.WaitUntilStill(AtMan))) return false;
+			Fight.Tick(Calling(AtMan));
+			TestEqual(TEXT("surrender"), Fight.Record.Fate[Target], ELFManFate::BackedDown);
+		}
+		const int32 Last = LFIndex(ELFMan::Reese);
+		TestEqual(TEXT("Reese visibly steadies"), Fight.Count(ELFFightEventType::ManSteadied, Last), 1);
+		const FLFFightInput AtReese = Look(Sim.Man(Last).Chest(), true);
+		Fight.WaitUntilStill(AtReese);
+		Fight.Tick(Calling(AtReese));
+		TestFalse(TEXT("intact secret cannot secure the fourth surrender alone"), Sim.IsWon());
+		TestEqual(TEXT("steady call still spends a breath"), Sim.Player().RecoveryLeft, LFTuning::BreathRecoverySeconds);
+		FVector Winch;
+		if (!TestTrue(TEXT("the second warning is still possible"), FindQuietWinchAim(Sim, Winch))) return false;
+		Fight.WaitUntilStill(Look(Winch, true));
+		Fight.Tick(Firing(Look(Winch, true)));
+		Fight.WaitUntilStill(AtReese);
+		Fight.Tick(Calling(AtReese));
+		TestTrue(TEXT("two warnings resolve the night"), Sim.IsWon());
+		TestEqual(TEXT("three live rounds"), Fight.Record.LiveRounds(), 3);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFTrialBank, "LowFerry.Rules.Fight.TrialBank", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFTrialBank::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+	const FVector Point = LFDeck::PropCentre(ELFProp::Winch) + FVector(0, 127, 0);
+	FLFFightInput Bank = LookFrom(LFDeck::PlayerStartFeet() + FVector(-10, -1, 160), Point, true);
+	Bank.Muzzle = LFDeck::PlayerStartFeet() + FVector(-30, -3, 160);
+	for (int32 Scenario = 0; Scenario < 3; ++Scenario)
+	{
+		FFight Fight(AllFour(), TestSeed, FLFCombatSettings());
+		const FLFFightSim& Sim = Fight.Sim;
+		if (Scenario == 1)
+		{
+			Fight.TickFor(Look(FloorAim(), false), LFTuning::FirstDrawSeconds - 0.05f);
+		}
+		Fight.Tick(Bank);
+		if (!TestTrue(TEXT("a loose winch aim picks the drawing hand"), Sim.IsAssisted() && Sim.Preview().End == ELFShotEnd::Disarmed)) return false;
+		if (Scenario == 1)
+		{
+			Fight.TickFor(Bank, 4.0f);
+			TestTrue(TEXT("hand withdrawn, previous selection lost"), Sim.LostSelection() && !Sim.Preview().bValid);
+			Fight.Tick(Firing(Bank));
+			TestEqual(TEXT("the stale shot cannot fire"), Fight.Record.LiveRounds(), 5);
+			Fight.Tick(Firing(Look(FloorAim(), true)));
+			TestEqual(TEXT("reacquiring and clicking at once cannot fire"), Fight.Record.LiveRounds(), 5);
+			TestTrue(TEXT("a fresh aim restores a preview"), !Sim.LostSelection() && Sim.Preview().bValid);
+			continue;
+		}
+		if (Scenario == 2)
+		{
+			Fight.Tick(Firing(Look(FloorAim(), true)));
+			TestTrue(TEXT("retarget and fire on the same frame spends nothing"), Sim.LostSelection() && Fight.Record.LiveRounds() == 5);
+			continue;
+		}
+		const FLFShotPlan Preview = Sim.Preview();
+		Fight.Tick(Firing(Bank));
+		const int32 Fired = Fight.Find(ELFFightEventType::Fired);
+		if (!TestTrue(TEXT("assisted line fired"), Fired >= 0)) return false;
+		const FLFFightEvent& Event = Fight.Log[Fired];
+		TestTrue(TEXT("contacts and endpoint are identical"), Event.Plan.Points == Preview.Points && Event.Plan.Touched == Preview.Touched
+			&& Event.Plan.End == Preview.End && Event.Plan.Man == Preview.Man && Event.Trace.bAssisted);
+		TestEqual(TEXT("disarm first, rattle three"), Fight.Count(ELFFightEventType::ManRattled), 3);
+		for (int32 Index = 1; Index < LFManCount; ++Index)
+		{
+			const FLFFightInput Aim = Look(Sim.Man(Index).Chest(), true);
+			Fight.WaitUntilStill(Aim);
+			Fight.Tick(Calling(Aim));
+		}
+		TestTrue(TEXT("one round, no kills"), Sim.IsWon() && Fight.Record.LiveRounds() == 4 && Fight.Record.MenDead() == 0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFTrialBreath, "LowFerry.Rules.Fight.TrialBreath", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFTrialBreath::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+	FLFCombatSettings Options;
+	Options.bToggle = true;
+	FFight Fight(AllFour(), TestSeed, Options);
+	FLFFightSim& Sim = Fight.Sim;
+	const FVector Target = Sim.Man(ELFMan::Teague).Chest();
+	const FLFFightInput Tap = Look(Target, true);
+	const FLFFightInput Up = Look(Target, false);
+	Fight.Tick(Tap);
+	Fight.TickFor(Up, 1.0f);
+	TestTrue(TEXT("toggle holds without a button"), Sim.Player().bStill);
+	TestEqual(TEXT("enemies slow to two percent"), Sim.TimeScale(), LFTuning::TrialTimeScale);
+	TestTrue(TEXT("a ghost is available but unselected"), Sim.BendHint().bValid && !Sim.Preview().bBent);
+	const float Fraction = Sim.Player().BreathLeft / Sim.Settings().Breath();
+	Sim.SetAccessibility(true, true);
+	TestEqual(TEXT("extended setting keeps the elapsed fraction"), Sim.Player().BreathLeft, LFTuning::ExtendedBreath * Fraction, 0.001f);
+	Fight.Tick(Tap);
+	TestEqual(TEXT("second tap is a quick cancel"), Sim.Player().RecoveryLeft, LFTuning::CancelRecovery);
+	TestFalse(TEXT("no unselected bend counted as an active lethal preview"), Fight.Log.Last().Trace.End == ELFShotEnd::Killed);
+	Fight.TickFor(Up, 0.4f);
+	Fight.Tick(Tap);
+	Fight.Tick(Bending(Up));
+	TestTrue(TEXT("curve explicitly selected"), Sim.Preview().bBent && Sim.Preview().bValid);
+	Fight.Tick(Walking(Bending(Up)));
+	TestFalse(TEXT("movement cancels toggle"), Sim.Player().bStill);
+	Fight.TickFor(Up, 1.0f);
+	TestFalse(TEXT("cancel does not restart itself"), Sim.Player().bStill);
+	Fight.Tick(Tap);
+	Fight.Tick(Firing(Bending(Up)));
+	TestEqual(TEXT("adding Shift on the firing frame shows the bend before committing it"), Fight.Record.LiveRounds(), 5);
+	Fight.Tick(Bending(Up));
+	Fight.Tick(Firing(Bending(Up)));
+	TestEqual(TEXT("one round fired on the selected curve"), Fight.Record.LiveRounds(), 4);
+	TestTrue(TEXT("shot has separate bend availability and selection"), Fight.Log.Last().Trace.bBendSelected && Fight.Log.Last().Trace.bBendAvailable);
+	Fight.TickFor(Up, 2.0f);
+	TestFalse(TEXT("no auto re-entry after firing"), Sim.Player().bStill);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFTrialRefresh, "LowFerry.Rules.Fight.TrialFreshWarning", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFTrialRefresh::RunTest(const FString& Parameters)
+{
+	using namespace LFFightSimTestPrivate;
+	FFight Fight(AllFour(), TestSeed, FLFCombatSettings());
+	const FLFFightSim& Sim = Fight.Sim;
+	const FLFFightInput Lamp = Look(LFDeck::PropCentre(ELFProp::Lamp), true);
+	Fight.Tick(Lamp);
+	Fight.Tick(Firing(Lamp));
+	const FLFFightInput First = Look(Sim.Man(0).Chest(), true);
+	Fight.WaitUntilStill(First);
+	Fight.Tick(Calling(First));
+	FVector Contact;
+	if (!TestTrue(TEXT("another warning is available"), FindQuietWinchAim(Sim, Contact))) return false;
+	const FLFFightInput Winch = Look(Contact, true);
+	Fight.WaitUntilStill(Winch);
+	if (!TestTrue(TEXT("the first warning is still active"), Sim.Man(1).State == ELFManState::Rattled)) return false;
+	Fight.Tick(Firing(Winch));
+	TestTrue(TEXT("new winch warning even when already rattled"), Fight.Record.bWinchTripped);
+	TestEqual(TEXT("no duplicate rattle events"), Fight.Count(ELFFightEventType::ManRattled), 4);
+	for (int32 Index = 1; Index < LFManCount; ++Index)
+	{
+		const FLFFightInput AtMan = Look(Sim.Man(Index).Chest(), true);
+		Fight.WaitUntilStill(AtMan);
+		Fight.Tick(Calling(AtMan));
+	}
+	TestTrue(TEXT("fresh warning restores all three calls"), Sim.IsWon() && Fight.Record.LiveRounds() == 3);
 	return true;
 }
 

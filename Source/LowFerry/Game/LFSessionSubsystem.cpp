@@ -314,6 +314,13 @@ void ULFSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Night = 1;
 	BaseSeed = LFSessionPrivate::DefaultSeed;
 	FParse::Value(FCommandLine::Get(), TEXT("Seed="), BaseSeed);
+	const TCHAR* Args = FCommandLine::Get();
+	if (FParse::Param(Args, TEXT("LFClassic"))) Combat = FLFCombatSettings::Classic();
+	if (FParse::Param(Args, TEXT("LFNoAssist"))) Combat.bAssist = false;
+	if (FParse::Param(Args, TEXT("LFShortWarning"))) Combat.bLongWarning = false;
+	if (FParse::Param(Args, TEXT("LFOriginalOpening"))) Combat.bEarlyDraw = false;
+	Combat.bExtended = FParse::Param(Args, TEXT("LFExtended"));
+	Combat.bToggle = FParse::Param(Args, TEXT("LFToggle"));
 	bPrefersFirstPerson = false;
 
 	SessionStart = FPlatformTime::Seconds();

@@ -9,6 +9,8 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "LowFerry.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Operator/LFOperatorCall.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
@@ -233,7 +235,19 @@ void ALFGameMode::Tick(float DeltaSeconds)
 	{
 		bSaidArrival = true;
 		RefreshWorld();
-		Controller->Announce(LFStory::ScreenLine(ELFScreenLine::Arrival), Local::ArrivalBannerSeconds);
+		// Optional rehearsal uses the ordinary deck, retries and aftermath. Keep it
+		// distinguishable in the log from a player who actually learned all four secrets.
+		if (FParse::Param(FCommandLine::Get(), TEXT("LFDeck")))
+		{
+			if (ULFSessionSubsystem* Session = GetSession()) Session->LogEvent(TEXT("deck_rehearsal"));
+			Record.TakeJob();
+			for (int32 Index = 0; Index < LFManCount; ++Index) Record.LearnSecret(LFManAt(Index));
+			StartFight();
+		}
+		else
+		{
+			Controller->Announce(LFStory::ScreenLine(ELFScreenLine::Arrival), Local::ArrivalBannerSeconds);
+		}
 	}
 
 	// The gangway is barred for the length of the fight. Say so when the player goes to it.

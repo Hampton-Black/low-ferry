@@ -10,8 +10,11 @@ struct FLFHudManWord
 	/** Where the word sits, in viewport pixels from the top left. */
 	FVector2D Screen = FVector2D::ZeroVector;
 	FString Text;
-	/** Drawn in the warm colour: a call would back him down. */
+	/** A known, rattled man gets a shrinking white rule through recovery. */
 	bool bRattled = false;
+	bool bListening = false;
+	bool bAimed = false;
+	float Listening01 = 0.0f;
 	bool bShown = false;
 };
 
@@ -25,6 +28,15 @@ struct FLFHudManWord
  */
 struct FLFHudModel
 {
+	// Only the pause card shows these controls. The controller owns the settings.
+	bool bPauseHelp = false;
+	bool bClassic = false;
+	bool bToggle = false;
+	bool bExtended = false;
+	bool bAssist = true;
+	bool bLongWarning = true;
+	TFunction<void(int32)> OnCombatSetting;
+
 	// --- The gun: six chambers, bottom right ---------------------------------
 	ELFChamber Chambers[LFChamberCount] = { ELFChamber::Live, ELFChamber::Live, ELFChamber::Live, ELFChamber::Live, ELFChamber::Live, ELFChamber::Empty };
 	/** A name under a spent chamber, or "". */
@@ -59,6 +71,15 @@ struct FLFHudModel
 
 	// --- The fight --------------------------------------------------------------
 	bool bInFight = false;
+	/** One short description of the actual path, including any warning before its endpoint. */
+	FString ShotReadout;
+	bool bDisarm = false;
+	bool bLethal = false;
+	bool bWarning = false;
+	bool bAssistedShot = false;
+	bool bHasRound = false;
+	/** The instruction to follow a warning, shown while the breath recovers. */
+	FString NextBreath;
 	bool bStill = false;
 	/** 1 = full breath, 0 = out. */
 	float Breath01 = 1.0f;
