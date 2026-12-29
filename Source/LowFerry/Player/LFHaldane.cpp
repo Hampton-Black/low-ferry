@@ -6,6 +6,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
+#include "Fight/LFShowdown.h"
+#include "Materials/MaterialInterface.h"
 #include "Game/LFGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/CommandLine.h"
@@ -187,6 +189,35 @@ void ULFHaldane::Speak()
 	SinceShot = SinceEmpty = 10;
 }
 
+void ULFHaldane::SetIron(bool bKa, bool bQuick)
+{
+	if (!Bronze) Bronze = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Ferry/M_Bronze.M_Bronze"));
+	UStaticMeshComponent* const Parts[] = { Frame, Cylinder, Hammer, Trigger };
+	const bool bFirst = Steel.IsEmpty();
+	int32 Next = 0;
+	for (UStaticMeshComponent* Part : Parts)
+	{
+		for (int32 Slot = 0; Slot < Part->GetNumMaterials(); ++Slot, ++Next)
+		{
+			if (bFirst) Steel.Add(Part->GetMaterial(Slot));
+			// The grip keeps its wood and the sights their dark.
+			const FString Name = Steel[Next] ? Steel[Next]->GetName() : FString();
+			if (Name.Contains(TEXT("Blued")) || Name.Contains(TEXT("Steel")))
+			{
+				Part->SetMaterial(Slot, bKa && Bronze ? Bronze.Get() : Steel[Next].Get());
+			}
+		}
+	}
+	LastSlot = 0;
+	SinceShot = 10;
+	if (bQuick)
+	{
+		// One gun goes home as the other clears leather. Only the second is worth seeing.
+		DrawAlpha = FMath::Min(DrawAlpha, 0.60f);
+		Raise = FMath::Min(Raise, 0.25f);
+	}
+}
+
 void ULFHaldane::Empty()
 {
 	SinceEmpty = 0;
@@ -358,12 +389,12 @@ void ULFHaldane::PlantOnLoad()
 	Body->SetRelativeLocation(Body->GetRelativeLocation() + Shift.GetClampedToMaxSize(23.) * Weight);
 }
 
-void ULFHaldane::SetCylinder(const FLFNightRecord& Night, float Cock)
+void ULFHaldane::SetCylinder(const ELFChamber* Chambers, float Cock)
 {
 	int32 Next = LFChamberCount - 1;
 	for (int32 I = 0; I < LFChamberCount; ++I)
 	{
-		const ELFChamber State = Night.Chambers[I];
+		const ELFChamber State = Chambers[I];
 		if (State == ELFChamber::Live) Next = FMath::Min(Next, I);
 		UStaticMesh* Mesh = State == ELFChamber::Spent ? SpentMesh.Get() : LiveMesh.Get();
 		if (Brass[I]->GetStaticMesh() != Mesh) Brass[I]->SetStaticMesh(Mesh);
@@ -372,7 +403,8 @@ void ULFHaldane::SetCylinder(const FLFNightRecord& Night, float Cock)
 	}
 	const bool bLoaded = Next < LFChamberCount - 1;
 	const float Slot = FMath::Lerp(float(LastSlot), float(Next), Cock);
-	Cylinder->SetRelativeRotation(FRotator(0, 0, -60 * Slot));
+	// A reload spins it round as the thumb feeds it.
+	Cylinder->SetRelativeRotation(FRotator(0, 0, -60 * Slot - 720 * FMath::SmoothStep(0.f, 1.f, Loading)));
 	Hammer->SetRelativeRotation(FRotator(bLoaded ? 32 * Cock * DrawAlpha : 0, 0, 0));
 	const float Pull = 1 - FMath::SmoothStep(0.04f, 0.19f, FMath::Min(SinceShot, SinceEmpty));
 	Trigger->SetRelativeRotation(FRotator(-17 * Pull, 0, 0));
@@ -387,7 +419,9 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 	const float SpeakTime = SinceCall / LFTuning::LowerToSpeakSeconds;
 	const float Speak = FMath::SmoothStep(0.0f, 0.4f, SpeakTime) * (1 - FMath::SmoothStep(0.68f, 1.0f, SpeakTime));
 	const float CheckTime = SinceEmpty / LFTuning::EmptySeconds;
-	const float Glance = FMath::SmoothStep(0.0f, 0.3f, CheckTime) * (1 - FMath::SmoothStep(0.55f, 1.0f, CheckTime));
+	const float Glance = FMath::Max(FMath::SmoothStep(0.0f, 0.3f, CheckTime) * (1 - FMath::SmoothStep(0.55f, 1.0f, CheckTime)),
+		// He tips it over and looks down at it for as long as a reload takes.
+		FMath::SmoothStep(0.0f, 0.14f, Loading) * (1 - FMath::SmoothStep(0.9f, 1.0f, Loading)));
 	const float Breath = FMath::Sin(Clock * (2 * UE_PI / LFTuning::AimLoopSeconds));
 	const float Aim = FMath::SmoothStep(0.f, 1.f, Raise);
 	// A is the committed Milestone 2 gesture. B blends captured arm trajectories before
@@ -555,7 +589,9 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 		if (InHand()) Gun.AddToTranslation(Wrist - Target.GetLocation());
 	}
 	Frame->SetRelativeLocationAndRotation(Gun.GetLocation() + Body->GetRelativeLocation(), Gun.GetRotation());
-	SetCylinder(Night, Cock);
+	const ALFGameMode* Game = Owner->GetWorld()->GetAuthGameMode<ALFGameMode>();
+	const ALFShowdown* Duel = Game ? Game->GetShowdown() : nullptr;
+	SetCylinder(Duel ? Duel->Chambers() : Night.Chambers, Cock);
 	Body->BoneSpaceTransforms = Local;
 	Body->MarkRefreshTransformDirty();
 	Body->RefreshBoneTransforms();
@@ -589,10 +625,15 @@ void ULFHaldane::Advance(float Seconds)
 		if (Path.Num() > 1) Sight = (Path[1] - Path[0]).GetSafeNormal();
 		Tremor = 1 - FMath::SmoothStep(0.f, 1.1f, Sim.Player().BreathLeft);
 	}
+	const ALFShowdown* Duel = Game->GetShowdown();
+	Loading = Duel ? Duel->ReloadAlpha() : 0.f;
+	const bool bGunUp = Duel && Duel->IsGunUp();
+	if (bGunUp) Sight = Duel->GunSight();
 	if (SinceShot < LFTuning::RecoilSeconds) Sight = Committed;
-	const bool bAim = (bStill && DrawAlpha >= 0.76f) || SinceShot < LFTuning::RecoilSeconds;
+	const bool bAim = ((bStill || bGunUp) && DrawAlpha >= 0.76f) || SinceShot < LFTuning::RecoilSeconds;
 	Raise = FMath::Clamp(Raise + (bAim ? Seconds : -Seconds) / LFTuning::RaiseSeconds, 0.f, 1.f);
-	Move(Seconds);
+	// His boots keep to the clock his body is moving on. In Ka-Focus that is not the real one.
+	Move(Seconds * Owner->GetActorTimeDilation());
 	Perform(Game->GetRecord());
 	if (bProfile)
 	{

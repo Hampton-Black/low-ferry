@@ -5,6 +5,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
+#include "Fight/LFShowdown.h"
 #include "Game/LFSessionSubsystem.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
@@ -257,7 +258,11 @@ void ALFGameMode::Tick(float DeltaSeconds)
 		RefreshWorld();
 		// Optional rehearsal uses the ordinary deck, retries and aftermath. Keep it
 		// distinguishable in the log from a player who actually learned all four secrets.
-		if (FParse::Param(FCommandLine::Get(), TEXT("LFDeck")))
+		if (FParse::Param(FCommandLine::Get(), TEXT("LFShowdown")))
+		{
+			StartShowdown();
+		}
+		else if (FParse::Param(FCommandLine::Get(), TEXT("LFDeck")))
 		{
 			if (ULFSessionSubsystem* Session = GetSession()) Session->LogEvent(TEXT("deck_rehearsal"));
 			Record.TakeJob();
@@ -637,6 +642,20 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 	default:
 		return;
 	}
+}
+
+void ALFGameMode::StartShowdown()
+{
+	if (Showdown || Record.Phase == ELFPhase::Fight) return;
+	// Every secret is known here, so every glint is open. In the game, investigation opens them.
+	Record.TakeJob();
+	for (int32 Index = 0; Index < LFManCount; ++Index) Record.LearnSecret(LFManAt(Index));
+	if (!Record.BeginFight()) return;
+	if (ULFSessionSubsystem* Session = GetSession()) Session->LogEvent(TEXT("showdown_begin"));
+	if (Town) Town->SetFightStaging(true);
+	RefreshWorld();
+	Showdown = GetWorld()->SpawnActor<ALFShowdown>(ALFShowdown::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+	if (Showdown) Showdown->Begin();
 }
 
 void ALFGameMode::StartFight()

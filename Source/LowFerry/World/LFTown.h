@@ -95,6 +95,8 @@ public:
 	void SetFightStaging(bool bFightOn);
 	void PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
 	void PlayDeckContact(ELFProp Prop);
+	void PlayDeckCue(FName Key, float Gain, float Pitch) { FerryAudio.Play(Key, Gain, Pitch); }
+	void HushDeck(float RealSeconds) { FerryAudio.Hush(RealSeconds); }
 	const FLFFerrySet& GetFerry() const { return Ferry; }
 	const FLFPikeHouse& GetPikeHouse() const { return PikeHouse; }
 	const FLFWellSet& GetWell() const { return Waterworks; }

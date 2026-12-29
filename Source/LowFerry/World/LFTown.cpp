@@ -12,6 +12,7 @@
 #include "Engine/EngineTypes.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
+#include "Fight/LFShowdown.h"
 #include "Game/LFGameMode.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
@@ -647,8 +648,11 @@ void ALFTown::Tick(float DeltaSeconds)
 		const ALFGameMode* Mode = GetWorld()->GetAuthGameMode<ALFGameMode>();
 		const ALFFightDirector* Fight = Mode && bFightStaging ? Mode->GetFightDirector() : nullptr;
 		const bool bStill = Fight && Fight->IsFightOn() && Fight->GetSim().Player().bStill;
+		// Ka-Focus slows this actor's own clock, so the deck hangs in the air with everything else.
+		// What is heard keeps real time: the pulse comes up while he looks.
+		const bool bFocused = Mode && Mode->GetShowdown() && Mode->GetShowdown()->IsFocused();
 		Ferry.Tick(DeltaSeconds, bStill);
-		FerryAudio.Tick(DeltaSeconds, Mode ? Mode->GetLFPlayer() : nullptr, bStill);
+		FerryAudio.Tick(FMath::Min(GetWorld()->DeltaRealTimeSeconds, 0.1f), Mode ? Mode->GetLFPlayer() : nullptr, bStill || bFocused);
 		if (Mode && Mode->GetLFPlayer() && !bFightStaging && Ferry.IsBuilt())
 		{
 			const FVector Player = Mode->GetLFPlayer()->GetFeetLocation() + FVector::UpVector * LFDeck::PlayerEye;

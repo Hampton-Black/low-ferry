@@ -8,6 +8,7 @@
 
 class ALFTown;
 class ALFFightDirector;
+class ALFShowdown;
 class ALFPlayerController;
 class ALFPlayerCharacter;
 class ULFOperatorCall;
@@ -39,6 +40,8 @@ public:
 	const FLFNightRecord& GetRecord() const { return Record; }
 	ALFTown* GetTown() const { return Town; }
 	ALFFightDirector* GetFightDirector() const { return FightDirector; }
+	/** The real-time showdown, or null in an ordinary night. */
+	ALFShowdown* GetShowdown() const { return Showdown; }
 	ULFOperatorCall* GetOperatorCall() const { return OperatorCall; }
 	ULFSessionSubsystem* GetSession() const;
 	ALFPlayerController* GetLFController() const;
@@ -61,6 +64,8 @@ public:
 
 	/** Ready. Night falls, the player is put at the fight's start on the deck with the gun out, and the men are there. */
 	void StartFight();
+	/** The same deck, with the two guns, Ka-Focus and four men in real time. Started by -LFShowdown. */
+	void StartShowdown();
 	/** Called by the fight director a beat after the last man is dealt with. */
 	void OnFightWon();
 
@@ -93,6 +98,8 @@ private:
 	TObjectPtr<ALFTown> Town;
 	UPROPERTY()
 	TObjectPtr<ALFFightDirector> FightDirector;
+	UPROPERTY()
+	TObjectPtr<ALFShowdown> Showdown;
 	UPROPERTY()
 	TObjectPtr<ULFOperatorCall> OperatorCall;
 

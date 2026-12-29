@@ -347,7 +347,7 @@ void ALFPlayerController::Tick(float DeltaSeconds)
 	}
 
 	// --- The fade ---
-	const float Step = FMath::Clamp(DeltaSeconds, 0.0f, Local::FadeMaxStep) / FMath::Max(FadeSeconds, Local::FadeMinSeconds);
+	const float Step = FMath::Clamp(GetWorld()->DeltaRealTimeSeconds, 0.0f, Local::FadeMaxStep) / FMath::Max(FadeSeconds, Local::FadeMinSeconds);
 	switch (FadePhase)
 	{
 	case 1:

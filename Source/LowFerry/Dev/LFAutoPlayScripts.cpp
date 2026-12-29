@@ -11,6 +11,8 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
+#include "Fight/LFShowdown.h"
+#include "Kismet/GameplayStatics.h"
 #include "Game/LFGameMode.h"
 #include "Game/LFInteract.h"
 #include "Game/LFSessionSubsystem.h"
@@ -5866,10 +5868,139 @@ namespace LFAutoPlayScriptsPrivate
 		}));
 		Snap(Out, TEXT("after_replay"));
 	}
+
+	ALFShowdown* Duel(ULFAutoPlaySubsystem& Auto)
+	{
+		ALFGameMode* Mode = GM(Auto);
+		return Mode ? Mode->GetShowdown() : nullptr;
+	}
+
+	/** Turns the player's own camera until the middle of the screen is on the point, for this many seconds or until it is locked. */
+	FLFAutoStep AimDuel(const FString& Name, double Seconds, FPointSource At, ELFKaShot UntilLock = ELFKaShot::None)
+	{
+		FLFAutoStep Step;
+		Step.Name = Name;
+		Step.TimeoutSeconds = Seconds + 10.0;
+		Step.Run = [Name, Seconds, UntilLock, At = MoveTemp(At)](ULFAutoPlaySubsystem& Auto, double StepSeconds)
+		{
+			FVector Eye, Way;
+			Auto.GetPlayer()->GetAim(Eye, Way);
+			Auto.GetPlayerController()->SetControlRotation((At(Auto) - Eye).Rotation());
+			if (UntilLock == ELFKaShot::None) return StepSeconds >= Seconds;
+			if (Duel(Auto)->GetLock().Shot == UntilLock && StepSeconds > 0.4) return true;
+			if (StepSeconds < Seconds) return false;
+			Auto.Fail(TEXT("no lock: ") + Name);
+			return true;
+		};
+		return Step;
+	}
+
+	/** The real-time showdown: the timed reload, a trigger with nothing held, a prepared shot and an erasure. */
+	void BuildShowdown(FSteps& Out)
+	{
+		namespace T = LFShowdownTuning;
+		const FPointSource Sky = [](ULFAutoPlaySubsystem&) { return FVector(3300.0, 0.0, 1500.0); };
+		const FPointSource AtBell = [](ULFAutoPlaySubsystem&) { return LFDeck::PropCentre(ELFProp::Bell); };
+		const FPointSource AtWick = [](ULFAutoPlaySubsystem& Auto) { return Duel(Auto)->GetMan(LFIndex(ELFMan::Marrow)).Head(); };
+		auto Slowed = [](ULFAutoPlaySubsystem& Auto) { return UGameplayStatics::GetGlobalTimeDilation(Auto.GetGameWorld()); };
+
+		Out.Add(Expect(TEXT("the showdown needs -LFShowdown"), [](ULFAutoPlaySubsystem& Auto) { return Duel(Auto) != nullptr; }, 12.0));
+		Out.Add(Wait(TEXT("let the deck load"), 2.5));
+		Snap(Out, TEXT("standoff"));
+		Out.Add(Do(TEXT("draw"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Duel(Auto)->PressFire();
+			Auto.Check(Duel(Auto)->IsDrawn(), TEXT("the first press should draw"));
+			CheckEqual(Auto, Duel(Auto)->GetScrap().Loaded, T::ScrapChambers, TEXT("drawing fires nothing"));
+			Duel(Auto)->SetAimHeld(true);
+			Duel(Auto)->SetUnharmed(true);
+		}));
+		Out.Add(AimDuel(TEXT("aim at Wick"), 1.0, AtWick));
+		Snap(Out, TEXT("scrap_aim"));
+
+		// Six into the sky, then the timed reload.
+		auto Empty = [&Out, Sky]()
+		{
+			for (int32 I = 0; I < T::ScrapChambers; ++I)
+			{
+				Out.Add(AimDuel(TEXT("point at the sky"), T::ScrapInterval + 0.05, Sky));
+				Out.Add(Do(TEXT("scrap"), [](ULFAutoPlaySubsystem& Auto) { Duel(Auto)->PressFire(); }));
+			}
+			Out.Add(Do(TEXT("empty"), [](ULFAutoPlaySubsystem& Auto) { CheckEqual(Auto, Duel(Auto)->GetScrap().Loaded, 0, TEXT("scrap left")); }));
+		};
+		Empty();
+		Out.Add(Do(TEXT("start a reload"), [](ULFAutoPlaySubsystem& Auto) { Duel(Auto)->PressReload(); }));
+		Out.Add(Until(TEXT("into the window"), 5.0, [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Duel(Auto)->GetScrap().Progress() * T::ReloadSeconds >= T::ReloadWindowOpens + 0.03f;
+		}));
+		Out.Add(Do(TEXT("the trick"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Duel(Auto)->PressReload();
+			Auto.Check(Duel(Auto)->GetScrap().IsQuick(), TEXT("the timed press was not taken"));
+			Auto.Shot(TEXT("reload_trick"));
+		}));
+		Out.Add(Expect(TEXT("six at once"), [](ULFAutoPlaySubsystem& Auto) { return Duel(Auto)->GetScrap().Loaded == T::ScrapChambers; }, 0.6));
+
+		// Into focus, and a trigger pulled on nothing.
+		Out.Add(Do(TEXT("Ka-Focus"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Duel(Auto)->SetAimHeld(false);
+			Duel(Auto)->SetFocusHeld(true);
+		}));
+		Out.Add(AimDuel(TEXT("look at nothing"), 0.6, Sky));
+		Out.Add(Do(TEXT("nothing held, nothing spent"), [Slowed](ULFAutoPlaySubsystem& Auto)
+		{
+			Duel(Auto)->PressFire();
+			CheckEqual(Auto, Duel(Auto)->GetKa().Rounds, T::KaRounds, TEXT("Ka rounds after an empty trigger"));
+			Auto.Check(Slowed(Auto) < 0.2f, TEXT("the world is not slowed"));
+			Auto.Note(TEXT("dilation_percent"), FMath::RoundToInt(100.0f * Slowed(Auto)));
+		}));
+		Out.Add(AimDuel(TEXT("hold the bell"), 2.0, AtBell, ELFKaShot::Trick));
+		Out.Add(Do(TEXT("shot focus"), [](ULFAutoPlaySubsystem& Auto) { Auto.Shot(TEXT("focus_bell")); }));
+		Out.Add(Do(TEXT("the prepared shot"), [](ULFAutoPlaySubsystem& Auto) { Duel(Auto)->PressFire(); }));
+		Out.Add(Wait(TEXT("behind the round"), T::TrickFlight * 0.35));
+		Out.Add(Do(TEXT("shot bullet"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(Duel(Auto)->IsFollowing(), TEXT("the camera is not on the round"));
+			Auto.Shot(TEXT("bullet_camera"));
+		}));
+		Out.Add(Until(TEXT("it lands"), 8.0, [](ULFAutoPlaySubsystem& Auto) { return !Duel(Auto)->IsRoundFlying(); }));
+		Out.Add(Do(TEXT("Odell has no gun and the lamp is out"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckEqual(Auto, Duel(Auto)->GetKa().Rounds, T::KaRounds - 1, TEXT("Ka rounds after the bell"));
+			Auto.Check(!Duel(Auto)->GetMan(LFIndex(ELFMan::Pike)).IsInFight() && Rec(Auto).bLampOut, TEXT("the bell shot did not end as written"));
+			Duel(Auto)->SetFocusHeld(false);
+		}));
+		Out.Add(Wait(TEXT("breathe"), 3.0));
+		// The slowed world would never bring him out of cover, so catch him in the open first.
+		Out.Add(Until(TEXT("Wick steps out"), 60.0, [](ULFAutoPlaySubsystem& Auto) { return Duel(Auto)->GetMan(LFIndex(ELFMan::Marrow)).IsOut(); }));
+		Out.Add(Do(TEXT("focus again"), [Slowed](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(Slowed(Auto) > 0.95f, TEXT("the world did not come back to speed"));
+			Duel(Auto)->SetFocusHeld(true);
+		}));
+		Out.Add(AimDuel(TEXT("find Wick"), 4.0, AtWick, ELFKaShot::Lethal));
+		Out.Add(Do(TEXT("shot lethal"), [](ULFAutoPlaySubsystem& Auto) { Auto.Shot(TEXT("focus_lethal")); }));
+		Out.Add(Do(TEXT("erase him"), [](ULFAutoPlaySubsystem& Auto) { Duel(Auto)->PressFire(); }));
+		Out.Add(Wait(TEXT("the haze"), 0.35));
+		Out.Add(Do(TEXT("shot erasure"), [](ULFAutoPlaySubsystem& Auto) { Auto.Shot(TEXT("erasure")); }));
+		Out.Add(Until(TEXT("the round is gone"), 8.0, [](ULFAutoPlaySubsystem& Auto) { return !Duel(Auto)->IsRoundFlying(); }));
+		Out.Add(Do(TEXT("nobody there"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(Duel(Auto)->GetMan(LFIndex(ELFMan::Marrow)).Phase == ELFGunmanPhase::Gone, TEXT("Wick is still there"));
+			Duel(Auto)->SetFocusHeld(false);
+		}));
+	}
 }
 
 bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 {
+	if (ScriptName == TEXT("showdown"))
+	{
+		LFAutoPlayScriptsPrivate::BuildShowdown(Out);
+		return true;
+	}
 	if (ScriptName == TEXT("bell"))
 	{
 		LFAutoPlayScriptsPrivate::BuildBell(Out);

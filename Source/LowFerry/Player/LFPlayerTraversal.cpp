@@ -5,6 +5,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
+#include "Fight/LFShowdown.h"
 #include "Game/LFGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -48,7 +49,9 @@ void ALFPlayerCharacter::OnDuck()
 
 void ALFPlayerCharacter::UpdateStance(float Seconds)
 {
-	const bool bFighting = InGunfight();
+	// The showdown wants the same body: down behind a crate when he stops, up when the gun comes up.
+	const ALFShowdown* Duel = GetShowdown();
+	const bool bFighting = InGunfight() || (Duel && Duel->IsDrawn());
 	const bool bGround = GetCharacterMovement()->IsMovingOnGround();
 	const bool bStopped = !bMoveKeyDown && GetVelocity().Size2D() <= LFTuning::StillMaxSpeed;
 	const FVector Ahead = LFPlayerTraversalPrivate::Forward(*this);
@@ -56,8 +59,8 @@ void ALFPlayerCharacter::UpdateStance(float Seconds)
 	bSheltering = bFighting && bGround && bStopped && Nearby.CanShelter();
 	if (!Nearby.CanShelter() || !bFighting) bLeaveCover = false;
 	PeekHold = FMath::Max(0.f, PeekHold - Seconds);
-	const bool bStill = bFighting && GetWorld()->GetAuthGameMode<ALFGameMode>()->GetFightDirector()->GetSim().Player().bStill;
-	const bool bPeek = bStill || PeekHold > 0;
+	const bool bStill = InGunfight() && GetWorld()->GetAuthGameMode<ALFGameMode>()->GetFightDirector()->GetSim().Player().bStill;
+	const bool bPeek = bStill || PeekHold > 0 || (Duel && Duel->IsGunUp());
 	bLowering = bGround && (bDuck || (bSheltering && !bLeaveCover)) && !bPeek;
 	if (bLowering) Crouch();
 	else UnCrouch();
@@ -101,7 +104,7 @@ bool ALFPlayerCharacter::TryVault(const FLFLoadFace& Face)
 	const FVector Start = GetActorLocation();
 	// The running take uses the right palm. Use the two-handed take with its left
 	// plant when armed, so his right wrist can keep the revolver clear of the lid.
-	const bool bRun = !InGunfight() && GetVelocity().Dot(Face.Through) > LFTuning::JogStartSpeed;
+	const bool bRun = !InGunfight() && !GetShowdown() && GetVelocity().Dot(Face.Through) > LFTuning::JogStartSpeed;
 	const FCollisionShape Hull = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight());
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(LowFerryVault), false, this);
 	Query.AddIgnoredComponent(Cargo);

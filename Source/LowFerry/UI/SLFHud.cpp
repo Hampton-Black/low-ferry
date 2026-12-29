@@ -1775,7 +1775,7 @@ void SLFHud::Construct(const FArguments& InArgs)
 		[
 			SNew(Hud::SLFHudCylinder)
 			.Model(M)
-			.Visibility(EVisibility::HitTestInvisible)
+			.Visibility_Lambda([M]() { return M->bShowdown ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
 		]
 
 		+ SOverlay::Slot()

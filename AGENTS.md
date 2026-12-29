@@ -10,8 +10,9 @@ Run these from the project root. They need Unreal 5.9 at `/Users/Shared/Epic Gam
 | - | - | - |
 | Build | `Scripts/build.sh` | `BUILD OK` or the first errors |
 | Run the unit tests (no window) | `Scripts/test.sh` | `TESTS OK: N passed, 0 failed` or the failures |
-| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `family -Seed=2`, `traversal -Seed=2`, `ferry`, `bell -Seed=2`, `animation`, `haldane`, `deck`, `night-kill`, `night-bounce`, `night-shot`, `keys`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
+| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `family -Seed=2`, `traversal -Seed=2`, `ferry`, `bell -Seed=2`, `animation`, `haldane`, `deck`, `night-kill`, `night-bounce`, `night-shot`, `keys`, `showdown`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
 | Play it yourself | `Scripts/play.sh` (builds first if the source is newer than the compiled game) | a game window |
+| Play the real-time showdown (two guns, Ka-Focus) | `Scripts/play.sh -LFShowdown` | a game window |
 | Check the live Operator (the owner runs this, with his key) | `Scripts/check_operator.sh` | `OPERATOR OK` or `OPERATOR FAILED` with the status and Venice's error |
 
 Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever happened.
@@ -36,8 +37,8 @@ Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever hap
 - **Rules own the facts; the AI only speaks from them.** The Operator's move is checked, her line is checked, and nothing she or the player says can bring anyone back. Only a cartridge does.
 - **The town never names a forgotten man.** `LowFerry.Story.Forgetting` searches every line for every ending. Keep it passing when you touch any text.
 - **Original setting.** No name, place or line from any published book.
-- **Numbers live in `Rules/LFTuning.h`.** Nowhere else.
-- **No timers, no time dilation.** Count real seconds in `Tick`. The slow-motion is the men's clocks inside `FLFFightSim`.
+- **Numbers live in `Rules/LFTuning.h`,** and the showdown's in `Rules/LFShowdownTuning.h`. Nowhere else.
+- **No timers.** Count seconds in `Tick`. The old fight's slow-motion is the men's clocks inside `FLFFightSim`. The showdown (`-LFShowdown`) slows the whole world with global time dilation instead: aiming, cameras, guns and the screen must read `DeltaRealTimeSeconds`, and the men and the deck the ordinary `DeltaSeconds`. See [docs/specs/2026-12-29-showdown.md](docs/specs/2026-12-29-showdown.md).
 - **Project assets.** Milestone 2 adds Haldane, his motions and his revolver. Milestone 3 adds the [ferry, surroundings and deck audio](SourceArt/Ferry/README.md). Milestone 4A adds the [family at the bar](SourceArt/Family/README.md), [traversal](SourceArt/Motion/README.md) and the saloon props. Use `-LFBlockout` for the original set and grey townspeople. Keep the rest in engine basic shapes, Slate and world text. Further changes are a decision for the owner.
 - **The Venice key** comes from the environment or `.env`. Never log it, print it, commit it or put it on a command line. It is sent only over https, or to the stand-in on this machine.
 

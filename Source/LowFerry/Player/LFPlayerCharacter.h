@@ -6,6 +6,7 @@
 #include "LFPlayerCharacter.generated.h"
 
 class ALFGameMode;
+class ALFShowdown;
 class UCameraComponent;
 class ULFHaldane;
 class USpringArmComponent;
@@ -102,6 +103,9 @@ public:
 	void SetGunDrawn(bool bDrawn);
 	/** Drives the visible revolver only. The control rotation and rules muzzle stay fixed. */
 	void SetGunPose(float Recoil, float Lower);
+	/** Which of the two guns is in his hand. bQuick snatches the new one up instead of drawing it slowly. */
+	void SetIron(bool bKa, bool bQuick);
+	void SetJog(bool bOn) { bJog = bOn; }
 
 	/** Puts him somewhere at once, facing Yaw, standing still. Used for the fight's start, the laundromat and scripted runs. */
 	void PlaceAt(const FVector& Feet, double YawDegrees);
@@ -123,6 +127,7 @@ private:
 	void EndVault(bool bLanded);
 	void StepVault(float Seconds);
 	bool InGunfight() const;
+	const ALFShowdown* GetShowdown() const;
 	void BuildFigure();
 	/** Hides his own body from his own view in first person, and when a wall has pushed the camera up against his back. */
 	void ApplyFigureSeen();

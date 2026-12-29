@@ -10,6 +10,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "Engine/GameInstance.h"
 #include "Fight/LFFightDirector.h"
+#include "Fight/LFShowdown.h"
 #include "Game/LFGameMode.h"
 #include "Game/LFSessionSubsystem.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -194,6 +195,13 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 	}
 	CameraBoom->TargetArmLength = FMath::Lerp(Local::BoomLength, LFTuning::OfficeCameraLength, float(Inside));
 	CameraBoom->SocketOffset.Y = FMath::Lerp(Local::ShoulderOffset, double(LFTuning::OfficeCameraShoulder), Inside);
+	const ALFShowdown* Duel = GetShowdown();
+	if (Duel)
+	{
+		const FVector Boom = Duel->Boom(FVector(Local::BoomLength, Local::ShoulderOffset, Local::BoomRise));
+		CameraBoom->TargetArmLength = Boom.X;
+		CameraBoom->SocketOffset = FVector(0.0, Boom.Y, Boom.Z);
+	}
 
 	// With a wall at his back the boom is cut short and his own coat would fill the view.
 	// Two distances, so the figure does not flicker at the edge.
@@ -201,8 +209,14 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 	if (!bFirstPerson)
 	{
 		const double Reach = FVector::Dist(ThirdPersonCamera->GetComponentLocation(), GetActorLocation());
-		const double Limit = bCameraClose ? FMath::Lerp(Local::CameraClearBeyond, LFTuning::OfficeCameraClear, Inside)
+		double Limit = bCameraClose ? FMath::Lerp(Local::CameraClearBeyond, LFTuning::OfficeCameraClear, Inside)
 			: FMath::Lerp(Local::CameraCloseWithin, LFTuning::OfficeCameraHide, Inside);
+		if (Duel)
+		{
+			// The showdown's cameras stand closer on purpose. Hide him only when a wall has cut one short.
+			const double Meant = FVector(CameraBoom->TargetArmLength, CameraBoom->SocketOffset.Y, CameraBoom->SocketOffset.Z).Size();
+			Limit = FMath::Min(Limit, Meant * (bCameraClose ? 0.70 : 0.58));
+		}
 		bClose = Reach < Limit;
 	}
 	if (bClose != bCameraClose)
@@ -375,6 +389,17 @@ void ALFPlayerCharacter::SetGunPose(float Recoil, float Lower)
 	}
 }
 
+const ALFShowdown* ALFPlayerCharacter::GetShowdown() const
+{
+	const ALFGameMode* Game = GetWorld() ? GetWorld()->GetAuthGameMode<ALFGameMode>() : nullptr;
+	return Game ? Game->GetShowdown() : nullptr;
+}
+
+void ALFPlayerCharacter::SetIron(bool bKa, bool bQuick)
+{
+	if (Haldane) Haldane->SetIron(bKa, bQuick);
+}
+
 void ALFPlayerCharacter::SetGunDrawn(bool bDrawn)
 {
 	if (Haldane) Haldane->Draw(bDrawn);
@@ -528,6 +553,7 @@ void ALFPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult
 	Super::CalcCamera(DeltaTime, OutResult);
 	// Only the projection changes. GetAim, the control rotation and the gun never move with it.
 	OutResult.FOV += LFTuning::BellExtraFov * FMath::SmoothStep(0.f, 1.f, BellLens);
+	if (const ALFShowdown* Duel = GetShowdown()) Duel->ComposeView(OutResult);
 	if (SubjectFov > 0)
 	{
 		const float Push = FMath::SmoothStep(0.f, 2.6f, SubjectTime) * .04f;

@@ -76,6 +76,7 @@ void FLFFerryAudio::Build(AActor* Owner)
 
 void FLFFerryAudio::Play(FName Key, float Gain, float Pitch) const
 {
+	if (!Air || HushLeft > 0.0f) return;
 	if (USoundWave* Sound = Library.FindRef(Key))
 	{
 		UGameplayStatics::PlaySound2D(Air, Sound, Gain, Pitch);
@@ -143,6 +144,11 @@ void FLFFerryAudio::Tick(float Seconds, const ALFPlayerCharacter* Player, bool b
 		Silence();
 		return;
 	}
+	if (HushLeft > 0.0f)
+	{
+		HushLeft -= Seconds;
+		return;
+	}
 	for (int32 I = 0; I < Pending.Num();)
 	{
 		FCue& Cue = Pending[I];
@@ -203,6 +209,12 @@ void FLFFerryAudio::Tick(float Seconds, const ALFPlayerCharacter* Player, bool b
 		Play(Boots[Plant % 4], LFTuning::FerryStepLevel * Level, (bOnGangway ? 0.86f : 0.96f) + Run * 0.12f);
 	}
 	Contact = Plant;
+}
+
+void FLFFerryAudio::Hush(float Seconds)
+{
+	Silence();
+	HushLeft = Seconds;
 }
 
 void FLFFerryAudio::Silence()

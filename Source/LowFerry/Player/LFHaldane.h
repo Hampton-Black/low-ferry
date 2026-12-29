@@ -10,6 +10,7 @@ class ALFPlayerCharacter;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
 struct FLFNightRecord;
+enum class ELFChamber : uint8;
 
 /** The visible performance on the existing pawn. Nothing here can spend a round or change the view. */
 UCLASS()
@@ -26,6 +27,8 @@ public:
 	void Fire(const TArray<FVector>& Path, int32 Chamber);
 	void Speak();
 	void Empty();
+	/** The scrap gun, or the Ka gun: the same casting in bronze. bQuick has it half out of the leather already. */
+	void SetIron(bool bKa, bool bQuick);
 
 	void SelectTake(bool bTakeB);
 	bool IsTakeB() const { return bSelectedB; }
@@ -43,7 +46,7 @@ private:
 	void Move(float Seconds);
 	void PlantOnLoad();
 	void Perform(const FLFNightRecord& Night);
-	void SetCylinder(const FLFNightRecord& Night, float Cock);
+	void SetCylinder(const ELFChamber* Chambers, float Cock);
 	void ToActor(int32 Index);
 
 	UPROPERTY()
@@ -60,6 +63,11 @@ private:
 	TObjectPtr<UStaticMeshComponent> Hammer;
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> Brass;
+	UPROPERTY()
+	TObjectPtr<class UMaterialInterface> Bronze;
+	/** What the steel parts wear, in the order Frame, Cylinder, Hammer, Trigger. */
+	UPROPERTY()
+	TArray<TObjectPtr<class UMaterialInterface>> Steel;
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> LiveMesh;
 	UPROPERTY()
@@ -97,6 +105,8 @@ private:
 	float SinceShot = 10, SinceCall = 10, SinceEmpty = 10;
 	int32 LastSlot = 0;
 	bool bDraw = false;
+	/** 0 when not reloading, else 0 to 1. */
+	float Loading = 0;
 	bool bProfile = false;
 	int32 Samples = 0;
 	double Cost = 0;

@@ -2,6 +2,7 @@
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
 #   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike
+#   showdown plays the two guns, the timed reload and Ka-Focus in real time.
 #   pike follows Hester and Odell, the portrait, the cap and the second washer. Use -Seed=2.
 #   well checks the well, Tobiah and Jubal, the fight and the fourth drum. Use -Seed=2.
 #   wire checks the office, Wick at the counter and on deck, the closet and the call. Use -Seed=2.
@@ -42,6 +43,8 @@ SCRIPT="${1:?usage: Scripts/autoplay.sh <script>}"
 shift
 if [ "$SCRIPT" = "bell" ]; then
 	set -- -LFDeck "$@"
+elif [ "$SCRIPT" = "showdown" ]; then
+	set -- -LFShowdown "$@"
 elif [ "$SCRIPT" = "deck" ]; then
 	set -- -LFDeck -AutoPlayRealInput "$@"
 elif [ "$SCRIPT" = "traversal" ]; then

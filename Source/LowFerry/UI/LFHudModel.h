@@ -30,6 +30,8 @@ struct FLFHudModel
 {
 	// Only the pause card shows these controls. The controller owns the settings.
 	bool bPauseHelp = false;
+	/** The real-time showdown draws its own guns. */
+	bool bShowdown = false;
 	bool bClassic = false;
 	bool bToggle = false;
 	bool bExtended = false;

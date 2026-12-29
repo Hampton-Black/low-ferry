@@ -24,6 +24,10 @@ struct FLFFerryAudio
 	void Respond(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
 	void Tick(float Seconds, const ALFPlayerCharacter* Player, bool bStill);
 	void Silence();
+	/** One sound from the kit, if it is loaded. Nothing plays during a hush. */
+	void Play(FName Key, float Gain, float Pitch = 1.0f) const;
+	/** Real seconds of nothing at all: the wind too. */
+	void Hush(float Seconds);
 
 private:
 	struct FCue
@@ -33,7 +37,7 @@ private:
 		float Gain;
 		float Pitch;
 	};
-	void Play(FName Key, float Gain, float Pitch = 1.0f) const;
+	float HushLeft = 0.0f;
 
 	UPROPERTY() TMap<FName, TObjectPtr<USoundWave>> Library;
 	UPROPERTY() TObjectPtr<UAudioComponent> Air;
