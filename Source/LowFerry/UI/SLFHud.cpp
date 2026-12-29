@@ -6,6 +6,8 @@
 #include "UI/LFHudModel.h"
 
 #include "Brushes/SlateColorBrush.h"
+#include "Brushes/SlateImageBrush.h"
+#include "Engine/Texture2D.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Fonts/FontMeasure.h"
@@ -238,7 +240,7 @@ namespace LFHudPrivate
 	/** How visible the banner is right now, 0 to 1: in over the first moments, out over the last. */
 	float BannerAlpha(const FLFHudModel& Model)
 	{
-		if (Model.Banner.IsEmpty())
+		if (Model.Banner.IsEmpty() || Model.bSpeechOpen)
 		{
 			return 0.0f;
 		}
@@ -414,6 +416,19 @@ namespace LFHudPrivate
 				Band(OutDrawElements, BandLayer, AllottedGeometry, FVector2f(0.0f, Size.Y - Depth), AcrossSize, Clear, Edge, Orient_Horizontal);
 				Band(OutDrawElements, BandLayer, AllottedGeometry, FVector2f::ZeroVector, DownSize, Edge, Clear, Orient_Vertical);
 				Band(OutDrawElements, BandLayer, AllottedGeometry, FVector2f(Size.X - Depth, 0.0f), DownSize, Clear, Edge, Orient_Vertical);
+			}
+			if (Model->bSpeechOpen && Model->Photograph.IsValid())
+			{
+				UTexture2D* Print = Model->Photograph.Get();
+				const float Aspect = float(Print->GetSizeX()) / FMath::Max(1, Print->GetSizeY());
+				const float H = FMath::Min(Size.Y * .58f, Size.X * .85f / Aspect);
+				const FVector2f Extent(H * Aspect, H);
+				const FVector2f At((Size.X - Extent.X) * .5f, Size.Y * .053f);
+				const FSlateImageBrush Photo(Print, FVector2D(Extent));
+				Pen.Box(LayerId + 3, &White, FVector2f::ZeroVector, Size, FLinearColor(.009f, .006f, .004f, .81f));
+				Pen.Box(LayerId + 4, &White, At - FVector2f(5, 5), Extent + FVector2f(10, 10), FLinearColor(.23f, .17f, .115f));
+				Pen.Box(LayerId + 5, &Photo, At, Extent, FLinearColor::White);
+				return LayerId + 5;
 			}
 			return LayerId + 2;
 		}
@@ -1043,7 +1058,16 @@ namespace LFHudPrivate
 				.ColorAndOpacity(OffWhite)
 				.LineHeightPercentage(1.3f)
 				.AutoWrapText(true)
-				.Text(FText::FromString(TEXT("WASD to walk. Hold Shift to run.\nQ or Right Mouse to slow time. Move to cancel.\nLeft Mouse or Space to fire. Aim at metal to bank a shot.\nHold Shift to bend toward a man whose secret you know.\nShoot the lamp or winch, then call out with F while still.")))
+				.Text_Lambda([M]()
+				{
+					return FText::FromString(FString::Printf(TEXT("WASD move. Ctrl walk or jog. Hold Shift to sprint.\n")
+						TEXT("C crouch or stand. X jump or vault. Space jumps in town.\n")
+						TEXT("Face cargo and stop to duck. %s Q or Right Mouse to rise.\n")
+						TEXT("Left Mouse or Space fires. Aim at metal to bank a shot.\n")
+						TEXT("Hold Shift to bend toward a man whose secret you know.\n")
+						TEXT("Shoot the lamp or winch, then call out with F while still."),
+						M->bToggle ? TEXT("Tap") : TEXT("Hold")));
+				})
 			];
 		static const TCHAR* const Labels[] = { TEXT("Combat"), TEXT("Stillness"), TEXT("Breath"), TEXT("Ricochet assist"), TEXT("Warning window") };
 		for (int32 Key = 6; Key <= 10; ++Key)

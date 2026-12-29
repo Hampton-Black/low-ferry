@@ -39,7 +39,7 @@ void ULFAutoPlaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	// The keys script presses real keys, so the game must bind them as it does for a person.
 	// The controller and the pawn read this switch when they are made, which is after this.
-	if (ScriptName == TEXT("keys") && !FParse::Param(FCommandLine::Get(), TEXT("AutoPlayRealInput")))
+	if ((ScriptName == TEXT("keys") || ScriptName == TEXT("traversal")) && !FParse::Param(FCommandLine::Get(), TEXT("AutoPlayRealInput")))
 	{
 		FCommandLine::Append(TEXT(" -AutoPlayRealInput"));
 	}
@@ -91,13 +91,14 @@ void ULFAutoPlaySubsystem::Shot(const FString& Name)
 	PendingShot = GetOutputDir() / FString::Printf(TEXT("%02d_%s.png"), ShotCount, *Name);
 	ShotWaitFrames = 0;
 	// Inspection cameras frame the artwork alone. Player views keep the HUD.
-	const bool bArtView = ScriptName == TEXT("haldane") || ScriptName == TEXT("ferry") || ScriptName == TEXT("bell");
+	const bool bArtView = ScriptName == TEXT("haldane") || ScriptName == TEXT("ferry") || ScriptName == TEXT("bell")
+		|| ScriptName == TEXT("traversal") || ScriptName == TEXT("family");
 	const bool bShowUI = ScriptName != TEXT("animation") && (!bArtView || !OverviewCamera.IsValid());
 	FScreenshotRequest::RequestScreenshot(PendingShot, bShowUI, /*bAddFilenameSuffix*/ false);
 	UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY shot %s"), *PendingShot);
 }
 
-void ULFAutoPlaySubsystem::ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt, float Fov)
+void ULFAutoPlaySubsystem::ShotFrom(const FString& Name, const FVector& From, const FVector& LookAt, float Fov, int32 SettleFrames)
 {
 	UWorld* World = GetGameWorld();
 	APlayerController* PlayerController = GetPlayerController();
@@ -120,7 +121,7 @@ void ULFAutoPlaySubsystem::ShotFrom(const FString& Name, const FVector& From, co
 
 	// Let the new view render for a few frames before capturing it.
 	DeferredShot = Name;
-	DeferredFrames = 8;
+	DeferredFrames = FMath::Max(1, SettleFrames);
 }
 
 void ULFAutoPlaySubsystem::Fail(const FString& Message)

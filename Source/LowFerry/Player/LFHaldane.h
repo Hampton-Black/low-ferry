@@ -3,22 +3,13 @@
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
 #include "Player/LFArmMotion.h"
+#include "Player/LFBodyClip.h"
 #include "LFHaldane.generated.h"
 
 class ALFPlayerCharacter;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
 struct FLFNightRecord;
-struct FReferenceSkeleton;
-
-/** Sampled parent-relative rotations. Only the pelvis translates. Travel belongs to the capsule. */
-struct FLFHaldaneMotion
-{
-	float Stride = 0;
-	TArray<FVector3f> Pelvis;
-	TArray<FQuat4f> Pose;
-	void Sample(float Phase, float Weight, TArray<FTransform>& Out) const;
-};
 
 /** The visible performance on the existing pawn. Nothing here can spend a round or change the view. */
 UCLASS()
@@ -43,13 +34,14 @@ public:
 	/** Eight alternating contacts in one captured gait cycle. */
 	int32 FootContact() const { return FMath::FloorToInt(Step * 8.0f); }
 	bool InHand() const;
+	bool HasTraversal() const { return bTravelClips; }
 	bool IsSeen() const;
 	FVector Bone(FName Name) const;
 	FVector Tip() const;
 
 private:
-	bool LoadMotion(const FReferenceSkeleton& Rig);
 	void Move(float Seconds);
+	void PlantOnLoad();
 	void Perform(const FLFNightRecord& Night);
 	void SetCylinder(const FLFNightRecord& Night, float Cock);
 	void ToActor(int32 Index);
@@ -74,7 +66,14 @@ private:
 	TObjectPtr<UStaticMesh> SpentMesh;
 
 	// Idle, eight walks, eight runs, the right-hand grip and two pivots.
-	FLFHaldaneMotion Motion[20];
+	FLFBodyClip Motion[20];
+	// Low idle + eight walks, three sprints, two changes of height, two jumps,
+	// falling, two landings and two vaults. The original walk / draw works independently.
+	FLFBodyClip Traverse[21];
+	bool bTravelClips = false;
+	float Sprint = 0, Low = 0, Bank = 0;
+	float AirSeconds = 0, SinceLand = 10, AirMix = 0;
+	bool bWasAirborne = false, bLongJump = false, bWasVault = false;
 	FLFArmMotion Rokoko[3];   // raise, lower, recoil
 	FLFArmMotion Cosindra[2]; // reach, draw
 	bool bSelectedB = false;
@@ -86,6 +85,7 @@ private:
 	TArray<int32> Fingers;
 	TArray<int32> Twists;
 	int32 IndexFinger = 0, Thumb = 0;
+	int32 Support[2] = {}, Knuckle[2] = {}, Distal[2] = {};
 	int32 Upper = 0, Lower = 0, Hand = 0, Thigh = 0, Spine = 0, Neck = 0;
 	FTransform GunInLeather;
 	FVector Sight = FVector::ForwardVector;

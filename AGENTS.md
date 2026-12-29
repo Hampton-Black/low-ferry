@@ -10,7 +10,7 @@ Run these from the project root. They need Unreal 5.9 at `/Users/Shared/Epic Gam
 | - | - | - |
 | Build | `Scripts/build.sh` | `BUILD OK` or the first errors |
 | Run the unit tests (no window) | `Scripts/test.sh` | `TESTS OK: N passed, 0 failed` or the failures |
-| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `ferry`, `bell -Seed=2`, `animation`, `haldane`, `deck`, `night-kill`, `night-bounce`, `night-shot`, `keys`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
+| Let the game play a whole night by itself | `Scripts/autoplay.sh night-talk` (also `family -Seed=2`, `traversal -Seed=2`, `ferry`, `bell -Seed=2`, `animation`, `haldane`, `deck`, `night-kill`, `night-bounce`, `night-shot`, `keys`, `smoke`) | `{"ok":true,...}` and the screenshots it saved in `Saved/AutoPlay/<script>/` |
 | Play it yourself | `Scripts/play.sh` (builds first if the source is newer than the compiled game) | a game window |
 | Check the live Operator (the owner runs this, with his key) | `Scripts/check_operator.sh` | `OPERATOR OK` or `OPERATOR FAILED` with the status and Venice's error |
 
@@ -38,7 +38,7 @@ Read the printed verdict, not the exit code: on Mac, Unreal exits 0 whatever hap
 - **Original setting.** No name, place or line from any published book.
 - **Numbers live in `Rules/LFTuning.h`.** Nowhere else.
 - **No timers, no time dilation.** Count real seconds in `Tick`. The slow-motion is the men's clocks inside `FLFFightSim`.
-- **Project assets.** Milestone 2 adds Haldane, his motions and his revolver. Milestone 3 adds the ferry, its surroundings and deck audio. See [the art kit](SourceArt/Ferry/README.md) for rebuilds. The original deck is available with `-LFBlockout`. Keep the rest in engine basic shapes, Slate and world text. Further changes are a decision for the owner.
+- **Project assets.** Milestone 2 adds Haldane, his motions and his revolver. Milestone 3 adds the [ferry, surroundings and deck audio](SourceArt/Ferry/README.md). Milestone 4A adds the [family at the bar](SourceArt/Family/README.md), [traversal](SourceArt/Motion/README.md) and the saloon props. Use `-LFBlockout` for the original set and grey townspeople. Keep the rest in engine basic shapes, Slate and world text. Further changes are a decision for the owner.
 - **The Venice key** comes from the environment or `.env`. Never log it, print it, commit it or put it on a command line. It is sent only over https, or to the stand-in on this machine.
 
 ## Traps on this Mac

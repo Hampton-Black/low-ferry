@@ -177,12 +177,30 @@ void FLFFerryAudio::Tick(float Seconds, const ALFPlayerCharacter* Player, bool b
 	// and stops when the capsule is blocked. A teleport cannot produce a footfall.
 	const int32 Plant = Player->FootContact();
 	const float Speed = Player->GetVelocity().Size2D();
-	if (Plant != INDEX_NONE && Contact != INDEX_NONE && Plant != Contact && (bOnGangway || bAboard)
+	const bool bWood = bOnGangway || bAboard;
+	const bool bOver = Player->IsVaulting();
+	const bool bAir = bOver || Player->GetCharacterMovement()->IsFalling();
+	const bool bLanded = !bAir && Airborne > .19f && FVector::DistSquared(Feet, LastFeet) < FMath::Square(100.);
+	if (!bOver) bPalmLanded = false;
+	if (bWood && bOver && !bPalmLanded && Player->VaultPhase() >= (Player->IsRunningVault() ? .28f : .39f))
+	{
+		Play(TEXT("Boot2"), LFTuning::FerryStepLevel * .54f, 1.26f);
+		bPalmLanded = true;
+	}
+	Airborne = bAir ? Airborne + Seconds : 0.f;
+	LastFeet = Feet;
+	if (bWood && bLanded)
+	{
+		Play(TEXT("Boot0"), LFTuning::FerryStepLevel * 1.21f, .81f);
+		Pending.Add({TEXT("Boot3"), .07f, LFTuning::FerryStepLevel * .69f, .94f});
+	}
+	else if (Plant != INDEX_NONE && Contact != INDEX_NONE && Plant != Contact && bWood
 		&& Speed > LFTuning::StillMaxSpeed && Player->GetCharacterMovement()->IsMovingOnGround())
 	{
 		const FName Boots[] = {TEXT("Boot0"), TEXT("Boot1"), TEXT("Boot2"), TEXT("Boot3")};
 		const float Run = FMath::SmoothStep(LFTuning::JogStartSpeed, LFTuning::JogFullSpeed, Speed);
-		Play(Boots[Plant % 4], LFTuning::FerryStepLevel * (1.0f + Run * 0.29f), (bOnGangway ? 0.86f : 0.96f) + Run * 0.12f);
+		const float Level = (1.0f + Run * 0.29f) * (1.0f - .49f * Player->LowPose());
+		Play(Boots[Plant % 4], LFTuning::FerryStepLevel * Level, (bOnGangway ? 0.86f : 0.96f) + Run * 0.12f);
 	}
 	Contact = Plant;
 }
@@ -194,5 +212,7 @@ void FLFFerryAudio::Silence()
 	if (PulseLevel > 0.0f) Pulse->Stop();
 	AirLevel = PulseLevel = 0.0f;
 	Contact = INDEX_NONE;
+	Airborne = 0.f;
+	bPalmLanded = false;
 	Pending.Reset();
 }

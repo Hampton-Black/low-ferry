@@ -1,6 +1,7 @@
 #include "Player/LFPlayerCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
@@ -26,6 +27,8 @@
 #include "Rules/LFTuning.h"
 #include "Story/LFStory.h"
 #include "World/LFShapeKit.h"
+#include "World/LFTown.h"
+#include "World/LFTown.h"
 
 namespace LFPlayerCharacterPrivate
 {
@@ -38,7 +41,10 @@ namespace LFPlayerCharacterPrivate
 	inline constexpr int32 ActShift = 5;
 	inline constexpr int32 ActFire = 6;
 	inline constexpr int32 ActCall = 7;
-	inline constexpr int32 ActCount = 8;
+	inline constexpr int32 ActGait = 8;
+	inline constexpr int32 ActDuck = 9;
+	inline constexpr int32 ActTraverse = 10;
+	inline constexpr int32 ActCount = 11;
 
 	/** How far ahead of the body a round leaves the gun, in cm. */
 	inline constexpr double MuzzleReach = 30.0;
@@ -113,6 +119,12 @@ ALFPlayerCharacter::ALFPlayerCharacter()
 	bUseControllerRotationRoll = false;
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	GetCharacterMovement()->MaxWalkSpeed = LFTuning::PlayerSpeed;
+	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+	GetCharacterMovement()->SetCrouchedHalfHeight(LFTuning::CrouchHalfHeight);
+	GetCharacterMovement()->MaxWalkSpeedCrouched = LFTuning::CrouchSpeed;
+	GetCharacterMovement()->JumpZVelocity = LFTuning::JumpImpulse;
+	GetCharacterMovement()->AirControl = LFTuning::JumpControl;
+	GetCharacterMovement()->MaxStepHeight = 36;
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.0f;
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
@@ -161,6 +173,10 @@ void ALFPlayerCharacter::BeginPlay()
 void ALFPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	const float Dt = FMath::Min(0.1f, GetWorld()->DeltaRealTimeSeconds);
+	if (SubjectFov > 0) SubjectTime += Dt;
+	if (IsVaulting()) StepVault(Dt);
+	UpdateStance(Dt);
 	if (Haldane) Haldane->Advance(GetWorld()->DeltaRealTimeSeconds);
 
 	namespace Local = LFPlayerCharacterPrivate;
@@ -238,7 +254,7 @@ void ALFPlayerCharacter::SetFirstPerson(bool bInFirstPerson)
 
 void ALFPlayerCharacter::ApplyFigureSeen()
 {
-	const bool bHideFromSelf = bFirstPerson || bCameraClose;
+	const bool bHideFromSelf = bFirstPerson || bCameraClose || SubjectFov > 0;
 	if (Haldane) Haldane->Show(!bHideFromSelf);
 	for (UStaticMeshComponent* Part : FigureParts)
 	{
@@ -269,7 +285,7 @@ FVector ALFPlayerCharacter::GetFeetLocation() const
 
 FVector ALFPlayerCharacter::GetChestLocation() const
 {
-	return GetFeetLocation() + FVector(0.0, 0.0, LFDeck::PlayerChest);
+	return GetFeetLocation() + FVector(0.0, 0.0, FMath::Lerp(LFDeck::PlayerChest, LFDeck::ChestCrouched, double(Low)));
 }
 
 FVector ALFPlayerCharacter::GetMuzzleLocation() const
@@ -282,7 +298,8 @@ FVector ALFPlayerCharacter::GetMuzzleLocation() const
 FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
 {
 	FLFFightKeys Out;
-	Out.bMoving = bMoveKeyDown || GetVelocity().Size2D() > LFTuning::StillMaxSpeed;
+	Out.bMoving = bMoveKeyDown || IsVaulting() || GetCharacterMovement()->IsFalling()
+		|| GetVelocity().Size2D() > LFTuning::StillMaxSpeed;
 
 	// While something else has the screen the fight hears nothing, and a press made then is not saved up.
 	if (!LFPlayerCharacterPrivate::IsScreenTaken(*this))
@@ -299,6 +316,7 @@ FLFFightKeys ALFPlayerCharacter::ReadFightKeys()
 }
 
 bool ALFPlayerCharacter::IsAnimationB() const { return Haldane && Haldane->IsTakeB(); }
+bool ALFPlayerCharacter::HasTraversal() const { return Haldane && Haldane->HasTraversal(); }
 bool ALFPlayerCharacter::CanCompareAnimations() const { return Haldane && Haldane->HasTakeB(); }
 bool ALFPlayerCharacter::UsesQuickDrawClip() const { return Haldane && Haldane->HasDrawClip(); }
 
@@ -315,6 +333,8 @@ FVector ALFPlayerCharacter::WeaponTip() const { return Haldane ? Haldane->Tip() 
 
 void ALFPlayerCharacter::PlayShot(const TArray<FVector>& Path, int32 Chamber)
 {
+	PeekHold = LFTuning::PeekHoldSeconds;
+	Low = 0;
 	if (Haldane) Haldane->Fire(Path, Chamber);
 }
 
@@ -349,8 +369,66 @@ void ALFPlayerCharacter::SetGunDrawn(bool bDrawn)
 	}
 }
 
+void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
+{
+	const bool bWasFramed = SubjectFov > 0;
+	SubjectFov = SubjectTime = 0;
+	const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
+	const ALFTown* Room = Game ? Game->GetTown() : nullptr;
+	if (Point && Room && Room->GetFerry().IsBuilt())
+	{
+		const bool bBray = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Bray);
+		const bool bNat = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Nat);
+		const bool bTeague = Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Teague);
+		if (bBray || bNat || bTeague)
+		{
+			const FVector Feet(Point->Location.X, Point->Location.Y, LFDeck::FloorZ);
+			const FVector TowardGuest = (Point->StandFeet - Feet).GetSafeNormal2D();
+			const FVector Side(-TowardGuest.Y, TowardGuest.X, 0);
+			SubjectFrom = Feet + TowardGuest * (bNat ? 154 : 186) + Side * (bNat ? -18 : bTeague ? -32 : 25)
+				+ FVector::UpVector * (bNat ? 124 : 156);
+			SubjectAt = Feet + TowardGuest * 9 + FVector::UpVector * (bNat ? 95 : bTeague ? 141 : 135);
+			SubjectFov = bNat ? 53 : 52;
+		}
+		else if (Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::Logbook))
+		{
+			SubjectAt = Point->Location + FVector(-2, 0, -3);
+			SubjectFrom = SubjectAt + FVector(-17, 0, 59);
+			SubjectFov = 46;
+		}
+	}
+	// Discard history across a cut, but keep it throughout the gentle push in.
+	if (bWasFramed || SubjectFov > 0)
+	{
+		const APlayerController* PC = Cast<APlayerController>(GetController());
+		if (PC && PC->PlayerCameraManager) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
+	ApplyFigureSeen();
+}
+
+void ALFPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (SubjectFov > 0)
+	{
+		const float Push = FMath::SmoothStep(0.f, 2.6f, SubjectTime) * .04f;
+		OutResult.Location = FMath::Lerp(SubjectFrom, SubjectAt, Push);
+		OutResult.Rotation = (SubjectAt - SubjectFrom).Rotation();
+		OutResult.FOV = SubjectFov;
+	}
+}
+
 void ALFPlayerCharacter::PlaceAt(const FVector& Feet, double YawDegrees)
 {
+	if (IsVaulting()) EndVault(false);
+	StopJumping();
+	bDuck = bSheltering = bLowering = bLeaveCover = false;
+	PeekHold = Cant = Low = 0;
+	UnCrouch();
+	GetCharacterMovement()->UnCrouch();
+	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	CameraBoom->TargetOffset = FVector::ZeroVector;
+	FirstPersonCamera->SetRelativeLocation(FVector(10.0, 0.0, 68.0));
 	const FRotator Facing(0.0, YawDegrees, 0.0);
 	const FVector Centre = Feet + FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	SetActorLocationAndRotation(Centre, Facing, false, nullptr, ETeleportType::TeleportPhysics);
@@ -404,6 +482,9 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		MakeAction(TEXT("IA_Shift"), false);
 		MakeAction(TEXT("IA_Fire"), false);
 		MakeAction(TEXT("IA_Call"), false);
+		MakeAction(TEXT("IA_Gait"), false);
+		MakeAction(TEXT("IA_Duck"), false);
+		MakeAction(TEXT("IA_Traverse"), false);
 
 		MappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_LowFerry"));
 		UInputAction* Move = Actions[Local::ActMove];
@@ -436,6 +517,10 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		// Space fires too, in the fight: the controller owns that key (it also moves speech on) and calls PressFire.
 		MappingContext->MapKey(Actions[Local::ActFire], EKeys::LeftMouseButton);
 		MappingContext->MapKey(Actions[Local::ActCall], EKeys::F);
+		MappingContext->MapKey(Actions[Local::ActGait], EKeys::LeftControl);
+		MappingContext->MapKey(Actions[Local::ActGait], EKeys::RightControl);
+		MappingContext->MapKey(Actions[Local::ActDuck], EKeys::C);
+		MappingContext->MapKey(Actions[Local::ActTraverse], EKeys::X);
 	}
 
 	if (const APlayerController* PlayerController = Cast<APlayerController>(GetController()))
@@ -480,6 +565,9 @@ void ALFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 
 	Input->BindAction(Actions[Local::ActFire], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnFire);
 	Input->BindAction(Actions[Local::ActCall], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnCall);
+	Input->BindAction(Actions[Local::ActGait], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnGait);
+	Input->BindAction(Actions[Local::ActDuck], ETriggerEvent::Started, this, &ALFPlayerCharacter::OnDuck);
+	Input->BindAction(Actions[Local::ActTraverse], ETriggerEvent::Started, this, &ALFPlayerCharacter::Traverse);
 }
 
 void ALFPlayerCharacter::OnMove(const FInputActionValue& Value)
@@ -492,8 +580,10 @@ void ALFPlayerCharacter::OnMove(const FInputActionValue& Value)
 
 	// A sprint that ends in Stillness must not silently select a lethal bend.
 	if (bShiftHeld) bRanWithShift = true;
-	const float Speed = bShiftHeld ? LFTuning::PlayerSpeed : LFTuning::WalkSpeed;
-	const FVector2D Axis = Value.Get<FVector2D>().GetSafeNormal() * (Speed / LFTuning::PlayerSpeed);
+	if (IsVaulting()) return;
+	if (bShiftHeld) bDuck = false;
+	const float Speed = bShiftHeld ? LFTuning::PlayerSpeed : (bJog ? LFTuning::JogSpeed : LFTuning::WalkSpeed);
+	const FVector2D Axis = Value.Get<FVector2D>().GetSafeNormal() * (IsCrouched() ? 1.0f : Speed / LFTuning::PlayerSpeed);
 	const FRotator Yaw(0.0, GetControlRotation().Yaw, 0.0);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Axis.X);
 	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Axis.Y);
@@ -531,6 +621,7 @@ void ALFPlayerCharacter::OnToggleCamera()
 
 void ALFPlayerCharacter::OnInteract()
 {
+	if (IsVaulting()) return;
 	if (ALFPlayerController* PlayerController = Cast<ALFPlayerController>(GetController()))
 	{
 		PlayerController->PressInteract();

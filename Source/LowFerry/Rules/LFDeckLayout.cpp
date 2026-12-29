@@ -68,7 +68,21 @@ namespace LFDeckLayoutPrivate
 
 	// --- Cover -----------------------------------------------------------------
 
-	constexpr double CoverHeight = 130.0;
+	// Freight was loaded in separate lots. Shift the man's waiting and firing places
+	// with the load. Keep the two end flanks (including Pike's bell line) anchored.
+	struct FLoad
+	{
+		double ShiftX;
+		double Yaw;
+		double Height;
+	};
+	const FLoad Stowage[LFManCount][3] =
+	{
+		{{  25, -7, 128}, {-102,   9, 126}, {0,  -6, 133}},
+		{{   0,  4, 125}, {  57,  -4, 128}, {0,   3, 130}},
+		{{ -42,  5, 129}, {  85, -10, 136}, {0,   8, 127}},
+		{{   0, -6, 129}, { -68,   5, 125}, {0,  -5, 132}}
+	};
 
 	/** One place to shelter: a crate, where the man crouches behind it, and where he steps out to shoot. */
 	struct FSpot
@@ -212,15 +226,16 @@ namespace LFDeckLayoutPrivate
 			for (int32 CoverIndex = 0; CoverIndex < LFTuning::CoversPerLane; ++CoverIndex)
 			{
 				const FSpot& Spot = Choice.Lane[CoverIndex];
+				const FLoad& Load = Stowage[ManIndex][CoverIndex];
 
 				Table.Shapes.Add(FLFShape::Box(
-					FVector(Spot.CoverX, Spot.CoverY * Choice.Side, FloorZ + CoverHeight * 0.5),
-					FVector(Spot.CoverSizeX, Spot.CoverSizeY, CoverHeight),
-					ELFSurface::Solid, ELFProp::Cover));
+					FVector(Spot.CoverX + Load.ShiftX, Spot.CoverY * Choice.Side, FloorZ + Load.Height * 0.5),
+					FVector(Spot.CoverSizeX, Spot.CoverSizeY, Load.Height),
+					ELFSurface::Solid, ELFProp::Cover, Load.Yaw));
 
 				FLFCoverSpot& Out = Table.Lanes[ManIndex].Covers[CoverIndex];
-				Out.Feet = FVector(Spot.FeetX, Spot.FeetY * Choice.Side, FloorZ);
-				Out.LeanFeet = FVector(Spot.LeanX, Spot.LeanY * Choice.Side, FloorZ);
+				Out.Feet = FVector(Spot.FeetX + Load.ShiftX, Spot.FeetY * Choice.Side, FloorZ);
+				Out.LeanFeet = FVector(Spot.LeanX + Load.ShiftX, Spot.LeanY * Choice.Side, FloorZ);
 			}
 		}
 
@@ -259,6 +274,11 @@ namespace LFDeckLayoutPrivate
 
 namespace LFDeck
 {
+	bool IsCargo(const FLFShape& Shape)
+	{
+		return Shape.Prop == ELFProp::Cover && !Shape.bSphere && Shape.HalfSize.Z * 2.0 > LFDeckLayoutPrivate::RailHeight;
+	}
+
 	FBox2D FloorBounds()
 	{
 		return FBox2D(

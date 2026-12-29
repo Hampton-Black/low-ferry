@@ -71,9 +71,9 @@ The stranded ferry   /   26 by 16 metres
 02   Blue hour     Look back toward town with the two fight gates closed.
 
 Choose the scene at the top right. Numpad 0 goes to its camera. The camera
-names are The crossing, At the gate, Crooked bell and Return. F12 renders a
+names include Evening watch and Family photograph inside. F12 renders a
 still in Cycles. The opening solid view shows the painted weathering.
-Z then Rendered shows the lamps and sky. All 18 images are packed.
+Z then Rendered shows the lamps and sky. The textures are packed.
 
 Shared meshes keep edits consistent across both lighting setups. Original
 exports carry the SM_ prefix and use centimetres. Blender Y is reversed on
@@ -83,10 +83,10 @@ unique deck mask. Weather is a linear float colour on the face corners.
 The two sides of the winch, the bell, the glass, the chain and the freight
 line up with the game's shot volumes. Their collision lives in LFDeckLayout.
 In Unreal the lamp can break, the bell swings and the drum can pay out.
-SM_Shard and SM_PaidOut start hidden. The playable cast lives in Unreal.
+SM_Shard, SM_PaidOut and SM_Bourbon start hidden. The cast lives in Unreal.
 
 Timber, metal, ground, hessian and the two source skies come from Poly Haven
-under CC0. Painted lettering uses Rye by Sorkin Type Co under SIL OFL 1.1.
+under CC0. Rye by Sorkin Type Co and Kalam by Indian Type Foundry are OFL 1.1.
 See SourceArt/Ferry/README.md for original sources and rebuilding the set.
 """)
 bpy.context.window.scene = scene

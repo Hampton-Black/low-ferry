@@ -14,6 +14,16 @@
     "sha256": "a63000ba9e78a8ad5ddd1ea128ed20d91e68dba841c486af7292b8e7724c685a",
     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/dry_ground_01/dry_ground_01_rough_2k.jpg"
   },
+  "raw/fonts/Kalam-OFL.txt": {
+    "license": "OFL-1.1",
+    "sha256": "f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/OFL.txt"
+  },
+  "raw/fonts/Kalam-Regular.ttf": {
+    "license": "OFL-1.1",
+    "sha256": "57cecb63d4608019371954274ae1d8c397764debd5b19d4a33c1efa4dc923c0b",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/Kalam-Regular.ttf"
+  },
   "raw/fonts/Rye-OFL.txt": {
     "license": "OFL-1.1",
     "sha256": "399b33eb38cdfc76b8665defa5f81d52e8193d630ad5858c893db6bc20031bc9",

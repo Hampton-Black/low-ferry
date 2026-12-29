@@ -1,15 +1,19 @@
 #include "Dev/LFAutoPlaySubsystem.h"
 
 #include "Camera/CameraActor.h"
+#include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
 #include "Game/LFGameMode.h"
 #include "Game/LFInteract.h"
 #include "Game/LFSessionSubsystem.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
 #include "InputCoreTypes.h"
@@ -23,6 +27,7 @@
 #include "Operator/LFOperatorCall.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 #include "Rules/LFDeckLayout.h"
 #include "Rules/LFFightSim.h"
 #include "Rules/LFNightRecord.h"
@@ -42,7 +47,7 @@
  * frames are plain numbers in a small state block of the step's own.
  *
  * The nights call the game's own functions (the same ones the keys call). The "keys" and "deck"
- * scripts hand raw key and mouse events to the player controller, as the
+ * scripts and the traversal check hand raw key and mouse events to the player controller, as the
  * engine does for a person, and need the game started with -AutoPlayRealInput.
  */
 namespace LFAutoPlayScriptsPrivate
@@ -3390,14 +3395,15 @@ namespace LFAutoPlayScriptsPrivate
 	}
 
 	/**
-	 * Moves the mouse along one axis for four frames and checks the view turned the way a
-	 * person expects: right for mouse right, up for mouse up.
+	 * Check right and up with a short mouse gesture. Give it at least four input
+	 * samples, and enough time to reach the camera even on a fast render loop.
 	 */
 	FLFAutoStep MoveMouse(const FKey& AxisKey, const FString& What, bool bYaw)
 	{
 		struct FState
 		{
 			int32 Frames = -1;
+			double Started = 0.0;
 			double Mark = 0.0;
 			FRotator Before = FRotator::ZeroRotator;
 		};
@@ -3416,9 +3422,10 @@ namespace LFAutoPlayScriptsPrivate
 			if (State->Frames < 0)
 			{
 				State->Before = Controller->GetControlRotation();
+				State->Started = Now;
 				State->Frames = 0;
 			}
-			if (State->Frames < 4)
+			if (State->Frames < 4 || Now - State->Started < 0.12)
 			{
 				SendMouse(Auto, AxisKey, 2.0f);
 				++State->Frames;
@@ -3434,6 +3441,7 @@ namespace LFAutoPlayScriptsPrivate
 				? FRotator::NormalizeAxis(After.Yaw - State->Before.Yaw)
 				: FRotator::NormalizeAxis(After.Pitch - State->Before.Pitch);
 			UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY %s: the view turned %.1f degrees"), *What, Turned);
+			Auto.Note(bYaw ? TEXT("mouse_right_mdeg") : TEXT("mouse_up_mdeg"), FMath::RoundToInt(Turned * 1000));
 			Auto.Check(Turned > 1.0, FString::Printf(TEXT("moving the %s should turn the view %s, but it turned %.1f degrees"), *What, bYaw ? TEXT("right") : TEXT("up"), Turned));
 			return true;
 		};
@@ -4116,6 +4124,207 @@ namespace LFAutoPlayScriptsPrivate
 		});
 	}
 
+	/** Exercise bindings and ground contact on the actual deck, including the open doorway. */
+	void BuildTraversal(FSteps& Out)
+	{
+		const auto Hold = [&Out](FKey Key)
+		{
+			Out.Add(Do(TEXT("hold ") + Key.ToString(), [Key](ULFAutoPlaySubsystem& Auto) { SendKey(Auto, Key, true); }));
+		};
+		const auto Pace = [&Out](const TCHAR* Label, float Speed)
+		{
+			Out.Add(Expect(Label, [Speed](ULFAutoPlaySubsystem& Auto)
+			{
+				return FMath::Abs(Auto.GetPlayer()->GetVelocity().Size2D() - Speed) < 4.0;
+			}, 1.1));
+		};
+		const auto Low = [&Out](bool bLow)
+		{
+			Out.Add(Expect(bLow ? TEXT("crouched on the deck") : TEXT("back on his feet"), [bLow](ULFAutoPlaySubsystem& Auto)
+			{
+				const ALFPlayerCharacter* P = Auto.GetPlayer();
+				const double Height = P->HeroBone(TEXT("head")).Z - P->GetFeetLocation().Z;
+				return P->IsCrouched() == bLow && (bLow ? P->LowPose() > .95f && Height < 139 : P->LowPose() < .05f && Height > 139);
+			}));
+		};
+		Out.Add(FightCamera(false));
+		Arrive(Out);
+		const auto CheckPlant = [&Out](bool bRun)
+		{
+			Out.Add(Expect(TEXT("supporting palm on top of the load"), [bRun](ULFAutoPlaySubsystem& Auto)
+			{
+				const auto* P = Auto.GetPlayer();
+				if (!P->IsVaulting() || P->VaultPhase() < .29f) return false;
+				const FVector Mark = P->VaultPlant();
+				const FVector Palm = P->HeroBone(bRun ? TEXT("middle_01_r") : TEXT("middle_01_l"));
+				const FVector Tip = P->HeroBone(bRun ? TEXT("middle_03_r") : TEXT("middle_03_l"));
+				const FVector Wrist = P->HeroBone(bRun ? TEXT("hand_r") : TEXT("hand_l"));
+				const double Clearance = FMath::Min3(Palm.Z - 2.4, Tip.Z - 1.5, Wrist.Z - 3.1) - Mark.Z;
+				const double Slip = FVector::Dist2D(Palm, Mark);
+				UE_LOG(LogLowFerry, Display, TEXT("Plant %.2f gap %.2f slip %.2f"), P->VaultPhase(), Clearance, Slip);
+				return FMath::Abs(Clearance) < 2.0 && Slip < 3.0;
+			}, .62));
+		};
+		Out.Add(Do(TEXT("approach the saloon"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.GetPlayer()->PlaceAt(FVector(5360, -26, LFDeck::FloorZ), 0);
+		}));
+		Out.Add(Wait(TEXT("settle on the planks"), .35));
+		Hold(EKeys::W);
+		Pace(TEXT("walk at first"), LFTuning::WalkSpeed);
+		Tap(Out, EKeys::LeftControl, TEXT("Ctrl"));
+		Pace(TEXT("jog"), LFTuning::JogSpeed);
+		Hold(EKeys::LeftShift);
+		Pace(TEXT("sprint"), LFTuning::PlayerSpeed);
+		Out.Add(ReleaseKey(EKeys::LeftShift, TEXT("Shift")));
+		Pace(TEXT("return to jog"), LFTuning::JogSpeed);
+		Out.Add(Expect(TEXT("clear the inside of the saloon jamb"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Auto.GetPlayer()->GetFeetLocation().X > 5760;
+		}));
+		Out.Add(ReleaseKey(EKeys::W, TEXT("W")));
+		Tap(Out, EKeys::LeftControl, TEXT("Ctrl"));
+		Tap(Out, EKeys::C, TEXT("C"));
+		Low(true);
+		Snap(Out, TEXT("crouched"));
+		Hold(EKeys::S);
+		Pace(TEXT("crouch walk"), LFTuning::CrouchSpeed);
+		Tap(Out, EKeys::C, TEXT("C"));
+		Low(false);
+		Pace(TEXT("walk again"), LFTuning::WalkSpeed);
+		Out.Add(Expect(TEXT("step back out"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Auto.GetPlayer()->GetFeetLocation().X < 5480;
+		}, 4.0));
+		Out.Add(ReleaseKey(EKeys::S, TEXT("S")));
+		Out.Add(Wait(TEXT("stop on the open planks"), .3));
+		Tap(Out, EKeys::SpaceBar, TEXT("Space"));
+		Out.Add(Expect(TEXT("jump clear of the floor"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Auto.GetPlayer()->GetFeetLocation().Z > LFDeck::FloorZ + 38.0 && !Auto.GetPlayer()->IsVaulting();
+		}));
+		Out.Add(Do(TEXT("jump"), [](ULFAutoPlaySubsystem& Auto) { Auto.Shot(TEXT("jump")); }));
+		Out.Add(Expect(TEXT("land on the planks"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Auto.GetPlayer()->GetCharacterMovement()->IsMovingOnGround();
+		}));
+		for (bool bRun : {false, true})
+		{
+			Out.Add(Do(TEXT("face the first stack"), [bRun](ULFAutoPlaySubsystem& Auto)
+			{
+				Auto.GetPlayer()->PlaceAt(LFDeck::PlayerStartFeet() + FVector(bRun ? 113 : 0, 0, 0), LFDeck::PlayerStartYaw());
+			}));
+			Out.Add(Wait(TEXT("recover from landing"), .45));
+			if (bRun)
+			{
+				Hold(EKeys::LeftShift);
+				Hold(EKeys::W);
+				Out.Add(Expect(TEXT("run up to the lid"), [](ULFAutoPlaySubsystem& Auto)
+				{
+					return Auto.GetPlayer()->GetFeetLocation().X < LFDeck::PlayerStartFeet().X + 38;
+				}));
+			}
+			Tap(Out, EKeys::X, TEXT("X"));
+			if (bRun)
+			{
+				Out.Add(ReleaseKey(EKeys::W, TEXT("W")));
+				Out.Add(ReleaseKey(EKeys::LeftShift, TEXT("Shift")));
+			}
+			CheckPlant(bRun);
+			Out.Add(Expect(TEXT("plant on the cargo"), [bRun](ULFAutoPlaySubsystem& Auto)
+			{
+				const ALFPlayerCharacter* P = Auto.GetPlayer();
+				return P->IsVaulting() && P->IsRunningVault() == bRun && P->GetFeetLocation().Z > LFDeck::FloorZ + 95.0;
+			}));
+			Out.Add(Do(TEXT("check the plant"), [bRun](ULFAutoPlaySubsystem& Auto)
+			{
+				Auto.ShotFrom(bRun ? TEXT("running_vault") : TEXT("vault"), FVector(5180,-352,208), FVector(5200,0,248), 65, 2);
+			}));
+			Out.Add(Expect(TEXT("land upright beyond the stack"), [](ULFAutoPlaySubsystem& Auto)
+			{
+				const ALFPlayerCharacter* P = Auto.GetPlayer();
+				return !P->IsVaulting() && P->GetCharacterMovement()->IsMovingOnGround()
+					&& P->GetFeetLocation().X < 5130 && FMath::Abs(P->GetFeetLocation().Z - LFDeck::FloorZ) < 4;
+			}));
+		}
+		Out.Add(Do(TEXT("take the job and draw"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Rec(Auto).TakeJob();
+			GM(Auto)->StartFight();
+		}));
+		Out.Add(WaitFightOn());
+		Out.Add(FightCamera(false));
+		Out.Add(Wait(TEXT("finish the draw"), .8));
+		Low(true);
+		Snap(Out, TEXT("behind_cargo"));
+		Tap(Out, EKeys::C, TEXT("C"));
+		Low(false);
+		Tap(Out, EKeys::C, TEXT("C"));
+		Low(true);
+		Hold(EKeys::Q);
+		Low(false);
+		Out.Add(Expect(TEXT("lean into Stillness"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return PC(Auto)->Hud().bStill && Auto.GetPlayer()->LeanSide() > .35f;
+		}));
+		Snap(Out, TEXT("over_cargo"));
+		Out.Add(ReleaseKey(EKeys::Q, TEXT("Q")));
+		Low(true);
+		Tap(Out, EKeys::X, TEXT("X"));
+		Out.Add(Expect(TEXT("cross with the revolver"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* P = Auto.GetPlayer();
+			return P->IsVaulting() && !P->IsRunningVault() && P->VaultPhase() > .18f;
+		}));
+		Hold(EKeys::Q);
+		Tap(Out, EKeys::SpaceBar, TEXT("Space"));
+		CheckPlant(false);
+		Out.Add(Expect(TEXT("plant the free hand"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Auto.GetPlayer()->IsVaulting() && Auto.GetPlayer()->VaultPhase() > .37f;
+		}));
+		Out.Add(Do(TEXT("no slow motion or shot off the ground"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* P = Auto.GetPlayer();
+			const FVector Palm = P->HeroBone(TEXT("hand_l"));
+			const FVector Tip = P->WeaponTip();
+			UE_LOG(LogLowFerry, Display, TEXT("Armed vault phase %.2f left %s tip %s"), P->VaultPhase(), *Palm.ToString(), *Tip.ToString());
+			Auto.Check(!PC(Auto)->Hud().bStill && P->IsWeaponInHand(), TEXT("armed vault state"));
+			Auto.Check(Tip.Z > LFDeck::FloorZ + 120, TEXT("gun in the cargo"));
+			Auto.ShotFrom(TEXT("armed_vault"), FVector(5160,-338,238), FVector(5210,0,254), 65, 1);
+		}));
+		Out.Add(ReleaseKey(EKeys::Q, TEXT("Q")));
+		Out.Add(Expect(TEXT("down on the stern side"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* P = Auto.GetPlayer();
+			return P->GetFeetLocation().X < 5120 && P->GetCharacterMovement()->IsMovingOnGround() && !P->IsVaulting();
+		}));
+		Out.Add(Do(TEXT("look back at the cargo"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			PC(Auto)->SetControlRotation(FRotator::ZeroRotator);
+		}));
+		Hold(EKeys::W);
+		Out.Add(Wait(TEXT("walk back into the solid stack"), .84));
+		Out.Add(ReleaseKey(EKeys::W, TEXT("W")));
+		Low(true);
+		Out.Add(Do(TEXT("cover still blocks return"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const double X = Auto.GetPlayer()->GetFeetLocation().X;
+			Auto.Check(X > 5115 && X < 5180, TEXT("cargo collision did not return"));
+		}));
+		Out.Add(FightCamera(true));
+		Snap(Out, TEXT("first_person_low"));
+		Hold(EKeys::RightMouseButton);
+		Low(false);
+		Snap(Out, TEXT("first_person_high"));
+		Out.Add(ReleaseKey(EKeys::RightMouseButton, TEXT("Right Mouse")));
+		Low(true);
+		Out.Add(Do(TEXT("kept all five rounds"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckEqual(Auto, Rec(Auto).RoundsFired(), 0, TEXT("rounds fired"));
+		}));
+	}
+
 	/** Start in town, then use the same setup as -LFDeck. Keep the normal fade, shot solver and surrender rules. */
 	void BuildHaldane(FSteps& Out)
 	{
@@ -4413,6 +4622,261 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(Wait(TEXT("bell comes to rest"), LFTuning::FerryBellSeconds));
 	}
 
+	/** A still screenshot can look fine even when every moving frame has lost its history. */
+	FLFAutoStep CheckPortrait(const FString& Name)
+	{
+		return Until(TEXT("follow the moving face of ") + Name, 4.0,
+			[Name, Last = FTransform::Identity, Frames = 0, Moving = 0](ULFAutoPlaySubsystem& Auto) mutable
+		{
+			TInlineComponentArray<UPoseableMeshComponent*> Bodies(Town(Auto));
+			const FName MeshName(*(TEXT("SK_") + Name));
+			for (const UPoseableMeshComponent* Body : Bodies)
+			{
+				if (!Body->GetSkinnedAsset() || Body->GetSkinnedAsset()->GetFName() != MeshName) continue;
+				const int32 Index = Body->GetBoneIndex(TEXT("head"));
+				const auto& Current = Body->GetComponentSpaceTransforms();
+				const auto& Previous = Body->GetPreviousComponentTransformsArray();
+				if (!Auto.Check(Current.IsValidIndex(Index) && Previous.IsValidIndex(Index), Name + TEXT(" needs two head poses"))) return true;
+				if (Frames == 0)
+				{
+					Auto.Check(PC(Auto)->IsSpeechOpen(), Name + TEXT(" conversation is closed"));
+					Auto.Note(Name + TEXT("_portrait_lod"), Body->GetPredictedLODLevel());
+					Auto.Check(Body->GetPredictedLODLevel() == 0, Name + TEXT(" entered dialogue on a distant mesh"));
+					for (const TCHAR* Map : {TEXT("Color"), TEXT("Normal"), TEXT("Masks")})
+					{
+						const FString Label = FString::Printf(TEXT("T_%s_%s"), *Name, Map);
+						UTexture2D* Texture = FindObject<UTexture2D>(nullptr, *(TEXT("/Game/Family/") + Label + TEXT(".") + Label));
+						Auto.Check(Texture && Texture->IsFullyStreamedIn(), Label + TEXT(" was still loading at the cut"));
+					}
+				}
+				else if (!Current[Index].Equals(Last, 0.00001))
+				{
+					if (!Auto.Check(Previous[Index].Equals(Last, 0.00001), Name + TEXT(" lost the preceding head pose"))) return true;
+					++Moving;
+				}
+				Last = Current[Index];
+				if (++Frames <= 10) return false;
+				Auto.Note(Name + TEXT("_moving_frames"), Moving);
+				Auto.Check(Moving > 0, Name + TEXT(" idle stayed frozen"));
+				return true;
+			}
+			Auto.Fail(Name + TEXT(" poseable mesh missing"));
+			return true;
+		});
+	}
+
+	/** Short visual fixtures. Night scripts separately test earning each outcome through the fight and call. */
+	void BuildFamily(FSteps& Out)
+	{
+		Out.Add(Do(TEXT("check the installed family meshes"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			// Inspect Unreal's built render buffers. UV seams can split vertices on import.
+			constexpr int32 Budget[] = {76000, 32000, 13500};
+			for (const TCHAR* Name : {TEXT("Bray"), TEXT("Nat"), TEXT("Teague")})
+			{
+				const FString Path = FString::Printf(TEXT("/Game/Family/SK_%s.SK_%s"), Name, Name);
+				const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *Path);
+				const FSkeletalMeshRenderData* Data = Mesh ? Mesh->GetResourceForRendering() : nullptr;
+				if (!Auto.Check(Data && Data->LODRenderData.Num() == 3, Path + TEXT(" needs three LODs"))) continue;
+				int32 Previous = MAX_int32;
+				for (int32 LOD = 0; LOD < 3; ++LOD)
+				{
+					const FSkeletalMeshLODRenderData& Detail = Data->LODRenderData[LOD];
+					const FString Label = FString::Printf(TEXT("%s_lod%d"), Name, LOD);
+					const int32 Triangles = Detail.GetTotalFaces();
+					Auto.Note(Label + TEXT("_triangles"), Triangles);
+					Auto.Check(Triangles > 0 && Triangles < Previous && Triangles <= Budget[LOD], Label + TEXT(" triangle budget"));
+					Previous = Triangles;
+					if (!Auto.Check(Detail.RenderSections.Num() == 1, Label + TEXT(" expected a single section"))) continue;
+					const int32 Influences = Detail.RenderSections[0].MaxBoneInfluences;
+					Auto.Check(Influences > 0 && Influences <= 4, Label + TEXT(" skin influence count"));
+					UE_LOG(LogLowFerry, Display, TEXT("Family LOD %s triangles %d vertices %u influences %d"),
+						*Label, Triangles, Detail.GetNumVertices(), Influences);
+				}
+			}
+		}));
+		auto View = [&Out](const TCHAR* Name, FVector From, FVector To, float Fov)
+		{
+			Out.Add(Do(Name, [Name, From, To, Fov](ULFAutoPlaySubsystem& Auto) { Auto.ShotFrom(Name, From, To, Fov); }));
+		};
+		auto Inspect = [&Out](const TCHAR* Name)
+		{
+			Out.Add(Wait(TEXT("settle at the bar"), .52));
+			Out.Add(Do(Name, [](ULFAutoPlaySubsystem& Auto)
+			{
+				const ALFTown* Place = Town(Auto);
+				const FLFNightRecord& N = Rec(Auto);
+				Auto.Check(Place->GetFerry().MatchesBar(N), TEXT("print, first entry or glass out of sync"));
+				Auto.Check(ManIsInTown(Auto, ELFMan::Teague) == N.IsHere(ELFMan::Teague), TEXT("wrong conversation target"));
+				for (ELFFamilyRole Role : {ELFFamilyRole::Bray, ELFFamilyRole::Nat, ELFFamilyRole::Teague})
+				{
+					const FLFFamilyPose* Pose = Place->Performer(Role);
+					if (!Auto.Check(Pose != nullptr, TEXT("missing a family rig"))) continue;
+					const bool bHere = Role != ELFFamilyRole::Teague || N.IsHere(ELFMan::Teague);
+					Auto.Check(Pose->IsPresent() == bHere, TEXT("someone is missing or appears too soon"));
+					if (!bHere) continue;
+					const FVector Head = Pose->Bone(TEXT("head"));
+					const FVector Left = Pose->Bone(TEXT("hand_l"));
+					const FVector Right = Pose->Bone(TEXT("hand_r"));
+					const FVector Foot = Pose->Bone(TEXT("foot_l"));
+					UE_LOG(LogLowFerry, Display, TEXT("At bar %d head %s hands %s / %s boot %s"), int32(Role), *Head.ToString(), *Left.ToString(), *Right.ToString(), *Foot.ToString());
+					Auto.Check(Head.Z > 202 && Head.Z < 282 && !Left.ContainsNaN() && !Right.ContainsNaN(), TEXT("check the fitted bones"));
+					if (Role == ELFFamilyRole::Nat)
+					{
+						Auto.Check(Head.Z < 228 && Foot.Z > 115 && Foot.Z < 149, TEXT("boy is off his stool"));
+					}
+					else
+					{
+						Auto.Check(Left.Z > 209 && Left.Z < 220, TEXT("left wrist misses counter"));
+						if (!N.IsReturned(ELFMan::Teague) || Role == ELFFamilyRole::Bray)
+							Auto.Check(Right.Z > 209 && Right.Z < 220, TEXT("right wrist misses counter"));
+					}
+				}
+			}));
+		};
+		auto Read = [&Out](const TCHAR* Name)
+		{
+			Use(Out, ELFInteractKind::Readable, IdOf(ELFReadable::FamilyPhotograph));
+			Out.Add(Do(TEXT("the print is readable"), [](ULFAutoPlaySubsystem& Auto)
+			{
+				const UTexture2D* Print = PC(Auto)->Hud().Photograph.Get();
+				Auto.Check(Print && Print == Town(Auto)->GetFerry().Photograph(), TEXT("examining the wrong print"));
+			}));
+			Snap(Out, Name);
+			Out.Add(ReadAll(Name));
+			Out.Add(Do(TEXT("put the photograph back"), [](ULFAutoPlaySubsystem& Auto)
+			{
+				Auto.Check(!PC(Auto)->Hud().Photograph.IsValid(), TEXT("photo stayed up after narration"));
+			}));
+		};
+		Out.Add(FightCamera(false));
+		Arrive(Out);
+		Out.Add(Do(TEXT("stand in the saloon"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.GetPlayer()->PlaceAt(FVector(5732, 219, LFDeck::FloorZ), 0);
+			// Trace from the aisle to both sides. The blockout must still stop a
+			// shoulder camera, without showing through the timber at either end.
+			const FVector Aisle(LFDeck::FloorBounds().Max.X + 745, 85, LFDeck::FloorZ + 68);
+			for (double Side : {-1., 1.})
+			{
+				FHitResult Hit;
+				Auto.GetGameWorld()->LineTraceSingleByChannel(Hit, Aisle, Aisle + FVector(Side * 90, 0, 0), ECC_Camera);
+				const UPrimitiveComponent* Cabinet = Hit.GetComponent();
+				Auto.Check(Cabinet && Hit.GetActor() == Town(Auto) && Cabinet->bHiddenInGame
+					&& Cabinet->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block,
+					TEXT("counter and shelves need invisible, solid collision"));
+			}
+		}));
+		Inspect(TEXT("before"));
+		View(TEXT("doorframe"), FVector(5803, -25, 231), FVector(5636, 88, 168), 72);
+		View(TEXT("the_captain"), FVector(6123, 86, 248), FVector(6331, 0, 237), 47);
+		View(TEXT("waiting"), FVector(6039, -255, 190), FVector(6215, -430, 183), 55);
+		View(TEXT("the_shelf"), FVector(6257, 383, 260), FVector(6375, 380, 250), 45);
+		View(TEXT("the_ledger"), FVector(6254, 173, 271), FVector(6280, 170, 211), 47);
+		Read(TEXT("three"));
+		Look(Out, ELFReadable::Logbook, TEXT("read_log"));
+		auto Portrait = [&Out](ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
+		{
+			Use(Out, Kind, Id);
+			Out.Add(CheckPortrait(Name));
+			Snap(Out, Shot);
+			Out.Add(ReadAll(Name));
+		};
+		Portrait(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Bray), TEXT("Bray"), TEXT("the_job"));
+		Portrait(ELFInteractKind::Townsperson, IdOf(LFStory::SecretHolder(ELFMan::Teague)), TEXT("Nat"), TEXT("school"));
+		Out.Add(Expect(TEXT("Nat shared Teague's secret"),
+			[](ULFAutoPlaySubsystem& Auto) { return Rec(Auto).bSecretKnown[LFIndex(ELFMan::Teague)]; }));
+		for (bool bKilled : {false, true})
+		{
+			Out.Add(Do(TEXT("set up an outcome"), [bKilled](ULFAutoPlaySubsystem& Auto)
+			{
+				FLFNightRecord N;
+				N.TakeJob();
+				N.LearnSecret(ELFMan::Teague);
+				N.BeginFight();
+				if (bKilled)
+				{
+					FLFShotRecord Round;
+					Round.Chamber = N.FireRound();
+					Round.End = ELFShotEnd::Killed;
+					Round.Man = LFIndex(ELFMan::Teague);
+					N.RecordShot(Round);
+				}
+				for (int32 I = bKilled ? 1 : 0; I < LFManCount; ++I) N.BackDown(LFManAt(I));
+				Auto.Check(N.EndFightIfOver(), TEXT("could not stage the aftermath"));
+				Rec(Auto) = N;
+				Town(Auto)->Refresh(Rec(Auto));
+				Auto.GetPlayer()->PlaceAt(FVector(5732, 32, LFDeck::FloorZ), 0);
+			}));
+			Inspect(bKilled ? TEXT("forgotten") : TEXT("stood down"));
+			View(bKilled ? TEXT("missing") : TEXT("hands_flat"), FVector(6104,-175,243), FVector(6333,-310,239), 43);
+			if (bKilled)
+			{
+				View(TEXT("blank_line"), FVector(6254, 173, 271), FVector(6280, 170, 211), 47);
+				Read(TEXT("two"));
+			}
+			else Portrait(ELFInteractKind::Man, IdOf(ELFMan::Teague), TEXT("Teague"), TEXT("unarmed"));
+		}
+		Out.Add(Do(TEXT("pay one live cartridge"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			FLFNightRecord& N = Rec(Auto);
+			N.PickUpPhone();
+			N.bOfferMade = true;
+			Auto.Check(N.Trade(ELFReturned::Teague), TEXT("could not trade for him"));
+			Town(Auto)->Refresh(N);
+		}));
+		Inspect(TEXT("returned"));
+		View(TEXT("untouched"), FVector(6104,-175,243), FVector(6333,-310,239), 43);
+		View(TEXT("family"), FVector(5750,-221,232), FVector(6315,-204,225), 67);
+		Read(TEXT("restored"));
+		TalkToMan(Out, ELFMan::Teague, TEXT("his_eyes"));
+		Out.Add(Do(TEXT("begin a fresh fight"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Rec(Auto) = FLFNightRecord();
+			Rec(Auto).TakeJob();
+			Town(Auto)->Refresh(Rec(Auto));
+			GM(Auto)->StartFight();
+		}));
+		Out.Add(WaitFightOn());
+		Out.Add(TakeTheFight(false));
+		Out.Add(Wait(TEXT("give Teague the length of a draw"), .32));
+		Out.Add(Do(TEXT("look at the same man on deck"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFFightDirector* Fight = Director(Auto);
+			const FLFFamilyPose* Pose = Fight->Performer(ELFMan::Teague);
+			if (!Auto.Check(Pose && Pose->IsPresent(), TEXT("no Teague on deck"))) return;
+			const FVector At = Fight->GetSim().Man(ELFMan::Teague).Feet;
+			if (Fight->GetSim().Settings().bEarlyDraw)
+			{
+				const FVector Knuckle = Pose->Bone(TEXT("middle_01_r"));
+				const double Miss = FVector::Dist(Knuckle, LFDeck::DrawingHand(At));
+				Auto.Note(TEXT("hand_error_cm"), FMath::RoundToInt(Miss));
+				Auto.Check(Miss < LFDeck::HandRadius, TEXT("Teague's drawing hand outside the disarm target"));
+			}
+			Auto.ShotFrom(TEXT("under_cover"), At + FVector(39, 237, 85), At + FVector(0,0,61), 57);
+		}));
+		Out.Add(Expect(TEXT("watch him step out"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFFightSim& Fight = Director(Auto)->GetSim();
+			return !Fight.Settings().bEarlyDraw || Fight.Man(ELFMan::Teague).State == ELFManState::LeanedOut;
+		}, 4.0));
+		Out.Add(Wait(TEXT("reach full height"), .19));
+		Out.Add(Do(TEXT("Teague sights down the barrel"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* Fight = Director(Auto);
+			const auto* Pose = Fight->Performer(ELFMan::Teague);
+			if (!Pose || !Fight->GetSim().Settings().bEarlyDraw) return;
+			const FVector At = Fight->GetSim().Man(ELFMan::Teague).Feet;
+			const FVector Wrist = Pose->Bone(TEXT("hand_r"));
+			const FVector Shoulder = Pose->Bone(TEXT("upperarm_r"));
+			const double Length = FVector::Dist(Pose->ShotOrigin(Wrist), Wrist);
+			Auto.Check(Length > 26 && Length < 41, TEXT("Teague's muzzle does not follow his wrist"));
+			Auto.Check((Wrist - Shoulder).Dot((Auto.GetPlayer()->GetChestLocation() - Shoulder).GetSafeNormal()) > 38.,
+				TEXT("gun arm does not reach toward the player"));
+			Auto.ShotFrom(TEXT("lean_out"), At + FVector(165, 219, 134), At + FVector(9,0,121), 48);
+		}));
+	}
+
 	/** The same crossing, shot and aftermath with either set of meshes. Use -LFBlockout for the control. */
 	void BuildFerry(FSteps& Out)
 	{
@@ -4603,6 +5067,16 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 	if (ScriptName == TEXT("animation"))
 	{
 		LFAutoPlayScriptsPrivate::BuildAnimation(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("family"))
+	{
+		LFAutoPlayScriptsPrivate::BuildFamily(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("traversal"))
+	{
+		LFAutoPlayScriptsPrivate::BuildTraversal(Out);
 		return true;
 	}
 	if (ScriptName == TEXT("haldane"))

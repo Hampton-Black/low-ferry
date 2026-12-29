@@ -8,6 +8,8 @@ class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UPostProcessComponent;
 class UStaticMeshComponent;
+class UTexture2D;
+struct FLFNightRecord;
 struct FLFShotRecord;
 enum class ELFProp : uint8;
 
@@ -26,6 +28,10 @@ struct FLFFerrySet
 	void SetNight(bool bNight);
 	void SetGates(bool bClosed);
 	void Refresh(bool bLampOut, bool bWinchTripped);
+	void DressBar(const FLFNightRecord& Record);
+	UTexture2D* Photograph() const;
+	bool MatchesBar(const FLFNightRecord& Record) const;
+	UStaticMeshComponent* GetCloth() const { return Cloth; }
 	void OnShot(const FLFShotRecord& Shot);
 	bool Contact(ELFProp Prop);
 	bool BeforeGlass() const { return bGlassPending; }
@@ -45,6 +51,14 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Pennant;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Vanes;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Motes;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Print;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Entry;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Bourbon;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Cloth;
+	UPROPERTY() TObjectPtr<UMaterialInterface> Family;
+	UPROPERTY() TObjectPtr<UMaterialInterface> Pair;
+	UPROPERTY() TObjectPtr<UTexture2D> Three;
+	UPROPERTY() TObjectPtr<UTexture2D> Two;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Shards;
 	UPROPERTY() TObjectPtr<UPostProcessComponent> Breath;
 	// Presentation only, cleared when the tracer arrives or the attempt resets.

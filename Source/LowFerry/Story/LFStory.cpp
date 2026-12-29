@@ -1078,7 +1078,7 @@ namespace LFStory
 			break;
 
 		case ELFReadable::Logbook:
-			LFStoryPrivate::Narrate(Lines, TEXT("The Captain's logbook, open on the bar. Two lines are ruled under today's date."));
+			LFStoryPrivate::Narrate(Lines, TEXT("The Captain's logbook lies open on the bar. The page is headed \"Evening watch\"."));
 			if (Record.IsForgotten(ELFMan::Teague))
 			{
 				LFStoryPrivate::Narrate(Lines, TEXT("The first line is blank. The second reads: \"Town short of water.\""));
@@ -1264,7 +1264,7 @@ namespace LFStory
 		case ELFScreenLine::Arrival:
 			return FString(TEXT("Five rounds. One chamber empty, with no casing in it. You can't remember who it was for.\nE to talk or look. V to change camera. Esc for controls."));
 		case ELFScreenLine::FightHowToStill:
-			return FString(TEXT("Stand and hold Right Mouse or Q to go still. You have one breath."));
+			return FString(TEXT("Stop and hold Right Mouse or Q to go still. You rise from cover for one breath."));
 		case ELFScreenLine::FightHowToFire:
 			return FString(TEXT("Left Mouse or Space to fire. Hold Shift to bend the line to a man you know. F to call out a rattled man: the lamp or the winch rattles them."));
 		case ELFScreenLine::FightCallNotRattled:

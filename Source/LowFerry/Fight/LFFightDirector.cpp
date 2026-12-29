@@ -555,7 +555,7 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 	if (bFightOn)
 	{
 		// 3, 4 and 6: the men, the line, the screen.
-		UpdateMen();
+		UpdateMen(TracerStep);
 		DrawPreview();
 		UpdateHud();
 	}
@@ -563,7 +563,7 @@ void ALFFightDirector::Tick(float DeltaSeconds)
 	DrawTracers(TracerStep);
 }
 
-void ALFFightDirector::UpdateMen()
+void ALFFightDirector::UpdateMen(float GameSeconds)
 {
 	// While a restart waits for the dark, the figures stay where the last try left them.
 	if (!Men[0].IsBuilt() || bRestartHeld)
@@ -606,7 +606,9 @@ void ALFFightDirector::UpdateMen()
 		Figure.SetVisible(true);
 		Figure.SetPose(Man.State == ELFManState::Down ? ELFFigurePose::Down
 			: (Man.IsCrouched() ? ELFFigurePose::Crouched : ELFFigurePose::Standing));
-		Figure.SetFeet(Man.Feet, ManYaw[Index]);
+		const FVector Travel = Man.MoveTo - Man.Feet;
+		const double Yaw = Figure.Performance && Man.bMoving && Travel.SizeSquared2D() > 1 ? Travel.Rotation().Yaw : ManYaw[Index];
+		Figure.SetFeet(Man.Feet, Yaw);
 		Figure.SetGunShown(Man.bArmed);
 
 		// While he draws behind cover his gun hand can be hit, and only then. The gun is put where the
@@ -614,6 +616,11 @@ void ALFFightDirector::UpdateMen()
 		// seen through cover like the line itself.
 		const bool bHandOpen = bFightLive && Man.bArmed
 			&& Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
+		if (Figure.Performance)
+		{
+			const FVector Target = Player ? Player->GetChestLocation() : PlayerFeet + FVector::UpVector * LFDeck::PlayerChest;
+			Figure.Performance->OnDeck(GameSeconds, Man, Target, bHandOpen);
+		}
 		if (bHandOpen)
 		{
 			const FVector Hand = LFDeck::DrawingHand(Man.Feet);
@@ -1032,7 +1039,9 @@ void ALFFightDirector::HandleEvents()
 		{
 			// A shot that landed is drawn to Haldane. One that did not is drawn only as far as the cover that stopped it.
 			TArray<FVector> Line;
-			Line.Add(Event.From);
+			// The simulated shot has already landed. Only move the near end of its trail.
+			const FLFFamilyPose* Pose = LFIsManIndex(Event.Man) ? Men[Event.Man].Performance.Get() : nullptr;
+			Line.Add(Pose ? Pose->ShotOrigin(Event.From) : Event.From);
 			Line.Add(Event.bFlag ? Event.To : Dir::WhereShotStops(Sim.Scene(), Event.From, Event.To));
 			AddTracer(Line, Dir::TracerTheirs, 3.0f);
 			const TSharedRef<FJsonObject> Out = Dir::ManFields(LoggedAttempt, Event.Man);
@@ -1292,7 +1301,7 @@ void ALFFightDirector::UpdateHud()
 	FString Hint;
 	if (bLive && !bStill)
 	{
-		Hint = Settings.bToggle ? FString(TEXT("Stand still. Tap Right Mouse or Q to hold a breath. Tap again to let go."))
+		Hint = Settings.bToggle ? FString(TEXT("Stop moving. Tap Right Mouse or Q to go still. Tap again to let go."))
 			: LFStory::ScreenLine(ELFScreenLine::FightHowToStill);
 		if (bHasListener)
 		{

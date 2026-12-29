@@ -4,6 +4,7 @@
 #include "Components/PostProcessComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/Actor.h"
 #include "LowFerry.h"
 #include "Materials/MaterialInterface.h"
@@ -49,7 +50,9 @@ void FLFFerrySet::Build(AActor* Owner)
 		TEXT("Express"), TEXT("Stores"), TEXT("Freight"), TEXT("Case"), TEXT("Tea"),
 		TEXT("Bell"), TEXT("Lantern"), TEXT("ChimneyGlass"), TEXT("Windlass"), TEXT("Drum"),
 		TEXT("ChainBed"), TEXT("PaidOut"), TEXT("Shard"), TEXT("Motes"), TEXT("Sky"),
-		TEXT("Basin"), TEXT("Shore"), TEXT("Pump"), TEXT("Vanes"), TEXT("Outfit")
+		TEXT("Basin"), TEXT("Shore"), TEXT("Pump"), TEXT("Vanes"), TEXT("Outfit"),
+		TEXT("Backbar"), TEXT("Print"), TEXT("Entry"), TEXT("Bourbon"), TEXT("Cloth"),
+		TEXT("Bales"), TEXT("Cask")
 	};
 	TMap<FName, UStaticMesh*> Kit;
 	for (const TCHAR* Name : Names)
@@ -64,7 +67,11 @@ void FLFFerrySet::Build(AActor* Owner)
 		Kit.Add(FName(Name), Mesh);
 	}
 	Night = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Ferry/M_Twilight.M_Twilight"));
-	if (!Night)
+	Family = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Family/M_Family.M_Family"));
+	Pair = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Family/M_Pair.M_Pair"));
+	Three = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Family/T_Family.T_Family"));
+	Two = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Family/T_Pair.T_Pair"));
+	if (!Night || !Family || !Pair || !Three || !Two)
 	{
 		return;
 	}
@@ -100,12 +107,22 @@ void FLFFerrySet::Build(AActor* Owner)
 	Place(TEXT("Planking"), Centre, Straight, Size);
 	Place(TEXT("Hull"), Centre, Straight, Size);
 	UStaticMeshComponent* Davit = Place(TEXT("Davit"), Centre, Straight, Size);
-	const int32 Cloth = Davit->GetMaterialIndex(TEXT("Pennant"));
-	if (Cloth != INDEX_NONE)
+	const int32 FlagSlot = Davit->GetMaterialIndex(TEXT("Pennant"));
+	if (FlagSlot != INDEX_NONE)
 	{
-		Pennant = Davit->CreateDynamicMaterialInstance(Cloth);
+		Pennant = Davit->CreateDynamicMaterialInstance(FlagSlot);
 	}
 	Place(TEXT("Outfit"), Centre);
+	const FVector Bar(Floor.Max.X + 680, Centre.Y, LFDeck::FloorZ);
+	Place(TEXT("Backbar"), Bar);
+	Print = Detail(TEXT("Print"), Bar + FVector(92.9, 380, 150));
+	Entry = Detail(TEXT("Entry"), Bar);
+	Bourbon = Place(TEXT("Bourbon"), Bar + FVector(-8, -290, 108.27));
+	Cloth = Place(TEXT("Cloth"), Bar + FVector(6, 23, 108.26));
+	DressBar(FLFNightRecord());
+	Spill(Owner, Bar + FVector(-2, -228, 132), 548.f, 185.f, Wick);
+	Spill(Owner, Bar + FVector(-2, 308, 132), 515.f, 180.f, Wick);
+	Spill(Owner, Bar + FVector(-73, -14, 206), 1680.f, 334.f, Cabin);
 	Place(TEXT("Gangway"), Head - Ramp * 0.5, Ramp.Rotation(),
 		FVector(Ramp.Size() / 509.902, LFDeck::GangwayWidth / 220.0, 1.0));
 	Latch = Place(TEXT("Latch"), Head);
@@ -138,12 +155,16 @@ void FLFFerrySet::Build(AActor* Owner)
 				const bool bOuter = FMath::Abs(At.Y - Centre.Y) > 0.58 * Floor.GetExtent().Y;
 				if (Full.X >= Full.Y)
 				{
-					Place(bOuter != bWest ? TEXT("Tea") : TEXT("Case"), At, Turn, Full / FVector(80, 80, 130));
+					const TCHAR* Load = bOuter && bWest ? TEXT("Cask") : bOuter != bWest ? TEXT("Tea") : TEXT("Case");
+					Place(Load, At, Turn, Full / FVector(80, 80, 130));
 				}
 				else
 				{
-					const bool bPair = (At.X < Centre.X) != bOuter;
-					Place(bPair != bWest ? TEXT("Stores") : TEXT("Freight"), At, Turn, Full / FVector(60, 120, 130));
+					const bool bStern = At.X < Centre.X - Floor.GetExtent().X * 0.3;
+					const bool bBales = bStern ? bOuter && bWest : !bOuter;
+					const bool bChests = (bStern != bOuter) != bWest;
+					const TCHAR* Load = bBales ? TEXT("Bales") : bChests ? TEXT("Stores") : TEXT("Freight");
+					Place(Load, At, Turn, Full / FVector(60, 120, 130));
 				}
 			}
 			break;
@@ -208,6 +229,30 @@ void FLFFerrySet::Build(AActor* Owner)
 	Owner->AddInstanceComponent(Breath);
 	Breath->RegisterComponent();
 	UE_LOG(LogLowFerry, Display, TEXT("Ferry ready. %d modules over %d deck shapes."), Kit.Num(), LFDeck::StaticShapes().Num());
+}
+
+void FLFFerrySet::DressBar(const FLFNightRecord& Record)
+{
+	if (!Print) return;
+	const bool bKnown = !Record.IsForgotten(ELFMan::Teague);
+	UMaterialInterface* Image = bKnown ? Family.Get() : Pair.Get();
+	if (Print->GetMaterial(0) != Image) Print->SetMaterial(0, Image);
+	Entry->SetVisibility(bKnown);
+	Bourbon->SetVisibility(Record.IsHere(ELFMan::Teague) && Record.IsReturned(ELFMan::Teague));
+}
+
+UTexture2D* FLFFerrySet::Photograph() const
+{
+	if (!Print) return nullptr;
+	return Print->GetMaterial(0) == Family.Get() ? Three.Get() : Two.Get();
+}
+
+bool FLFFerrySet::MatchesBar(const FLFNightRecord& Record) const
+{
+	const bool bKnown = !Record.IsForgotten(ELFMan::Teague);
+	return Print && Print->IsVisible() && Print->GetMaterial(0) == (bKnown ? Family.Get() : Pair.Get())
+		&& Entry && Entry->IsVisible() == bKnown
+		&& Bourbon && Bourbon->IsVisible() == (Record.IsHere(ELFMan::Teague) && Record.IsReturned(ELFMan::Teague));
 }
 
 void FLFFerrySet::SetNight(bool bNight)

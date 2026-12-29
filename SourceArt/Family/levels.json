@@ -1,0 +1,35 @@
+[
+  {
+    "mesh": "/Game/Family/SK_Bray.SK_Bray",
+    "skeleton": "/Game/Family/SK_Bray_Skeleton.SK_Bray_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      45806,
+      21108,
+      9409
+    ]
+  },
+  {
+    "mesh": "/Game/Family/SK_Nat.SK_Nat",
+    "skeleton": "/Game/Family/SK_Nat_Skeleton.SK_Nat_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      49987,
+      23204,
+      10967
+    ]
+  },
+  {
+    "mesh": "/Game/Family/SK_Teague.SK_Teague",
+    "skeleton": "/Game/Family/SK_Teague_Skeleton.SK_Teague_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      44977,
+      20710,
+      9221
+    ]
+  }
+]

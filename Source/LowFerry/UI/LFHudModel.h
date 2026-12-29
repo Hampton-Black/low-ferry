@@ -60,6 +60,8 @@ struct FLFHudModel
 
 	// --- Speech box, lower third ----------------------------------------------
 	bool bSpeechOpen = false;
+	/** The same print currently on the shelf. The town retains the texture. */
+	TWeakObjectPtr<class UTexture2D> Photograph;
 	/** Empty for narration (shown in italics, no name). */
 	FString Speaker;
 	FString SpeechText;

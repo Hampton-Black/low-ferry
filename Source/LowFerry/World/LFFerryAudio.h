@@ -40,6 +40,9 @@ private:
 	UPROPERTY() TObjectPtr<UAudioComponent> Pulse;
 	TArray<FCue> Pending;
 	int32 Contact = INDEX_NONE;
+	float Airborne = 0.0f;
+	bool bPalmLanded = false;
+	FVector LastFeet = FVector::ZeroVector;
 	float AirLevel = 0.0f;
 	float PulseLevel = 0.0f;
 };

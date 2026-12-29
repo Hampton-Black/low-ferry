@@ -44,6 +44,8 @@ namespace LFDeck
 	 * The same list every call.
 	 */
 	const TArray<FLFShape>& StaticShapes();
+	/** Cargo can be crossed. Never include a rail, gate or line of machinery. */
+	bool IsCargo(const FLFShape& Shape);
 
 	/** Index into StaticShapes() of the first shape with this prop, or -1. */
 	int32 FindProp(ELFProp Prop);

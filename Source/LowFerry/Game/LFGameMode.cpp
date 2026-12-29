@@ -18,6 +18,7 @@
 #include "Rules/LFTuning.h"
 #include "Story/LFStory.h"
 #include "UI/LFHudModel.h"
+#include "Engine/Texture2D.h"
 #include "UObject/Package.h"
 #include "World/LFTown.h"
 
@@ -498,7 +499,7 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 
 		if (Controller)
 		{
-			Controller->ShowSpeech(Talk.Lines, MoveTemp(Then));
+			Controller->ShowSpeech(Talk.Lines, MoveTemp(Then), &Point);
 		}
 		else
 		{
@@ -521,7 +522,7 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 		}
 		if (Controller)
 		{
-			Controller->ShowSpeech(LFStory::TalkToMan(Man, Record));
+			Controller->ShowSpeech(LFStory::TalkToMan(Man, Record), nullptr, &Point);
 		}
 		return;
 	}
@@ -552,7 +553,11 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 		}
 		else if (Controller)
 		{
-			Controller->ShowSpeech(LFStory::Read(What, Record));
+			Controller->ShowSpeech(LFStory::Read(What, Record), nullptr, &Point);
+			if (What == ELFReadable::FamilyPhotograph && Town)
+			{
+				Controller->Hud().Photograph = Town->GetFerry().Photograph();
+			}
 		}
 		return;
 	}

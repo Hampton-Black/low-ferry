@@ -4,19 +4,21 @@ The game loads the finished packages in `Content/Ferry`. The tools here are for 
 
 ## Editing the deck
 
-Open `look/Low_Ferry.blend` in Blender 5.2.2 LTS. Choose **01 Afterglow** for the approach or **02 Blue hour** for the fight. Numpad 0 enters the camera. Use the Rendered viewport or F12 to see the lamps. The opening solid view shows per-corner weathering. Four cameras, two lighting setups and 18 packed images travel with the file. The two scenes share mesh data. The file contains the set only. Unreal supplies Haldane, the other people and the moving shot effects.
+Open `look/Low_Ferry.blend` in Blender 5.2.2 LTS. Choose **01 Afterglow** for the approach or **02 Blue hour** for the fight. Numpad 0 enters the camera. Use the Rendered viewport or F12 to see the lamps. The opening solid view shows per-corner weathering. Six cameras and two lighting setups share 18 packed surface maps. The full kit also packs the chosen family photograph. Select **Evening watch** for the bar or **Family photograph** for the frame. The two scenes share mesh data. The file contains the set only. Unreal supplies Haldane, the other people and the moving shot effects.
 
-Each of the 30 `SM_` meshes has its local origin at its in-game placement or pivot. Cover has linked copies. A unit is one centimetre. Blender Y is reversed relative to the Unreal layout. The FBX files export the original at its local origin, before placement and instancing. Preserve the **Grain** UVs, linear **Weather** corner colours and material slot names. **Scuff** on the planking is a second UV set for the single wear map. The normal maps use DirectX green in Unreal. The Blender materials invert that channel at the node.
+Each of the 37 `SM_` meshes has its local origin at its in-game placement or pivot. Cover has linked copies. A unit is one centimetre. Blender Y is reversed relative to the Unreal layout. The FBX files export the original at its local origin, before placement and instancing. Preserve the **Grain** UVs, linear **Weather** corner colours and material slot names. **Scuff** on the planking is a second UV set for the single wear map. The normal maps use DirectX green in Unreal. The Blender materials invert that channel at the node.
 
 `art/parts.json` records the local bounds, reference placement, triangle count, material slots, maps and surface parameters. To change an existing shape, export its local mesh and reimport the corresponding package in Unreal. The generator will overwrite hand edits to generated files on its next run. Keep working copies of custom changes or change the generator itself.
 
 The gameplay layout lives in `Source/LowFerry/Rules/LFDeckLayout.cpp`. The cosmetic meshes have no collision. Test the sight lines again if you change the bell, lamp, winch, anchor chain, cover, rails or the gangway. The original collision volumes still stop the camera and player.
 
+The saloon generator in `blender/saloon.py` builds both sides of `SM_Backbar`. Check the end grain beside the photograph, the back of the shelves and the cupboard doors from the service aisle. In the dressed set the original counter and shelf boxes still block movement and the camera, but only the timber should be visible. Run `Scripts/autoplay.sh family -Seed=2` from the project root to test both blockers.
+
 ## Rebuilding from source
 
-The offline archive expands to `SourceArt/Ferry` and includes the packed Blender scene, the exact original inputs, 30 FBXs, 18 textures and 19 waves. These larger files are ignored by Git. The source scripts, manifests and finished Unreal packages are intended to travel with the project. The normal game build does not run an art build.
+The offline archive expands to `SourceArt/Ferry` and includes the packed Blender scene, the exact original inputs, 37 FBXs, 18 textures and 19 waves. These larger files are ignored by Git. The source scripts, manifests and finished Unreal packages are intended to travel with the project. The normal game build does not run an art build.
 
-Run the following from this directory in a fresh working copy. The first command checks the 48 original inputs and license files without using the network. On a Git-only checkout use `python3 restore_inputs.py --download` first. This fetches missing files from the URLs in `sources.json`, verifies their SHA-256 digests and leaves edited files alone. If a provider changes a file, use the original from the offline kit.
+Run the following from this directory in a fresh working copy. The first command checks the 50 original inputs and license files without using the network. On a Git-only checkout use `python3 restore_inputs.py --download` first. This fetches missing files from the URLs in `sources.json`, verifies their SHA-256 digests and leaves edited files alone. If a provider changes a file, use the original from the offline kit.
 
 ```bash
 python3 restore_inputs.py
@@ -25,6 +27,8 @@ BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/weather.py
 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 ```
+
+With `../Family/art/T_Family.png` beside the deck kit, the Blender scene shows the original selected print. Without that optional input the frame has a plain inset. Unreal uses the two versions imported by the [family kit](../Family/README.md). The glass of bourbon starts hidden. Show `SM_Bourbon` in the Blender Outliner to preview it.
 
 The last command builds `look/Low_Ferry.blend` and `art/`. It runs in a new background scene. The modelling scripts share the helpers and seeded random stream in `make.py`. Run them through the entry point. A matching `parts.json` is more useful than comparing FBX files byte for byte because the exporter includes timestamps.
 
@@ -40,7 +44,7 @@ UE="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor-Cmd"
 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/audio.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 ```
 
-Both `Saved/import.txt` and `Saved/audio.txt` should end in `SUCCESS`. Check the bounds report. There should be 88 packages under `Content/Ferry` in the scratch project. The scripts keep existing packages, so use an empty scratch content folder for a fresh build. They import linear colour, preserve normals and tangents, skip automatic collision and bind materials by slot name. Review packages in the scratch project before bringing changes over to Low Ferry.
+Both `Saved/import.txt` and `Saved/audio.txt` should end in `SUCCESS`. Check the bounds report. There should be 96 packages under `Content/Ferry` in the scratch project. The scripts keep existing packages, so use an empty scratch content folder for a fresh build. They import linear colour, preserve normals and tangents, skip automatic collision and bind materials by slot name. Review packages in the scratch project before bringing changes over to Low Ferry.
 
 ## Sources and permissions
 
@@ -55,6 +59,7 @@ The geometry, placement, lettering layout, wear map, sky treatment, lighting, sy
 | [Dry Ground 01](https://polyhaven.com/a/dry_ground_01) | Rob Tuytel | Lakebed and mesas |
 | [Wasteland Clouds](https://polyhaven.com/a/wasteland_clouds_puresky) | Sergej Majboroda and Jarod Guest | Open sky |
 | [The Sky Is On Fire](https://polyhaven.com/a/the_sky_is_on_fire) | Greg Zaal | Low cloud at sunset |
+| [Kalam Regular](https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/METADATA.pb) | Indian Type Foundry | Handwriting in the open log |
 | [Rye Regular](https://github.com/google/fonts/tree/main/ofl/rye) | Sorkin Type Co | Mesh lettering |
 | [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio) | Kenney | Wood, boots, metal, cloth, latch and glass |
 | [Elbe ferry at Sandau](https://freesound.org/people/miguelstar2/sounds/198470/) | miguelstar2 | A short mechanical sound in the winch release and chain |
@@ -64,3 +69,5 @@ The geometry, placement, lettering layout, wear map, sky treatment, lighting, sy
 The seven [Poly Haven assets](https://polyhaven.com/license) and the listed Kenney and Freesound recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The Kenney files came from the [CC0 Sounds archive](https://cc0-sounds.exi.software/collection/kenney_impactsounds/). The Freesound source files in the kit are the public high-quality previews. See the manifest for exact URLs.
 
 Rye is © 2011 Sorkin Type Co with Reserved Font Name “Rye”, distributed under the [SIL Open Font License 1.1](https://github.com/google/fonts/blob/main/ofl/rye/OFL.txt). The original font and its full license travel together in `raw/fonts`. The game only uses the converted letter outlines.
+
+Kalam is © 2014 Indian Type Foundry and is distributed under the [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/OFL.txt). The offline kit includes the original font and its license in `raw/fonts`. The ledger uses converted outlines.

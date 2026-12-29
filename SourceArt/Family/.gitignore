@@ -1,0 +1,5 @@
+# The local source kit contains these. The finished game loads Content/Family.
+/art/
+*.blend*
+*.npz
+__pycache__/

@@ -45,7 +45,7 @@ public:
 	// --- Speech ---------------------------------------------------------------
 
 	/** Shows the lines one at a time in the speech box. E, Enter or Space moves on; nothing else closes it. OnDone runs after the last line is dismissed. The player cannot move while it is open. An empty list calls OnDone at once. */
-	void ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<void()> OnDone = nullptr);
+	void ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<void()> OnDone = nullptr, const FLFInteractPoint* Subject = nullptr);
 	/** Moves to the next line, or closes the box after the last. */
 	void AdvanceSpeech();
 	bool IsSpeechOpen() const;

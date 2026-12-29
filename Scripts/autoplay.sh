@@ -1,11 +1,12 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family
+#   family checks the print, ledger, room and people across the three outcomes. Use -Seed=2.
 #   bell waits behind cover for Pike's drawing hand, then tries the bank through the lamp.
 #   ferry checks the walk-up, cover, lamp, winch and both gates. Use -LFBlockout for comparison.
 #   Set LF_AUDIO=1 to save the game mix as mix.wav offline, without using speakers.
-#   keys and deck exercise the real input bindings.
+#   keys, traversal and deck exercise the real input bindings.
 #   animation defaults to B. Use -LFAnim=A for the original. Add -LFCompare to deck to verify T and R.
 # Output lands in Saved/AutoPlay/<script>/ (PNG files and result.json).
 # It renders off screen, so no window appears. Set LF_VISIBLE=1 to watch it.
@@ -40,6 +41,8 @@ if [ "$SCRIPT" = "bell" ]; then
 	set -- -LFDeck "$@"
 elif [ "$SCRIPT" = "deck" ]; then
 	set -- -LFDeck -AutoPlayRealInput "$@"
+elif [ "$SCRIPT" = "traversal" ]; then
+	set -- -AutoPlayRealInput "$@"
 fi
 OUT="$PROJ_DIR/Saved/AutoPlay/$SCRIPT"
 OFFSCREEN="-RenderOffScreen"

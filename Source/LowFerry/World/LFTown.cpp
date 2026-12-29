@@ -3,6 +3,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -12,6 +13,9 @@
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
 #include "Game/LFGameMode.h"
+#include "Player/LFPlayerCharacter.h"
+#include "Player/LFPlayerController.h"
+#include "UI/LFHudModel.h"
 #include "Engine/TextureCube.h"
 #include "LowFerry.h"
 #include "Misc/CommandLine.h"
@@ -645,6 +649,30 @@ void ALFTown::Tick(float DeltaSeconds)
 		const bool bStill = Fight && Fight->IsFightOn() && Fight->GetSim().Player().bStill;
 		Ferry.Tick(DeltaSeconds, bStill);
 		FerryAudio.Tick(DeltaSeconds, Mode ? Mode->GetLFPlayer() : nullptr, bStill);
+		if (Mode && Mode->GetLFPlayer() && !bFightStaging && Ferry.IsBuilt())
+		{
+			const FVector Player = Mode->GetLFPlayer()->GetFeetLocation() + FVector::UpVector * LFDeck::PlayerEye;
+			const int32 Bray = LFTownPrivate::PersonIndex(ELFTownsperson::Bray);
+			const int32 Nat = LFTownPrivate::PersonIndex(ELFTownsperson::Nat);
+			BarTime += DeltaSeconds;
+			const bool bFar = FVector::DistSquared2D(Player, PersonFeet[Bray]) > FMath::Square(1250.);
+			if (!bFar || BarTime > .12f)
+			{
+				ALFPlayerController* Controller = Mode->GetLFController();
+				const FString Speaker = Controller && Controller->IsSpeechOpen() ? Controller->Hud().Speaker : FString();
+				auto Perform = [&](FLFFigure& Figure, const TCHAR* Who)
+				{
+					if (Figure.Performance)
+					{
+						Figure.Performance->AtBar(BarTime, Player, Mode->GetRecord(), Speaker == Who, Ferry.GetCloth());
+					}
+				};
+				Perform(TownFigures[Bray], LFStory::TownspersonName(ELFTownsperson::Bray));
+				Perform(TownFigures[Nat], LFStory::TownspersonName(ELFTownsperson::Nat));
+				Perform(ManFigures[LFIndex(ELFMan::Teague)], LFStory::ManName(ELFMan::Teague));
+				BarTime = 0;
+			}
+		}
 		return;
 	}
 
@@ -1223,6 +1251,7 @@ void ALFTown::BuildFerry()
 		}
 
 		UStaticMeshComponent* Drawn = Proxy(LFShapeKit::AddShape(this, Params));
+		if (LFDeck::IsCargo(Piece)) Cargo.Add(Index, Drawn);
 		if (!bDressed && Piece.Prop == ELFProp::Lamp && !DeckLampGlass)
 		{
 			DeckLampGlass = Drawn;
@@ -1358,40 +1387,43 @@ void ALFTown::BuildFerry()
 	// The bar runs across the room. Bray stands behind it with the shelves at her back.
 	const double BarX = WallNorth + 640.0;
 	const double BarHalf = FMath::Clamp(WallHalfY - SaloonThick - 150.0, 150.0, 350.0);
-	Solid(this, FVector(BarX, DoorY, FloorZ + 52.5), FVector(50.0, 2.0 * BarHalf, 105.0), WoodDark);
-	Deco(this, ELFShape::Box, FVector(BarX, DoorY, FloorZ + 106.5), FVector(60.0, 2.0 * BarHalf + 10.0, 3.0), WoodBrown);
+	Proxy(Solid(this, FVector(BarX, DoorY, FloorZ + 52.5), FVector(50.0, 2.0 * BarHalf, 105.0), WoodDark));
 
 	const double ShelvesY0 = DoorY - BarHalf;
 	const double ShelvesY1 = FMath::Min(DoorY + BarHalf + 80.0, SaloonY1 - SaloonThick - 10.0);
 	const double ShelvesFrontX = WallNorth + 745.0;
-	Solid(this, FVector(ShelvesFrontX + 15.0, 0.5 * (ShelvesY0 + ShelvesY1), FloorZ + 95.0), FVector(30.0, ShelvesY1 - ShelvesY0, 190.0), WoodBrown);
-	for (int32 Index = 0; Index < 5; ++Index)
-	{
-		Deco(this, ELFShape::Cylinder, FVector(ShelvesFrontX + 12.0, ShelvesY0 + 40.0 + 34.0 * Index, FloorZ + 203.0), FVector(9.0, 9.0, 26.0), FLinearColor(0.16f, 0.24f, 0.14f));
-	}
-
-	// The family photograph in its tin frame, behind the bar.
+	Proxy(Solid(this, FVector(ShelvesFrontX + 15.0, 0.5 * (ShelvesY0 + ShelvesY1), FloorZ + 95.0), FVector(30.0, ShelvesY1 - ShelvesY0, 190.0), WoodBrown));
 	const double PhotoY = FMath::Min(DoorY + 380.0, ShelvesY1 - 30.0);
-	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 1.5, PhotoY, FloorZ + 150.0), FVector(3.0, 34.0, 27.0), TinColor);
-	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 3.3, PhotoY, FloorZ + 150.0), FVector(1.0, 27.0, 20.0), SepiaColor);
-	// The people in it: two tall shapes and a small one in front. The second tall one is in the
-	// picture only while the town remembers him.
-	const double PhotoFootZ = FloorZ + 141.5;
-	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.0, PhotoY - 3.0, PhotoFootZ + 6.5), FVector(0.6, 5.0, 13.0), PhotoDarkColor);
-	PhotoThirdFigure = Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.0, PhotoY + 5.0, PhotoFootZ + 7.0), FVector(0.6, 5.0, 14.0), PhotoDarkColor);
-	Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.4, PhotoY + 0.5, PhotoFootZ + 4.0), FVector(0.6, 3.5, 8.0), PhotoMidColor);
-
-	// The logbook, open on the bar.
 	const double LogbookY = DoorY + FMath::Min(170.0, BarHalf - 30.0);
-	Deco(this, ELFShape::Box, FVector(BarX, LogbookY, FloorZ + 110.0), FVector(26.0, 38.0, 4.0), PaperColor);
-	Deco(this, ELFShape::Box, FVector(BarX, LogbookY, FloorZ + 110.5), FVector(27.0, 1.5, 4.0), WoodDark);
-	// Ink on the right-hand page, as read from the customers' side: the date, then two lines
-	// under it. The first line is on the page only while the town remembers who it is about.
-	const double InkY = LogbookY + 10.0;
-	const double InkZ = FloorZ + 112.1;
-	Deco(this, ELFShape::Box, FVector(BarX + 8.0, InkY - 3.0, InkZ), FVector(0.9, 7.0, 0.4), IronColor);
-	LogbookFirstLine = Deco(this, ELFShape::Box, FVector(BarX + 2.0, InkY, InkZ), FVector(0.9, 14.0, 0.4), IronColor);
-	Deco(this, ELFShape::Box, FVector(BarX - 4.0, InkY - 1.0, InkZ), FVector(0.9, 12.0, 0.4), IronColor);
+	if (!bDressed)
+	{
+		Deco(this, ELFShape::Box, FVector(BarX, DoorY, FloorZ + 106.5), FVector(60.0, 2.0 * BarHalf + 10.0, 3.0), WoodBrown);
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			Deco(this, ELFShape::Cylinder, FVector(ShelvesFrontX + 12.0, ShelvesY0 + 40.0 + 34.0 * Index, FloorZ + 203.0), FVector(9.0, 9.0, 26.0), FLinearColor(0.16f, 0.24f, 0.14f));
+		}
+
+		// The family photograph in its tin frame, behind the bar.
+		Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 1.5, PhotoY, FloorZ + 150.0), FVector(3.0, 34.0, 27.0), TinColor);
+		Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 3.3, PhotoY, FloorZ + 150.0), FVector(1.0, 27.0, 20.0), SepiaColor);
+		// The people in it: two tall shapes and a small one in front. The second tall one is in the
+		// picture only while the town remembers him.
+		const double PhotoFootZ = FloorZ + 141.5;
+		Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.0, PhotoY - 3.0, PhotoFootZ + 6.5), FVector(0.6, 5.0, 13.0), PhotoDarkColor);
+		PhotoThirdFigure = Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.0, PhotoY + 5.0, PhotoFootZ + 7.0), FVector(0.6, 5.0, 14.0), PhotoDarkColor);
+		Deco(this, ELFShape::Box, FVector(ShelvesFrontX - 4.4, PhotoY + 0.5, PhotoFootZ + 4.0), FVector(0.6, 3.5, 8.0), PhotoMidColor);
+
+		// The logbook, open on the bar.
+		Deco(this, ELFShape::Box, FVector(BarX, LogbookY, FloorZ + 110.0), FVector(26.0, 38.0, 4.0), PaperColor);
+		Deco(this, ELFShape::Box, FVector(BarX, LogbookY, FloorZ + 110.5), FVector(27.0, 1.5, 4.0), WoodDark);
+		// Ink on the right-hand page, as read from the customers' side: the date, then two lines
+		// under it. The first line is on the page only while the town remembers who it is about.
+		const double InkY = LogbookY + 10.0;
+		const double InkZ = FloorZ + 112.1;
+		Deco(this, ELFShape::Box, FVector(BarX + 8.0, InkY - 3.0, InkZ), FVector(0.9, 7.0, 0.4), IronColor);
+		LogbookFirstLine = Deco(this, ELFShape::Box, FVector(BarX + 2.0, InkY, InkZ), FVector(0.9, 14.0, 0.4), IronColor);
+		Deco(this, ELFShape::Box, FVector(BarX - 4.0, InkY - 1.0, InkZ), FVector(0.9, 12.0, 0.4), IronColor);
+	}
 
 	// A table and two stools on the side away from the photograph, if the room is wide enough for them.
 	if (WallHalfY >= 450.0)
@@ -1402,10 +1434,30 @@ void ALFTown::BuildFerry()
 		Proxy(AddPart(this, ELFShape::Cylinder, Table + FVector(30.0, -78.0, 23.0), FVector(32.0, 32.0, 46.0), FRotator::ZeroRotator, WoodDark, true));
 	}
 
-	// Two warm lights over the bar. Their reach stops short of the south wall.
+	// Keep the hanging shades' light below the ceiling. A downward cone casts
+	// a single shadow map per pendant and lets a hat brim shade the eyes.
 	for (const double Side : { -1.0, 1.0 })
 	{
-		GlowLight(this, FVector(WallNorth + 600.0, DoorY + Side * 0.4 * WallHalfY, FloorZ + 250.0), SaloonLightIntensity, SaloonLightRadius, WarmLightColor);
+		const FVector Pendant(WallNorth + 600.0, DoorY + Side * 0.4 * WallHalfY, FloorZ + 250.0);
+		if (!bDressed)
+		{
+			GlowLight(this, Pendant, SaloonLightIntensity, SaloonLightRadius, WarmLightColor);
+			continue;
+		}
+		USpotLightComponent* Bulb = NewObject<USpotLightComponent>(this);
+		Bulb->SetMobility(EComponentMobility::Movable);
+		Bulb->SetupAttachment(GetRootComponent());
+		Bulb->SetWorldLocationAndRotation(Pendant + FVector(9, 0, 0), FRotator(-77, 0, 0));
+		Bulb->SetOuterConeAngle(LFTuning::BarPendantOuterAngle);
+		Bulb->SetInnerConeAngle(LFTuning::BarPendantInnerAngle);
+		Bulb->SetLightColor(WarmLightColor);
+		Bulb->SetIntensity(LFTuning::BarPendantIntensity);
+		Bulb->SetSourceRadius(LFTuning::BarPendantSourceRadius);
+		Bulb->SetAttenuationRadius(SaloonLightRadius);
+		Bulb->SetCastShadows(true);
+		Bulb->ShadowResolutionScale = LFTuning::BarPendantShadowScale;
+		AddInstanceComponent(Bulb);
+		Bulb->RegisterComponent();
 	}
 
 	const double CustomerX = WallNorth + 560.0;
@@ -1422,7 +1474,11 @@ void ALFTown::BuildFerry()
 	PersonFeet[Nat] = FVector(WallNorth + 570.0, NatY, FloorZ);
 	PersonStand[Nat] = FVector(WallNorth + 450.0, NatY + 90.0, FloorZ);
 	PersonBeside[Nat] = FVector(0.0, -110.0, 0.0);
-	Proxy(AddPart(this, ELFShape::Cylinder, FVector(WallNorth + 585.0, NatY - 55.0, FloorZ + 24.0), FVector(30.0, 30.0, 48.0), FRotator::ZeroRotator, WoodDark, true));
+	if (!bDressed)
+	{
+		AddPart(this, ELFShape::Cylinder, FVector(WallNorth + 585.0, NatY - 55.0, FloorZ + 24.0), FVector(30.0, 30.0, 48.0), FRotator::ZeroRotator, WoodDark, true);
+	}
+	// The tall stool sits under Nat in the dressed room and shares his existing blocker.
 
 	AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::FamilyPhotograph),
 		FVector(ShelvesFrontX - 3.0, PhotoY, FloorZ + 150.0), FVector(CustomerX, PhotoY, FloorZ), TEXT("Look at the photograph"));
@@ -1552,6 +1608,14 @@ void ALFTown::BuildLaundromat()
 // People
 // =========================================================================================
 
+const FLFFamilyPose* ALFTown::Performer(ELFFamilyRole Role) const
+{
+	if (Role == ELFFamilyRole::Teague) return ManFigures[LFIndex(ELFMan::Teague)].Performance.Get();
+	if (Role == ELFFamilyRole::Nat) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Nat)].Performance.Get();
+	if (Role == ELFFamilyRole::Bray) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Bray)].Performance.Get();
+	return nullptr;
+}
+
 void ALFTown::BuildPeople()
 {
 	using namespace LFTownPrivate;
@@ -1631,6 +1695,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	// The winch.
 	ShowAll(WinchChainOut, Record.bWinchTripped);
 	Ferry.Refresh(Record.bLampOut, Record.bWinchTripped);
+	Ferry.DressBar(Record);
 
 	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
 	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);

@@ -411,7 +411,7 @@ void ALFPlayerController::Tick(float DeltaSeconds)
 
 // --- Speech -----------------------------------------------------------------
 
-void ALFPlayerController::ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<void()> OnDone)
+void ALFPlayerController::ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<void()> OnDone, const FLFInteractPoint* Subject)
 {
 	if (Lines.Num() == 0)
 	{
@@ -428,6 +428,8 @@ void ALFPlayerController::ShowSpeech(const TArray<FLFSpeech>& Lines, TFunction<v
 	SpeechDone = MoveTemp(OnDone);
 
 	HudModel->bSpeechOpen = true;
+	HudModel->Photograph.Reset();
+	if (ALFPlayerCharacter* Player = Cast<ALFPlayerCharacter>(GetPawn())) Player->FrameSubject(Subject);
 	HudModel->Speaker = SpeechLines[0].Speaker;
 	HudModel->SpeechText = SpeechLines[0].Text;
 }
@@ -453,6 +455,8 @@ void ALFPlayerController::AdvanceSpeech()
 	SpeechLines.Reset();
 	SpeechIndex = 0;
 	HudModel->bSpeechOpen = false;
+	HudModel->Photograph.Reset();
+	if (ALFPlayerCharacter* Player = Cast<ALFPlayerCharacter>(GetPawn())) Player->FrameSubject(nullptr);
 	HudModel->Speaker.Reset();
 	HudModel->SpeechText.Reset();
 
@@ -532,13 +536,17 @@ void ALFPlayerController::OnSpaceKey()
 		return;
 	}
 
-	// Space is a second trigger, and only on the deck. Anywhere else it does nothing.
+	// Keep the one-button trackpad trigger in combat. In town Space and X both traverse.
 	const UWorld* World = GetWorld();
 	const ALFGameMode* GameMode = World ? World->GetAuthGameMode<ALFGameMode>() : nullptr;
 	ALFPlayerCharacter* Haldane = Cast<ALFPlayerCharacter>(GetPawn());
 	if (GameMode && Haldane && GameMode->GetRecord().Phase == ELFPhase::Fight)
 	{
 		Haldane->PressFire();
+	}
+	else if (Haldane)
+	{
+		Haldane->Traverse();
 	}
 }
 

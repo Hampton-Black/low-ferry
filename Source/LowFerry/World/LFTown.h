@@ -93,6 +93,8 @@ public:
 	void PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
 	void PlayDeckContact(ELFProp Prop);
 	const FLFFerrySet& GetFerry() const { return Ferry; }
+	const FLFFamilyPose* Performer(ELFFamilyRole Role) const;
+	UStaticMeshComponent* CargoAt(int32 ShapeIndex) const { return Cargo.FindRef(ShapeIndex).Get(); }
 
 	/** Switches to the Laundromat look and back to whatever the record implies. */
 	void SetInLaundromat(bool bInside, const FLFNightRecord& Record);
@@ -125,6 +127,7 @@ public:
 private:
 	UPROPERTY()
 	FLFFerrySet Ferry;
+	TMap<int32, TWeakObjectPtr<UStaticMeshComponent>> Cargo;
 	UPROPERTY()
 	FLFFerryAudio FerryAudio;
 
@@ -264,4 +267,5 @@ private:
 	bool bBuilt = false;
 	bool bInLaundromat = false;
 	bool bFightStaging = false;
+	float BarTime = 0.0f;
 };

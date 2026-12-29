@@ -110,7 +110,7 @@ for x, sy in [(-432, -1), (942, 1), (602, -1), (-1083, 1), (240, 1)]:
                 uv=[(i / 15, j / 8), ((i + 1) / 15, j / 8), ((i + 1) / 15, (j + 1) / 8), (i / 15, (j + 1) / 8)],
                 smooth=True,
             )
-# The service side of the actual bar is left clear for the existing logbook and photograph.
+# The service side of the bar is left clear for Bray, her logbook and the photograph.
 # Coordinates are deck local. Bar front X 1955; shelf edge X 2085.
 for k in range(26):
     y = (k - 12.5) * 26.69
@@ -131,14 +131,16 @@ for k in range(25):
     if y > 342:
         continue
     box(W, (2083.3, y, 95), (4.31, 29.76, 189), mul(Oak, u(0.68, 0.97)), 0.21)
-for k in range(4):
+for k in range(3):
     z = 17 + 53 * k
     box(W, (2079, 0, z), (13, 694, 7), Dark, 0.53)
-    for t in range(17):
+    for t in range(21):
         if R.random() < 0.29:
             continue
-        y = -325 + t * 39 + u(-8, 8)
-        if z > 120 and y > 281:
+        y = -322 + t * 32 + u(-6, 6)
+        if z > 120 and (y > 281 or (-278 < y < -164)):
+            continue
+        if any(abs(y - (-339 + k * 136)) < 10 for k in range(6)):
             continue
         mat = R.choice([Teal, Red, Dark])
         scale = u(0.69, 1.34)
@@ -151,18 +153,12 @@ for s in [-1, 1]:
     rod(Fe, (1940, y, 385), (1940, y, 287), 1.55, 0.46, 7)
     lathe(M, (1940, y, 265), [(0, 32), (4, 32), (24, 9), (29, 7)], 0.62, 14)
     disc(L, (1940, y, 260), 10, 17, lampTint, 12)
-# Carved surround. The photograph and its three real figures remain owned by the record.
+# The outside of the cabinet stays fixed. The print changes with the record.
 for i in range(3):
     box(W, (2085, 353 + 31 * i, 95), (3.72, 30.85, 189), Oak, 0.42)
 for side in (-1, 1):
     box(W, (2080, 381 + 47 * side, 96), (12, 9, 192), Dark, 0.35)
     box(W, (2080, 381, 93 + 91 * side), (12, 95, 9), Dark, 0.4)
-    for q in (-1, 1):
-        bolt((2078, 380 + side * 20, 150 + q * 16), X, 1.34, 0.71, Bz)
-    box(W, (2080.4, 380 + side * 18.2, 150), (4, 8.5, 36), Dark, 0.44)
-    box(W, (2080.4, 380, 150 + side * 13.35), (4, 33, 6.88), Dark, 0.35)
-    box(Bz, (2078.2, 380 + side * 14.54, 150), (1.53, 1.41, 24), 0.97, 0.33)
-    box(Bz, (2078.2, 380, 150 + side * 10.85), (1.53, 30, 1.43), 0.97, 0.32)
 box(W, (2074, 380, 123), (28, 64, 6), Cedar, 0.47)
 box(W, (2075, 380, 61), (26, 81, 7), Oak, 0.6)
 for y in (352, 380, 407):
@@ -181,7 +177,7 @@ for q in [-1, 1]:
 disc(G, (1984, -125, 115), 4.6, 12.5, 0.69, 12, Z, 0.21)
 disc("Black", (1984, -125, 121.34), 4.13, 0.15, 0.67, 12)
 # One used table still standing on a faded woven runner. Leave Nat's station clear.
-for x, y, r, h in [(1620, -432, 45, 75), (1545, -412, 16, 46), (1650, -510, 16, 46), (1925, -485, 15, 48)]:
+for x, y, r, h in [(1620, -432, 45, 75), (1545, -412, 16, 46), (1650, -510, 16, 46), (1910, -430, 16, 60)]:
     wide = r > 20
     disc(W, (x, y, h - 3), r, 6, Oak, 24 if wide else 16, Z, 1)
     hoop(M, (x, y, h - 3), r, 1.19, 0.77, n=24 if wide else 16)

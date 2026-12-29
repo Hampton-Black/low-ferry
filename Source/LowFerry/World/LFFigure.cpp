@@ -3,6 +3,8 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/Actor.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Rules/LFDeckLayout.h"
 #include "World/LFShapeKit.h"
 
@@ -169,7 +171,7 @@ void FLFFigure::SetGunShown(bool bShown)
 {
 	if (Gun)
 	{
-		Gun->SetHiddenInGame(!bShown);
+		Gun->SetHiddenInGame(!bShown || Performance.IsValid());
 	}
 }
 
@@ -253,6 +255,15 @@ FLFFigure LFFigureKit::Build(AActor* Owner, const FLFFigureLook& Look, bool bBlo
 
 	Figure.Pose = ELFFigurePose::Standing;
 	LFFigurePrivate::Layout(Figure);
+	if (Look.Family != ELFFamilyRole::None && !FParse::Param(FCommandLine::Get(), TEXT("LFBlockout")))
+	{
+		TSharedPtr<FLFFamilyPose> Actor = MakeShared<FLFFamilyPose>();
+		if (Actor->Build(Figure.Root, Look.Family, Look.Height, !bBlocksPlayer))
+		{
+			Figure.Performance = MoveTemp(Actor);
+			Body->SetHiddenInGame(true, true);
+		}
+	}
 	return Figure;
 }
 
@@ -263,6 +274,8 @@ FLFFigureLook LFFigureKit::LookFor(ELFMan Man)
 	switch (Man)
 	{
 	case ELFMan::Teague:
+		Look.Family = ELFFamilyRole::Teague;
+		Look.Height = 181.0;
 		// The coat is long: the legs take its colour.
 		Look.Coat = FLinearColor(0.34f, 0.07f, 0.06f);
 		Look.Legs = FLinearColor(0.26f, 0.06f, 0.05f);
@@ -297,6 +310,8 @@ FLFFigureLook LFFigureKit::LookFor(ELFTownsperson Who)
 	switch (Who)
 	{
 	case ELFTownsperson::Bray:
+		Look.Family = ELFFamilyRole::Bray;
+		Look.Height = 171.0;
 		// A captain's blue gone pale at the seams, and a dark cap.
 		Look.Coat = FLinearColor(0.17f, 0.23f, 0.37f);
 		Look.Legs = FLinearColor(0.10f, 0.11f, 0.16f);
@@ -304,6 +319,7 @@ FLFFigureLook LFFigureKit::LookFor(ELFTownsperson Who)
 		Look.Skin = FLinearColor(0.70f, 0.53f, 0.41f);
 		break;
 	case ELFTownsperson::Nat:
+		Look.Family = ELFFamilyRole::Nat;
 		Look.Coat = FLinearColor(0.44f, 0.33f, 0.22f);
 		Look.Legs = FLinearColor(0.20f, 0.17f, 0.14f);
 		Look.Skin = FLinearColor(0.76f, 0.59f, 0.46f);

@@ -7,21 +7,18 @@
 #include "Engine/World.h"
 #include "Fight/LFFightDirector.h"
 #include "Game/LFGameMode.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/CommandLine.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 #include "Player/LFPlayerCharacter.h"
 #include "Player/LFPlayerController.h"
+#include "Player/LFRevolver.h"
 #include "Rules/LFNightRecord.h"
 #include "Rules/LFTuning.h"
-#include "Serialization/MemoryReader.h"
 
 namespace LFHaldanePrivate
 {
 	// Actor coordinates measured from the soles, in cm. The imported skeleton faces +Y.
 	const FTransform MeshToFeet(FRotator(0, -90, 0));
-	const FVector Bore(25.6, 0, 5.88);
-	const FTransform WristInGrip(FQuat(-0.071, -0.008, 0.997, -0.030).GetNormalized(), FVector(-9.4, 1.35, -0.85));
 	constexpr float Contact = 0.32f;
 
 	FTransform Mix(const FTransform& A, const FTransform& B, float T)
@@ -45,64 +42,6 @@ namespace LFHaldanePrivate
 	}
 }
 
-void FLFHaldaneMotion::Sample(float Phase, float Weight, TArray<FTransform>& Out) const
-{
-	if (Weight <= 0.0f) return;
-	const float Time = FMath::Frac(Phase) * Pelvis.Num();
-	const int32 A = FMath::FloorToInt(Time) % Pelvis.Num();
-	const int32 B = (A + 1) % Pelvis.Num();
-	const float T = FMath::Frac(Time);
-	const FVector Hip(FMath::Lerp(Pelvis[A], Pelvis[B], T));
-	Out[1].SetTranslation(FMath::Lerp(Out[1].GetTranslation(), Hip, Weight));
-	for (int32 Bone = 1; Bone < Out.Num(); ++Bone)
-	{
-		const FQuat Q(FQuat4f::FastLerp(Pose[A * Out.Num() + Bone], Pose[B * Out.Num() + Bone], T).GetNormalized());
-		Out[Bone].SetRotation(Weight >= 1.0f ? Q : FQuat::FastLerp(Out[Bone].GetRotation(), Q, Weight).GetNormalized());
-	}
-}
-
-bool ULFHaldane::LoadMotion(const FReferenceSkeleton& Rig)
-{
-	// LFM1: named bones, then each clip's frame count, stride, hip track and frame-major quaternions.
-	TArray<uint8> Bytes;
-	if (!FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectContentDir() / TEXT("Gunslinger/Motion/Haldane.lfm")))) return false;
-	FMemoryReader R(Bytes);
-	int32 Magic = 0, Bones = 0, Clips = 0;
-	R << Magic << Bones << Clips;
-	if (Magic != 0x314d464c || Bones != Rig.GetNum() || Clips != UE_ARRAY_COUNT(Motion)) return false;
-	TArray<int32> Map;
-	for (int32 I = 0; I < Bones; ++I)
-	{
-		ANSICHAR Name[33] = {};
-		R.Serialize(Name, 32);
-		const int32 Index = Rig.FindBoneIndex(FName(ANSI_TO_TCHAR(Name)));
-		if (R.IsError() || Index < 0 || Map.Contains(Index)) return false;
-		Map.Add(Index);
-	}
-	if (Map[1] != 1 || Rig.GetBoneName(1) != TEXT("pelvis")) return false;
-	for (FLFHaldaneMotion& Clip : Motion)
-	{
-		int32 Count = 0;
-		R << Count << Clip.Stride;
-		if (Count <= 0 || Count > 1200 || !FMath::IsFinite(Clip.Stride)) return false;
-		Clip.Pelvis.SetNumUninitialized(Count);
-		Clip.Pose.SetNumUninitialized(Count * Bones);
-		R.Serialize(Clip.Pelvis.GetData(), Count * sizeof(FVector3f));
-		if (R.IsError()) return false;
-		for (int32 FrameIndex = 0; FrameIndex < Count; ++FrameIndex)
-		{
-			if (Clip.Pelvis[FrameIndex].ContainsNaN()) return false;
-			for (const int32 Index : Map)
-			{
-				FQuat4f& Q = Clip.Pose[FrameIndex * Bones + Index];
-				R.Serialize(&Q, sizeof(Q));
-				if (R.IsError() || !Q.IsNormalized()) return false;
-			}
-		}
-	}
-	return R.AtEnd() && Motion[17].Pelvis.Num() == 1;
-}
-
 void ULFHaldane::ToActor(int32 I)
 {
 	Pose[I] = Local[I] * (Parent[I] < 0 ? LFHaldanePrivate::MeshToFeet : Pose[Parent[I]]);
@@ -112,7 +51,10 @@ bool ULFHaldane::Build(ALFPlayerCharacter& Player)
 {
 	using namespace LFHaldanePrivate;
 	USkeletalMesh* Skin = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Gunslinger/SK_Haldane.SK_Haldane"));
-	if (!Skin || !LoadMotion(Skin->GetRefSkeleton())) return false;
+	if (!Skin || !FLFBodyClip::Load(Skin->GetRefSkeleton(), TEXT("Haldane.lfm"), MakeArrayView(Motion))
+		|| Motion[17].Pelvis.Num() != 1) return false;
+	bTravelClips = FLFBodyClip::Load(Skin->GetRefSkeleton(), TEXT("Traversal.lfm"), MakeArrayView(Traverse));
+	if (!bTravelClips) UE_LOG(LogTemp, Warning, TEXT("Traversal tracks unavailable. Haldane will use the original gait set."));
 	UStaticMesh* Weapon = Metal(TEXT("Revolver"));
 	UStaticMesh* Drum = Metal(TEXT("Cylinder"));
 	UStaticMesh* Spur = Metal(TEXT("Hammer"));
@@ -130,6 +72,13 @@ bool ULFHaldane::Build(ALFPlayerCharacter& Player)
 	Upper = Rig.FindBoneIndex(TEXT("upperarm_r"));
 	Lower = Rig.FindBoneIndex(TEXT("lowerarm_r"));
 	Hand = Rig.FindBoneIndex(TEXT("hand_r"));
+	for (int32 I = 0; I < 2; ++I)
+	{
+		Support[I] = Rig.FindBoneIndex(I ? TEXT("hand_r") : TEXT("hand_l"));
+		Knuckle[I] = Rig.FindBoneIndex(I ? TEXT("middle_01_r") : TEXT("middle_01_l"));
+		Distal[I] = Rig.FindBoneIndex(I ? TEXT("middle_03_r") : TEXT("middle_03_l"));
+		if (Support[I] < 0 || Knuckle[I] < 0 || Distal[I] < 0) bTravelClips = false;
+	}
 	Thigh = Rig.FindBoneIndex(TEXT("thigh_r"));
 	Spine = Rig.FindBoneIndex(TEXT("spine_03"));
 	Neck = Rig.FindBoneIndex(TEXT("neck_01"));
@@ -163,9 +112,9 @@ bool ULFHaldane::Build(ALFPlayerCharacter& Player)
 		return Part;
 	};
 	Frame = Add(Weapon, Player.GetRootComponent(), FVector::ZeroVector);
-	Cylinder = Add(Drum, Frame, FVector(7.7, 0, 4.5));
-	Hammer = Add(Spur, Frame, FVector(1.35, 0, 3.35));
-	Trigger = Add(Bow, Frame, FVector(4.15, 0, 2.45));
+	Cylinder = Add(Drum, Frame, LFRevolver::Cylinder);
+	Hammer = Add(Spur, Frame, LFRevolver::Hammer);
+	Trigger = Add(Bow, Frame, LFRevolver::Trigger);
 	for (int32 Slot = 0; Slot < LFChamberCount; ++Slot)
 	{
 		const FVector Position = FRotator(0, 0, Slot * 60.0).RotateVector(FVector(0, 0, 1.38));
@@ -200,7 +149,7 @@ void ULFHaldane::Show(bool bSeen)
 bool ULFHaldane::IsSeen() const { return !Body->bOwnerNoSee; }
 bool ULFHaldane::InHand() const { return DrawAlpha >= LFHaldanePrivate::Contact; }
 FVector ULFHaldane::Bone(FName Name) const { return Body->GetSocketLocation(Name); }
-FVector ULFHaldane::Tip() const { return Frame->GetComponentTransform().TransformPosition(LFHaldanePrivate::Bore); }
+FVector ULFHaldane::Tip() const { return Frame->GetComponentTransform().TransformPosition(LFRevolver::Bore); }
 
 void ULFHaldane::Draw(bool bOut)
 {
@@ -210,6 +159,9 @@ void ULFHaldane::Draw(bool bOut)
 void ULFHaldane::Restart()
 {
 	DrawAlpha = Raise = Travel = Run = Step = Tremor = Turn = FeetLag = PivotAngle = 0;
+	Sprint = Bank = Low = AirMix = AirSeconds = 0;
+	bWasAirborne = bLongJump = bWasVault = false;
+	SinceLand = 10;
 	PivotTime = 1;
 	SinceShot = SinceCall = SinceEmpty = 10;
 	LastSlot = 0;
@@ -242,6 +194,10 @@ void ULFHaldane::Empty()
 
 void ULFHaldane::Move(float Seconds)
 {
+	// The rig is measured up from the soles, including when the capsule resizes.
+	Body->SetRelativeLocation(Owner->GetFeetLocation() - Owner->GetActorLocation());
+	Low = Owner->LowPose();
+	Bank = Owner->LeanSide();
 	const FQuat Facing = Owner->GetActorQuat();
 	const FVector Velocity = Facing.UnrotateVector(Owner->GetVelocity());
 	const float Speed = Velocity.Size2D();
@@ -265,13 +221,24 @@ void ULFHaldane::Move(float Seconds)
 	const float Side = FMath::Frac(Sector);
 	const float WalkCm = FMath::Lerp(Motion[1 + A].Stride, Motion[1 + B].Stride, Side);
 	const float RunCm = FMath::Lerp(Motion[9 + A].Stride, Motion[9 + B].Stride, Side);
+	const float Forward = 1 - FMath::SmoothStep(45.f, 86.f, FMath::Abs(Bearing));
+	const float SprintT = FMath::SmoothStep(LFTuning::SprintBlendStart, LFTuning::PlayerSpeed, Speed) * Forward;
+	Sprint = bTravelClips ? FMath::Lerp(Sprint, SprintT, Approach) : 0;
+	const float Diagonal = FMath::Min(1.f, FMath::Abs(Bearing) / 45.f);
+	const int32 Fast = Bearing < 0 ? 9 : 11;
+	float Stride = FMath::Lerp(WalkCm, RunCm, Run);
+	if (bTravelClips)
+	{
+		Stride = FMath::Lerp(Stride, FMath::Lerp(Traverse[10].Stride, Traverse[Fast].Stride, Diagonal), Sprint);
+		Stride = FMath::Lerp(Stride, FMath::Lerp(Traverse[1 + A].Stride, Traverse[1 + B].Stride, Side), Low);
+	}
 	// Each directional loop contains four aligned left-foot contacts.
-	Step = FMath::Frac(Step + Seconds * Speed / (4 * FMath::Max(1.0f, FMath::Lerp(WalkCm, RunCm, Run))));
+	Step = FMath::Frac(Step + Seconds * Speed / (4 * FMath::Max(1.0f, Stride)));
 	Motion[0].Sample(Clock * 30 / Motion[0].Pelvis.Num(), 1, Local);
 
 	// Let small changes of view turn the chest over planted boots. At the limit the
 	// outside foot lifts, then the other follows. Never steer the capsule or the aim.
-	if (Speed < LFTuning::StillMaxSpeed)
+	if (Speed < LFTuning::StillMaxSpeed && Low < 0.1f && Owner->GetCharacterMovement()->IsMovingOnGround())
 	{
 		FeetLag = FMath::Clamp(FeetLag + Turned, -66.f, 66.f);
 		if (PivotTime >= 1 && FMath::Abs(FeetLag) >= LFTuning::PivotDegrees)
@@ -307,6 +274,88 @@ void ULFHaldane::Move(float Seconds)
 	Layer(1 + B, Travel * (1 - Run) * Side);
 	Layer(9 + A, Travel * Run * (1 - Side));
 	Layer(9 + B, Travel * Run * Side);
+	if (!bTravelClips) return;
+
+	auto Pair = [&](int32 First, int32 Second, float Blend, float Weight)
+	{
+		if (Weight < 0.0001f) return;
+		const float Right = Blend * Weight;
+		const float Left = (1.f - Blend) * Weight;
+		if (Left > 0) Traverse[First].Sample(Step, Left / (1 - Right), Local);
+		Traverse[Second].Sample(Step, Right, Local);
+	};
+	Pair(10, Fast, Diagonal, Sprint);
+	if (Low > 0)
+	{
+		const float IdleWeight = Low * (1 - Travel);
+		if (IdleWeight > 0)
+		{
+			const float Amount = IdleWeight / FMath::Max(0.0001f, 1 - Low * Travel);
+			Traverse[0].Sample(Clock * 30 / Traverse[0].Pelvis.Num(), Amount, Local);
+		}
+		Pair(1 + A, 1 + B, Side, Low * Travel);
+		// A planted change of height uses the recorded bend of both knees. Fade
+		// out the transition at either end so reversing midway remains continuous.
+		const bool bDown = Owner->GoingLow();
+		Traverse[bDown ? 12 : 13].Sample(bDown ? Low : 1 - Low, 4 * Low * (1 - Low) * (1 - Travel), Local, false);
+	}
+	const bool bOver = Owner->IsVaulting();
+	const bool bAir = bOver || Owner->GetCharacterMovement()->IsFalling();
+	if (bAir)
+	{
+		if (!bWasAirborne)
+		{
+			AirSeconds = AirMix = 0;
+			bLongJump = Speed > LFTuning::WalkSpeed * 0.65f;
+		}
+		bWasVault = bOver;
+		AirSeconds += Seconds;
+		AirMix = FMath::Min(1.f, AirMix + Seconds * 11);
+		if (bOver)
+		{
+			Traverse[Owner->IsRunningVault() ? 20 : 19].Sample(Owner->VaultPhase(), AirMix, Local, false);
+			// Face across the load as he plants, even when the camera turns mid-vault.
+			const float Phase = Owner->VaultPhase();
+			const float Square = FMath::SmoothStep(0.f, .22f, Phase) * (1.f - FMath::SmoothStep(.53f, .98f, Phase));
+			const double ToLoad = Owner->GetActorQuat().UnrotateVector(Owner->VaultDirection()).Rotation().Yaw;
+			Local[1].SetRotation(FRotator(0, ToLoad * Square, 0).Quaternion() * Local[1].GetRotation());
+		}
+		else
+		{
+			const float Up = LFTuning::JumpImpulse;
+			const float T = FMath::Clamp((Up - float(Velocity.Z)) / (2 * Up), 0.f, 1.f);
+			Traverse[bLongJump ? 15 : 14].Sample(T, AirMix, Local, false);
+			Traverse[16].Sample(AirSeconds * 30 / Traverse[16].Pelvis.Num(), FMath::SmoothStep(1.f, 1.4f, -float(Velocity.Z) / Up), Local);
+		}
+	}
+	else
+	{
+		SinceLand = bWasAirborne ? 0.f : SinceLand + Seconds;
+		const float T = SinceLand / LFTuning::LandingSeconds;
+		if (T < 1)
+		{
+			const float Weight = (1 - FMath::SmoothStep(0.14f, 1.f, T)) * (1 - Low);
+			Traverse[bLongJump && !bWasVault ? 18 : 17].Sample(T, Weight, Local, false);
+		}
+	}
+	bWasAirborne = bAir;
+}
+
+void ULFHaldane::PlantOnLoad()
+{
+	// The reference vault was captured on a metre-high box. Align the performance
+	// with the real lid for the contact frames only. The capsule keeps its sweep.
+	const int32 Side = Owner->IsRunningVault() ? 1 : 0;
+	const float At = Owner->VaultPhase() * (Traverse[19 + Side].Pelvis.Num() - 1);
+	const float Release = Side ? 10.f : 13.f;
+	const float Weight = FMath::SmoothStep(3.6f, 6.f, At) * (1.f - FMath::SmoothStep(Release, Release + 2.f, At));
+	if (Weight <= 0.f) return;
+	const FVector Palm = Pose[Knuckle[Side]].GetLocation();
+	const double Bottom = FMath::Min3(Palm.Z - 2.4, Pose[Distal[Side]].GetLocation().Z - 1.5,
+		Pose[Support[Side]].GetLocation().Z - 3.1);
+	const FVector Aim = Owner->GetActorQuat().UnrotateVector(Owner->VaultPlant() - Owner->GetFeetLocation());
+	const FVector Shift = Aim - FVector(Palm.X, Palm.Y, Bottom);
+	Body->SetRelativeLocation(Body->GetRelativeLocation() + Shift.GetClampedToMaxSize(23.) * Weight);
 }
 
 void ULFHaldane::SetCylinder(const FLFNightRecord& Night, float Cock)
@@ -381,9 +430,13 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 	const float Pitch = FMath::Clamp(float(Look.Pitch), -78.f, 78.f);
 
 	// Lead a turn with the head. Keep his gaze up through a call and let it drop on an empty click.
-	const FRotator Back(AimBody * (Pitch * 0.22 - 3 + Breath * 0.40) + Kick * 2 * (1 - B) - Speak * 2 + Tilt,
-		FeetLag + Turn * 0.4 - AimBody * (12 + B * 9) + Twist, -B * 2.5f * AimBody);
-	const FRotator Head(AimBody * Pitch * 0.36 - Glance * 18 - Tilt * 0.7, Turn * 0.6 + AimBody * (12 + B * 9) + Glance * 17 - Twist, 0);
+	// Settle a shoulder into the shot without tipping the horizon or the sight line.
+	const float Cant = Bank * LFTuning::AimCantDegrees * AimBody;
+	const float Tuck = Low * DrawAlpha;
+	const FRotator Back(AimBody * (Pitch * 0.22 - 3 + Breath * 0.40) + Kick * 2 * (1 - B) - Speak * 2 + Tilt - Tuck * 6,
+		FeetLag + Turn * 0.4 - AimBody * (12 + B * 9) + Twist - Cant * 0.8 + Tuck * 11, -B * 2.5f * AimBody - Cant);
+	const FRotator Head(AimBody * Pitch * 0.36 - Glance * 18 - Tilt * 0.7 + Tuck * 6,
+		Turn * 0.6 + AimBody * (12 + B * 9) + Glance * 17 - Twist + Cant * 0.8 - Tuck * 11, 0.62 * Cant);
 	for (int32 I = 0; I < Local.Num(); ++I)
 	{
 		ToActor(I);
@@ -393,6 +446,8 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 			Local[I] = Pose[I].GetRelativeTransform(Pose[Parent[I]]);
 		}
 	}
+
+	if (Owner->IsVaulting()) PlantOnLoad();
 
 	// The holster follows the weighted thigh. Separate the gun only after the fingers close.
 	const FTransform Belt = GunInLeather * Pose[Thigh];
@@ -443,13 +498,20 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 			Gun = Mix(Original, Captured, B);
 		}
 		else Gun = Original;
+		// Keep the gun on the near side of the crate, away from the planting palm.
+		const float FoldIn = FMath::Max(Low, Owner->IsVaulting() ? AirMix : 0.f);
+		if (FoldIn > 0)
+		{
+			const FTransform Close(FRotator(-53, -8, 10), Shoulder + FVector(13, 10, -16));
+			Gun = Mix(Gun, Close, FoldIn * Present * (1 - Aim));
+		}
 	}
 
 	// Solve a two-link arm in actor space. Both Manny right arm bones run along local -X.
 	// Move the grip with an unreachable wrist rather than stretching the skin.
 	if (Grip > 0)
 	{
-		const FTransform Target = WristInGrip * Gun;
+		const FTransform Target = LFRevolver::WristInGrip * Gun;
 		const double Arm = Local[Lower].GetTranslation().Length();
 		const double Forearm = Local[Hand].GetTranslation().Length();
 		const FVector Offset = Target.GetLocation() - Shoulder;
@@ -485,7 +547,7 @@ void ULFHaldane::Perform(const FLFNightRecord& Night)
 			const FQuat InJoint = DigitInGrip.Inverse() * Delta.Quaternion() * DigitInGrip;
 			Local[I].SetRotation(InJoint * Local[I].GetRotation());
 		};
-		const FQuat Palm = WristInGrip.GetRotation();
+		const FQuat Palm = LFRevolver::WristInGrip.GetRotation();
 		Curl(IndexFinger, Palm * FQuat(Motion[17].Pose[Parent[IndexFinger]]),
 			FRotator(-Grip * (8 + 8 * Pull) + Grip * B * FMath::Clamp(Lift.Finger + FirePose.Finger, -6.f, 6.f),
 				-Grip * (4 + 12 * Pull), 0));

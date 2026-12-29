@@ -99,6 +99,7 @@ public:
 	/** True from BeginFight until the game mode has been told the fight is won. */
 	bool IsFightOn() const { return bFightOn; }
 	const FLFFightSim& GetSim() const { return Sim; }
+	const FLFFamilyPose* Performer(ELFMan Man) const { return Men[LFIndex(Man)].Performance.Get(); }
 
 	// --- Scripted input, for play-throughs the game runs by itself -----------------
 	// While scripted, the player's real keys and mouse are not read. The player is turned
@@ -113,7 +114,7 @@ public:
 	void ScriptCall() { bScriptCall = true; }
 
 private:
-	void UpdateMen();
+	void UpdateMen(float GameSeconds = 0.f);
 	void DrawPreview();
 	void HandleEvents();
 	void UpdateHud();

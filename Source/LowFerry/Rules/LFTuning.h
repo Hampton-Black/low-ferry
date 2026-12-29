@@ -116,6 +116,15 @@ namespace LFTuning
 	inline constexpr float FerryStepLevel = 0.34f;
 	inline constexpr float FerryDropSeconds = 0.36f;
 	inline constexpr double SaloonDepth = 1000.0;
+	inline constexpr float BarPendantIntensity = 2550.0f;
+	inline constexpr float BarPendantSourceRadius = 16.0f;
+	inline constexpr float BarPendantInnerAngle = 32.0f;
+	inline constexpr float BarPendantOuterAngle = 72.0f;
+	inline constexpr float BarPendantShadowScale = 0.5f;
+	inline constexpr double BarDetailReach = 1050.0;
+	inline constexpr float BarDetailSeconds = 4.0f;
+	inline constexpr double BarPortraitReach = 275.0;
+	inline constexpr double BarPortraitRearMargin = 20.0;
 
 	// Shot presentation. The simulated result remains fixed on the firing tick.
 	inline constexpr float StraightTravelSeconds = 0.14f;
@@ -131,8 +140,29 @@ namespace LFTuning
 	inline constexpr float RecockSeconds = 0.50f;
 	inline constexpr float EmptySeconds = 1.0f;
 	inline constexpr float AimLoopSeconds = 6.0f;
-	inline constexpr float PlayerSpeed = 420.0f;
+	// Kinematics in cm and seconds. Sprint is a temporary override of the selected gait.
+	inline constexpr float PlayerSpeed = 570.0f;
 	inline constexpr float WalkSpeed = 165.0f;
+	inline constexpr float JogSpeed = 355.0f;
+	inline constexpr float CrouchSpeed = 135.0f;
+	inline constexpr float SprintBlendStart = 392.0f;
+	inline constexpr float CrouchHalfHeight = 64.0f;
+	inline constexpr float CrouchSeconds = 0.38f;
+	inline constexpr float RiseSeconds = 0.28f;
+	inline constexpr float PeekSeconds = 0.22f;
+	inline constexpr float PeekHoldSeconds = 0.45f;
+	inline constexpr float CoverDistance = 94.0f;
+	inline constexpr float CoverViewDot = 0.55f;
+	inline constexpr float StandEyeDrop = 51.0f;
+	inline constexpr float AimCantDegrees = 8.0f;
+	inline constexpr float JumpImpulse = 355.0f; // 64 cm at 1 g. The perimeter rails stay out of reach.
+	inline constexpr float JumpControl = 0.35f;
+	inline constexpr float VaultReach = 105.0f;
+	inline constexpr float VaultDot = 0.80f;
+	inline constexpr float VaultLanding = 103.0f;
+	inline constexpr float VaultSeconds = 0.89f;
+	inline constexpr float RunningVaultSeconds = 0.72f;
+	inline constexpr float LandingSeconds = 0.42f;
 	inline constexpr float PivotSeconds = 0.64f;
 	inline constexpr float PivotDegrees = 38.0f;
 	inline constexpr float JogStartSpeed = 190.0f;

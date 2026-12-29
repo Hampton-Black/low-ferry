@@ -96,8 +96,11 @@ for s in [-1, 1]:
         box(W, (-38, s * y, 378), (143, 15, 19), Cedar, 1.12)
         for z in [305, 347]:
             bolt((271 - z, s * y - 7, z), Y, 2.47)
+    # Butt the inside rails against the casing. Its inside face and the first two
+    # rails used to be coplanar for a full 16 cm on both sides of the opening.
     for z in (25, 90, 254, 339):
-        box(W, (39, s * 440, z), (11, 720, 16), Dark, 0.71)
+        edge = 96.12 if z < 230 else 93.5
+        box(W, (39, s * (800 + edge) / 2, z), (10, 800 - edge, 16), Dark, 0.71)
     for k in range(24):
         box(W, (38, 106 * s + 29 * s * k, 194), (5.2, 28.6, 388), mul(Oak, u(0.8, 1.14)), 0.45)
 sash(-4, -604, 184, 159, 149, Oak, (0.328, 0.213, 0.107))

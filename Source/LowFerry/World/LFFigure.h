@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Rules/LFTypes.h"
+#include "World/LFFamilyPose.h"
 
 class AActor;
 class USceneComponent;
@@ -19,6 +20,7 @@ enum class ELFFigurePose : uint8
 /** What a blocky person looks like. Colours are flat; there are no textures. */
 struct FLFFigureLook
 {
+	ELFFamilyRole Family = ELFFamilyRole::None;
 	FLinearColor Coat = FLinearColor(0.20f, 0.18f, 0.16f);
 	FLinearColor Legs = FLinearColor(0.12f, 0.11f, 0.10f);
 	FLinearColor Skin = FLinearColor(0.72f, 0.55f, 0.42f);
@@ -49,6 +51,7 @@ struct FLFFigure
 	/** The gun has been moved to the hand he draws with: see HoldGunAt. */
 	bool bGunAtHand = false;
 	FLFFigureLook Look;
+	TSharedPtr<FLFFamilyPose> Performance;
 	ELFFigurePose Pose = ELFFigurePose::Standing;
 
 	bool IsBuilt() const { return Root != nullptr; }

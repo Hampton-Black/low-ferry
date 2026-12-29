@@ -63,15 +63,20 @@ instance("Bulwark", (4300, 795, 145), 0)
 parts["SM_Transom"][0].rotation_euler.z = -pi * 0.5
 instance("Transom", (3005, 455, 145), 90)
 parts["SM_Gangway"][0].rotation_euler.y = -atan2(100, 500)
-for s in [-1, 1]:
-    for j, (x, y) in enumerate([(3580, 316), (3580, 595), (4300, 348), (4300, 536), (5080, 380), (5000, 600)]):
-        if s == 1 and j in (0, 2, 4, 5):
-            continue
-        k = ["Stores", "Freight", "Freight", "Stores", "Case", "Tea"][j]
-        if s < 0:
-            k = {"Stores": "Freight", "Freight": "Stores", "Case": "Tea", "Tea": "Case"}[k]
-        instance(k, (x, s * y, 165), 180 if s < 0 else 0)
-for key in ["Shard", "PaidOut", "Latch", "Doors"]:
+# Stowage follows the deck table. FBX dimensions above remain nominal for use at runtime.
+used = set()
+for k, x, y, yaw, h in [
+    ("Freight", 3605, -316, -7, 128), ("Bales", 4198, -348, 9, 126), ("Tea", 5080, -380, -6, 133),
+    ("Bales", 3580, -595, 4, 125), ("Freight", 4357, -536, -4, 128), ("Cask", 5000, -600, 3, 130),
+    ("Stores", 3538, 316, 5, 129), ("Bales", 4385, 348, -10, 136), ("Case", 5080, 380, 8, 127),
+    ("Freight", 3580, 595, -6, 129), ("Stores", 4232, 536, 5, 125), ("Tea", 5000, 600, -5, 132),
+]:
+    ob = parts["SM_" + k][0] if k not in used else instance(k, O)
+    used.add(k)
+    ob.location = B((x, y, 100 + h / 2))
+    ob.rotation_euler.z = radians(-yaw - (180 if y < 0 else 0))
+    ob.scale.z = h / 130
+for key in ["Shard", "PaidOut", "Latch", "Doors", "Bourbon"]:
     if "SM_" + key in parts:
         ob = parts["SM_" + key][0]
         ob.hide_render = True
@@ -159,6 +164,23 @@ for k, mat in mats.items():
         if spec["glow"]:
             link(tint, sh.inputs["Emission Color"])
             sh.inputs["Emission Strength"].default_value = spec["glow"]
+# Apply the approved print after the module export. Unreal swaps its material
+# at runtime. An independent deck rebuild can still omit the character kit.
+portrait = D.parent / "Family" / "art" / "T_Family.png"
+if portrait.is_file():
+    photo = bpy.data.materials.new("Evening watch")
+    photo.use_nodes = True
+    tree = photo.node_tree
+    paper = tree.nodes.get("Principled BSDF")
+    card = tree.nodes.new("ShaderNodeTexImage")
+    card.image = bpy.data.images.load(str(portrait))
+    card.image.name = "T_Family"
+    card.location = (-400, 260)
+    tree.links.new(card.outputs["Color"], paper.inputs["Base Color"])
+    tree.links.new(card.outputs["Color"], paper.inputs["Emission Color"])
+    paper.inputs["Emission Strength"].default_value = .15
+    paper.inputs["Roughness"].default_value = .65
+    parts["SM_Print"][0].data.materials[0] = photo
 studio = bpy.data.collections.new("08   Light and views")
 scene.collection.children.link(studio)
 
@@ -189,6 +211,8 @@ scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.24, 0.32,
 scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.92
 light("Last light", "SUN", (-1800, -3600, 1350), (1, 0.65, 0.39), 4.0, 0, (4400, 0, 0))
 light("Cabin", "POINT", (5400, 0, 414), (1, 0.56, 0.23), 238000, 115)
+for side in (-1, 1):
+    light("Counter light", "POINT", (6195, side * 238, 304), (1, .68, .4), 372000, 61)
 light("Wick", "POINT", (4419, -118, 326), (1, 0.53, 0.22), 1060000, 25)
 
 
@@ -206,6 +230,8 @@ def cam(label, pos, at, lens):
 cam("Crooked bell", (4760, -251, 256), (4360, -76, 340), 66)
 cam("Return", (5440, 124, 282), (3700, -110, 245), 22)
 cam("At the gate", (3100, 239, 228), (5500, 0, 401), 30)
+cam("Evening watch", (5740, -58, 240), (6280, -12, 242), 19)
+cam("Family photograph", (6257, 383, 260), (6375, 380, 250), 44)
 scene.camera = cam("The crossing", (1520, -1810, 958), (4230, -63, 243), 31.2)
 scene.render.resolution_x = 1500
 scene.render.resolution_y = 844
@@ -231,6 +257,11 @@ for screen in bpy.data.screens:
             space.shading.show_object_outline = False
 include("views")
 bpy.ops.file.pack_all()
+if portrait.is_file():
+    assert card.image.packed_file
+    card.image.filepath_raw = "//textures/T_Family.png"
+    for pack in card.image.packed_files:
+        pack.filepath = card.image.filepath_raw
 for key, image in imgs.items():
     assert image.packed_file, key
     image.filepath_raw = "//textures/" + key + Path(texfiles[key]).suffix

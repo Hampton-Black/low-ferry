@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Rules/LFTraversal.h"
 #include "LFPlayerCharacter.generated.h"
 
 class UCameraComponent;
@@ -11,6 +12,7 @@ class UInputAction;
 class UInputMappingContext;
 class UStaticMeshComponent;
 struct FInputActionValue;
+struct FLFInteractPoint;
 
 /** The fight keys as they stand this frame. */
 struct FLFFightKeys
@@ -42,7 +44,23 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+	/** Compose a conversation without steering the player's look or moving the pawn. */
+	void FrameSubject(const FLFInteractPoint* Point);
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+
+	void Traverse();
+	bool HasTraversal() const;
+	bool IsVaulting() const { return VaultBase.IsValid(); }
+	bool IsRunningVault() const { return bRunningVault; }
+	float VaultPhase() const { return VaultTime; }
+	FVector VaultDirection() const { return Load.Through; }
+	FVector VaultPlant() const;
+	bool IsJoggingSelected() const { return bJog; }
+	bool IsSheltering() const { return bSheltering; }
+	float LowPose() const { return Low; }
+	bool GoingLow() const { return bLowering; }
+	float LeanSide() const { return Cant; }
 
 	bool IsFirstPerson() const { return bFirstPerson; }
 	/** Switches the camera for now. Only the V key changes what the next night opens with. */
@@ -97,6 +115,13 @@ private:
 	void OnShift(const FInputActionValue& Value);
 	void OnFire();
 	void OnCall();
+	void OnGait();
+	void OnDuck();
+	void UpdateStance(float Seconds);
+	bool TryVault(const FLFLoadFace& Face);
+	void EndVault(bool bLanded);
+	void StepVault(float Seconds);
+	bool InGunfight() const;
 	void BuildFigure();
 	/** Hides his own body from his own view in first person, and when a wall has pushed the camera up against his back. */
 	void ApplyFigureSeen();
@@ -123,10 +148,18 @@ private:
 	TObjectPtr<UStaticMeshComponent> GunPart;
 
 	FLFFightKeys Keys;
+	FLFLoadFace Load;
+	TWeakObjectPtr<UStaticMeshComponent> VaultBase;
+	FVector Takeoff = FVector::ZeroVector;
+	float VaultTime = 0, Low = 0, Cant = 0, PeekHold = 0;
+	bool bRunningVault = false, bJog = false, bDuck = false;
+	bool bSheltering = false, bLowering = false, bLeaveCover = false;
 	bool bMoveKeyDown = false;
 	bool bShiftHeld = false;
 	bool bRanWithShift = false;
 	bool bFirstPerson = false;
+	float SubjectFov = 0, SubjectTime = 0;
+	FVector SubjectFrom = FVector::ZeroVector, SubjectAt = FVector::ZeroVector;
 	/** The third-person camera has been pushed in close behind him (a wall at his back), so his figure is hidden. */
 	bool bCameraClose = false;
 	float LookSensitivity = 1.0f;
