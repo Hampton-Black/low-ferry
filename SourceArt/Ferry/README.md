@@ -1,4 +1,4 @@
-# Ferry, telegraph office and well authoring kit
+# Ferry, telegraph office, well and Pike house
 
 The game loads the finished packages in `Content/Ferry`. The tools here are for changing the art. You can run Low Ferry without Blender, Python, a download or a generation service.
 
@@ -33,9 +33,18 @@ Open `look/Well.blend` for the first visit in [The well](../../docs/specs/2026-1
 - The ash crook, fourth drum and its copper-patched load are hidden in the opening view. The game places the crook under Tobiah’s right hand. The fourth machine keeps its collision box behind the recessed shell.
 - `S_WellCreak` uses wood, leather and light metal. `S_WellDrip` and `S_WellPour` use filtered noise and short rising tones. All three are mono at 48 kHz. Compare the offline mix and the frames with `LF_AUDIO=1 Scripts/autoplay.sh well -LFWell -Seed=2` from the project root.
 
+## Editing the Pike house
+
+Open `look/Pike.blend` for [The two lamps](../../docs/specs/2026-12-29-11-the-two-lamps.md). The six cameras cover the road, open window, lamp, threshold, five stitches and portrait. The set uses the deck’s surface library. Use the material menu on `SM_PikePrint` to switch between **Sunday at the photographer** and **Hester alone** in the packed copy. To pack both materials on a rebuild, keep `T_Pikes.png` and `T_Solo.png` in `../Family/art`. The Unreal portraits are separate assets in the [cast kit](../Family/README.md).
+
+- `art/pike.json` records 85,214 triangles across 12 meshes. The patched work cap accounts for 2,844. Its placement in Blender shows the stitching. In Unreal the head, handoff and second machine each place an instance. Preserve the local origin when changing the crown or peak.
+- `blender/pike.py`, `mending.py` and `work_cap.py` generate the structure, workroom and cap. The brass, chimney and flame have separate pivots. The flame moves above the wick and the brass turns in Hester’s hand. Keep the shade clear of the inspection camera.
+- `SM_Shore` omits the old siding at this address. Include its new 57,085-triangle mesh when updating a pre-4D project. Collision for the new doorway, sash and furniture belongs to `World/LFTown.cpp`. Run the `pike` rehearsal to check both visits and the `bell` rehearsal for the shot. Use `-LFOtherLine` on the first or `-LFEyes` on the second for the variants.
+- The sounds are local CC0 foley and filtered noise. `S_PikeWick` marks the touch on the lamp. `S_PikeBrim` is common to both homecomings. `S_PikeCap` follows the cloth to the table and `S_PikeSeat` marks the seat taking weight. Each file is mono at 48 kHz. To log the contacts, use `LF_AUDIO=1 Scripts/autoplay.sh pike -LFPike -Seed=2 '-LogCmds=LogLowFerry Verbose'`.
+
 ## Rebuilding from source
 
-The offline archive expands to `SourceArt/Ferry` and includes three packed Blender files, the exact original inputs, 78 FBXs, 21 textures and 24 waves. These larger files are ignored by Git. The source scripts, manifests and finished Unreal packages are intended to travel with the project. The normal game build does not run an art build.
+The local `SourceArt/Ferry` kit includes four packed Blender files, the exact original inputs, 90 FBXs, 21 textures and 28 waves. These larger files are ignored by Git. The source scripts, manifests and finished Unreal packages are intended to travel with the project. The normal game build does not run an art build.
 
 Run the following from this directory in a fresh working copy. The first command checks the 53 original inputs and license files without using the network. On a Git-only checkout use `python3 restore_inputs.py --download` first. This fetches missing files from the URLs in `sources.json`, verifies their SHA-256 digests and leaves edited files alone. If a provider changes a file, use the original from the offline kit.
 
@@ -47,11 +56,12 @@ BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 LF_OFFICE=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 LF_WELL=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
+LF_PIKE=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 ```
 
 With `../Family/art/T_Family.png` beside the deck kit, the Blender scene shows the original selected print. Without that optional input the frame has a plain inset. Unreal uses the two versions imported by the [family kit](../Family/README.md). The glass of bourbon starts hidden. Show `SM_Bourbon` in the Blender Outliner to preview it.
 
-The first `make.py` run builds `look/Low_Ferry.blend` and the deck meshes in `art/`. The second builds `look/Telegraph.blend`, its manifest and the office meshes. The third builds `look/Well.blend`, `art/well.json` and the well meshes. Each runs in a new background scene. The modelling scripts share the helpers and seeded random stream in `make.py`. Run them through the entry point. A matching `parts.json` is more useful than comparing FBX files byte for byte because the exporter includes timestamps.
+The first `make.py` run builds `look/Low_Ferry.blend` and the deck meshes in `art/`. The second builds `look/Telegraph.blend`, its manifest and the office meshes. The third builds `look/Well.blend`, `art/well.json` and the well meshes. The fourth builds `look/Pike.blend`, `art/pike.json` and the house meshes. Each runs in a new background scene. The modelling scripts share the helpers and seeded random stream in `make.py`. Run them through the entry point. A matching `parts.json` is more useful than comparing FBX files byte for byte because the exporter includes timestamps.
 
 For sound, use Python 3.12 with the packages in `sound/requirements.txt` in a separate environment. Run `python3 sound/design.py`. It prints the duration and level of each effect, then writes 16-bit PCM to `sound/render/`. Air and Pulse are crossfaded loops. The sound build has no network calls.
 
@@ -64,10 +74,11 @@ UE="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor-Cmd"
 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 LF_OFFICE=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 LF_WELL=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
+LF_PIKE=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/audio.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 ```
 
-Check the bounds and the final `SUCCESS` in `Saved/import.txt` after each mesh import because each run replaces the report. Check `Saved/audio.txt` for `SUCCESS` as well. There should be 149 packages under `Content/Ferry` in the scratch project. The scripts keep existing packages, so use an empty scratch content folder for a fresh build. They import linear colour, preserve normals and tangents, skip automatic collision and bind materials by slot name. Review packages in the scratch project before bringing changes over to Low Ferry.
+Check the bounds and the final `SUCCESS` in `Saved/import.txt` after each mesh import because each run replaces the report. Check `Saved/audio.txt` for `SUCCESS` as well. There should be 166 packages under `Content/Ferry` in the scratch project. The scripts keep existing packages, so use an empty scratch content folder for a fresh build. They import linear colour, preserve normals and tangents, skip automatic collision and bind materials by slot name. Review packages in the scratch project before bringing changes over to Low Ferry.
 
 ## Sources and permissions
 
@@ -85,7 +96,7 @@ The geometry, placement, lettering layout, wear map, sky treatment, lighting, sy
 | [The Sky Is On Fire](https://polyhaven.com/a/the_sky_is_on_fire) | Greg Zaal | Low cloud at sunset |
 | [Kalam Regular](https://raw.githubusercontent.com/google/fonts/main/ofl/kalam/METADATA.pb) | Indian Type Foundry | Handwriting in the open log and on telegrams |
 | [Rye Regular](https://github.com/google/fonts/tree/main/ofl/rye) | Sorkin Type Co | Mesh lettering |
-| [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio) | Kenney | Wood, boots, metal, cloth, latch, glass, telegraph contacts and the windlass |
+| [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio) | Kenney | Wood, boots, metal, cloth, latch, glass, telegraph contacts, windlass and Pike room sounds |
 | [Elbe ferry at Sandau](https://freesound.org/people/miguelstar2/sounds/198470/) | miguelstar2 | A short mechanical sound in the winch release and chain |
 | [Ship bell](https://freesound.org/people/Sojan/sounds/353233/) | Sojan | Two pitched layers under the synthesized bronze bell |
 | [Chain](https://freesound.org/people/egomassive/sounds/536737/) | egomassive, with source sounds by Ani_Music and Metrostock99 | Anchor chain and winch tail |

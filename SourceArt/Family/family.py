@@ -169,4 +169,7 @@ with open(project / "Saved" / "family.json", "w") as out:
     if group == "bar":
         for n in ("Family", "Pair"):
             material(n, True)
+    if group == "pike":
+        for n in ("Pikes", "Solo"):
+            material(n, True)
     json.dump(info, out, indent=2)

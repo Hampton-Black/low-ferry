@@ -72,6 +72,9 @@ struct FLFNightRecord
 	int32 Night = 1;
 	ELFPhase Phase = ELFPhase::Arrive;
 
+	/** The unprompted remark after inspecting the family print has played this night. */
+	bool bHeardPikeAside = false;
+
 	/** Indexed by ELFMan. */
 	bool bSecretKnown[LFManCount] = { false, false, false, false };
 	ELFManFate Fate[LFManCount] = { ELFManFate::Standing, ELFManFate::Standing, ELFManFate::Standing, ELFManFate::Standing };

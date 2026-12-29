@@ -151,20 +151,25 @@ void FLFWellSet::Build(AActor* Owner)
 
 UStaticMeshComponent* FLFWellSet::FitDrum(USceneComponent* Axle, UStaticMeshComponent* Housing)
 {
+	if (!IsBuilt()) return nullptr;
+	UStaticMeshComponent* Item = Recess(Axle, Housing, LFWellPrivate::Mesh(TEXT("Load")));
+	if (Item) Parts.Add(TEXT("Load"), Item);
+	return Item;
+}
+
+UStaticMeshComponent* FLFWellSet::Recess(USceneComponent* Axle, UStaticMeshComponent* Housing, UStaticMesh* Payload)
+{
 	using namespace LFWellPrivate;
-	if (!IsBuilt() || !Axle || !Housing) return nullptr;
+	if (!Axle || !Housing || !Payload) return nullptr;
 	UStaticMesh* Shell = Mesh(TEXT("Drum"));
-	UStaticMesh* Pail = Mesh(TEXT("Load"));
-	if (!Shell || !Pail) return nullptr;
+	if (!Shell) return nullptr;
 	// Cut a real recess while keeping the closed box for the player's collision.
 	UStaticMeshComponent* Drum = Place(Shell, Axle->GetAttachParent(), Axle->GetRelativeLocation());
 	Drum->SetRelativeRotation(Axle->GetRelativeRotation());
 	Drum->SetMaterialByName(TEXT("Foolscap"), Housing->GetMaterial(0));
 	Housing->SetHiddenInGame(true);
 	Housing->SetCastShadow(false);
-	UStaticMeshComponent* Item = Place(Pail, Axle, FVector::ZeroVector);
-	Parts.Add(TEXT("Load"), Item);
-	return Item;
+	return Place(Payload, Axle, FVector::ZeroVector);
 }
 
 void FLFWellSet::Refresh(const FLFNightRecord& Night)

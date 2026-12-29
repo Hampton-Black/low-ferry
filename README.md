@@ -9,7 +9,7 @@ The setting, the names and every line are original. The design is in [docs/specs
 ## What you need
 
 - A Mac with Unreal Engine 5.9 installed from the Epic launcher (the scripts look in `/Users/Shared/Epic Games/UE_5.9`; set `UE_ROOT` if yours is elsewhere) and Xcode.
-- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry, telegraph office, public well and their sounds live in `Content/Ferry`. Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal and both photographs live in `Content/Family`. Missing character art falls back to grey figures. Missing ferry meshes restore the original deck.
+- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry, telegraph office, public well, Pike house and environmental sounds live in `Content/Ferry`. Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal, Hester, Odell and both versions of each family photograph live in `Content/Family`. Missing character art falls back to grey figures. Missing ferry meshes restore the original deck.
 
 ## Build and play
 
@@ -26,6 +26,8 @@ For [the family playtest](docs/specs/2026-12-28-08-the-family-at-the-bar.md), st
 For [the telegraph office](docs/specs/2026-12-28-09-the-wire.md), run `Scripts/play.sh -LFOffice -Seed=2`. This starts you across the street with the job still open. Listen for Ines at the key. Use **E** at the board on the right and try the supplies closet around the left end of the counter. Take Bray's job, then come back and ask Ines about the wire.
 
 For [the public well](docs/specs/2026-12-29-10-the-well.md), run `Scripts/play.sh -LFWell -Seed=2`. Look at the padlock, inspect the buckets separately and listen. Speak to Tobiah after taking the job. Come back before answering the phone. With two people in reach, turn toward the one you want to talk to.
+
+For [the two lamps](docs/specs/2026-12-29-11-the-two-lamps.md), run `Scripts/play.sh -LFPike -Seed=2`. Watch the window from the road, go inside on the right and inspect the photograph. Linger for a moment after closing it. Ask Hester about the railroad once you have taken the job. On the way back from the ferry, face the window and watch before you talk.
 
 For a short character playtest, start `Scripts/play.sh -LFDeck` in third person. Let him draw and settle behind the crate. Hold Q to rise, fire at the lamp, then aim at a listening man on the next breath and press F. Watch the muzzle lift on a shot and drop when he speaks. V switches cameras. The hero and gun are hidden in first person.
 
@@ -138,8 +140,9 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `night-bounce` | Skips the town, wins on bounces alone, lets the phone ring once, then answers and keeps the rounds |
 | `night-shot` | Stands in the open and is shot three times, then empties the gun: both ways the fight starts over |
 | `ferry` | Checks both gates, the lamp and the winch from arrival through victory. Saves twenty views. Add `-LFBlockout` for the old set or `-LFProfile` for frame times. |
-| `bell -Seed=2` | Waits for Pike at his last cover. Checks one reflection, broken glass, a disarm, four rounds left and no deaths. |
+| `bell -Seed=2` | Waits for Pike at his last cover. Checks the lens, hand cue, one reflection, broken glass, falling gun and four rounds left with no deaths. Add `-LFEyes` for the first-person view. |
 | `traversal -Seed=2` | Walks through the door, switches speeds, crouches, jumps, crosses cargo with and without the gun, tests collision on return and rises in both views. |
+| `pike -Seed=2` | Checks the lamp, portrait, cap, two homecomings, second drum and last round. Add `-LFPike` for the road start or `-LFOtherLine` for the other trade. |
 | `well -Seed=2` | Plays two nights. Checks both speakers, the disarm target, water, lock, fourth drum and the trade. Use `-LFWell` for the short approach. |
 | `wire -Seed=2` | Plays two nights. Checks the board, the key, the cupboard, Wick's held shot, the cartridge trade and the way he turns at the counter. Saves matching views before and after each choice. |
 | `family -Seed=2` | Checks the seated boy, hands on the bar, both photographs, the ledger, the glass and Teague's drawing hand. Stages the three outcomes. For a continuous playthrough use `night-kill`. |
@@ -164,8 +167,8 @@ A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` i
 
 ## Known limits
 
-- Haldane, Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal, the ferry, the telegraph office and the well have an art pass. The remaining cast, most of the street and most of the laundromat use greybox placeholders. Performances use body motion and head turns. There is no lip sync. Vaulting is limited to eligible deck cargo.
-- The gangway, deck and saloon have environmental sound. The telegraph key clicks while Ines is sending. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
+- Haldane and all nine named townspeople have an art pass, as do the ferry, the telegraph office, the well and the Pike house. The other line, much of the street and most of the laundromat still use placeholders. Performances use body motion and head turns. There is no lip sync. Vaulting is limited to eligible deck cargo.
+- The gangway, deck and saloon have environmental sound. The key clicks while Ines is sending. The well has creaks, drips and running water. The lamp, cap and chair have quiet sounds at the window. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
 - The input tests stop in the fight. Typing on the phone is proven only by playing.
 

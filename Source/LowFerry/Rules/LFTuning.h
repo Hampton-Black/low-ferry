@@ -50,6 +50,8 @@ namespace LFTuning
 	inline constexpr double AssistEdgeDegrees = 0.95;
 	/** Keep a verified line steady through small hand movements. */
 	inline constexpr double AssistHoldDegrees = 0.32;
+	/** Prefer a bell disarm that also breaks the lit lamp when two draws overlap. */
+	inline constexpr double BellLampHandCost = 0.52;
 
 	// --- The men -----------------------------------------------------------
 
@@ -118,6 +120,8 @@ namespace LFTuning
 	inline constexpr float FerryPulseLevel = 0.39f;
 	inline constexpr float FerryStepLevel = 0.34f;
 	inline constexpr float FerryDropSeconds = 0.36f;
+	inline constexpr float FerrySkipSeconds = .16f;
+	inline constexpr float FerryRiseSeconds = .68f;
 	inline constexpr double SaloonDepth = 1000.0;
 	inline constexpr float BarPendantIntensity = 2550.0f;
 	inline constexpr float BarPendantSourceRadius = 16.0f;
@@ -170,9 +174,36 @@ namespace LFTuning
 	inline constexpr float WellBounceIntensity = 1020.f;
 	inline constexpr float WellBounceRange = 465.f;
 
+	// The Pike house. The beat after the photograph is optional and never holds input.
+	inline constexpr double PikeLampFocusDot = .957;
+	inline constexpr float PikeAsideDelay = 1.6f;
+	inline constexpr float PikeAsideDuration = 4.3f;
+	inline constexpr double PikeLingerReach = 69.;
+	inline constexpr double PikeApproach = 628.;
+	inline constexpr float PikeSewCycle = 8.4f;
+	inline constexpr float PikeVisitDuration = 6.2f;
+	inline constexpr float PikeFlameIntensity = 323.f;
+	inline constexpr float PikeFlameRadius = 302.f;
+	inline constexpr float PikeWindowIntensity = 1480.f;
+	inline constexpr float PikeWindowRadius = 472.f;
+	inline constexpr float PikeInteriorIntensity = 1320.f;
+	inline constexpr float PikeInteriorRadius = 484.f;
+	inline constexpr float PikeHearing = 895.f;
+	inline constexpr float PikeWickGain = .245f;
+	inline constexpr float PikeBrimGain = .25f;
+	inline constexpr float PikeCapGain = .265f;
+	inline constexpr float PikeSeatGain = .285f;
+
+	// Briefly open the lens before the bell shot. Once the player aims it stays put.
+	inline constexpr float BellLeadSeconds = 1.1f;
+	inline constexpr float BellEaseSeconds = .82f;
+	inline constexpr float BellExtraFov = 12.f;
+	inline constexpr double BellSightDot = .77;
+
 	// Shot presentation. The simulated result remains fixed on the firing tick.
 	inline constexpr float StraightTravelSeconds = 0.14f;
 	inline constexpr float TrickTravelSeconds = 0.34f;
+	inline constexpr float BellRingExtraSeconds = .11f;
 	inline constexpr float ShotAfterglowSeconds = 0.19f;
 	inline constexpr float RecoilSeconds = 0.25f;
 	// Wick raises the unfired gun, holds the sight line, then eases out of it.

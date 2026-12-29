@@ -956,6 +956,18 @@ namespace LFStory
 
 	// --- The town ------------------------------------------------------------
 
+	FString PikeHand(const FLFNightRecord& Record)
+	{
+		if (Record.Phase != ELFPhase::Fight || Record.IsDead(ELFMan::Pike)) return {};
+		return Record.bSecretKnown[LFIndex(ELFMan::Pike)] ? TEXT("Odell’s hand") : TEXT("Gun hand");
+	}
+
+	FString PikeAside(const FLFNightRecord& Record)
+	{
+		if (Record.bHeardPikeAside || !LFStoryPrivate::BeforeFight(Record) || Record.IsForgotten(ELFMan::Pike)) return {};
+		return TEXT("Hester  —  Never had to tell him twice about a cap indoors.");
+	}
+
 	FLFTalk Talk(ELFTownsperson Who, const FLFNightRecord& Record)
 	{
 		FLFTalk Out;
@@ -1836,6 +1848,9 @@ namespace LFStory
 	void AllTownText(const FLFNightRecord& Record, TArray<FString>& Out)
 	{
 		Out.Reset();
+
+		const FString Aside = PikeAside(Record);
+		if (!Aside.IsEmpty()) Out.Add(Aside);
 
 		// What the five townspeople say, and the name each line is shown under.
 		for (int32 Index = 0; Index < LFTownspersonCount; ++Index)

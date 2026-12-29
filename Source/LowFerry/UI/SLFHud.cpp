@@ -508,6 +508,38 @@ namespace LFHudPrivate
 					PlacedAt.Add(FVector2f(Centre.X - Half, Size.Y * 0.68f - 6.f));
 					PlacedSize.Add(FVector2f(Half * 2.f, 55.f));
 				}
+				if (!M.HandLabel.IsEmpty())
+				{
+					const FVector2f Extent = Pen.Measure(M.HandLabel, WordFont);
+					const FVector2f Plate = Extent + PlatePad * 2.f;
+					const FVector2f Edge = FVector2f(M.HandEdge) * Size;
+					const bool bSide = Edge.X < 1 || Edge.X > Size.X - 1;
+					const FVector2f Arrow = bSide ? FVector2f(Edge.X < Centre.X ? -1.f : 1.f, 0)
+						: FVector2f(0, Edge.Y < Centre.Y ? -1.f : 1.f);
+					const FVector2f Wing(-Arrow.Y, Arrow.X);
+					const FVector2f Tip = Edge - Arrow * 9.f;
+					// Keep the cue on the far side of the bank line from the other men's names.
+					// At the rail the descending line leaves just enough room above the cylinder.
+					const float Bottom = Size.Y - CylinderHeight - CylinderMarginBottom - 8.f;
+					FVector2f Corner = Tip - Arrow * (Plate * .5f + FVector2f(18.f,18.f)) - Plate * .5f;
+					if (bSide)
+					{
+						const bool bRoomBelow = Tip.Y >= Centre.Y && Tip.Y + 8.f + Plate.Y <= Bottom;
+						Corner.Y = bRoomBelow ? Tip.Y + 12.f : Tip.Y - Plate.Y * 2.4f;
+					}
+					Corner.X = FMath::Clamp(Corner.X, 6.f, FMath::Max(6.f, Size.X - Plate.X - 6.f));
+					Corner.Y = FMath::Clamp(Corner.Y, 6.f, FMath::Max(6.f, Bottom - Plate.Y));
+					PlacedAt.Add(Corner - FVector2f(0.f, 9.f));
+					PlacedSize.Add(Plate + FVector2f(0.f, 18.f));
+					Pen.Box(UnderLayer, &White, Corner, Plate, Faded(Soot, .84f));
+					Pen.Words(OverLayer, M.HandLabel, WordFont, Corner + PlatePad, Extent, DisarmInk);
+					for (float Side : {-1.f, 1.f})
+					{
+						const FVector2f Tail = Tip - Arrow * 10.f + Wing * (Side * 8.f);
+						Pen.Line(UnderLayer, Tail, Tip, Soot, 5.f);
+						Pen.Line(OverLayer, Tail, Tip, DisarmInk, 2.4f);
+					}
+				}
 				for (const FLFHudManWord& Word : M.ManWords)
 				{
 					if (!Word.bShown || Word.Text.IsEmpty())

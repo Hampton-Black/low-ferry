@@ -56,7 +56,7 @@ void FLFAimAssist::Reset()
 }
 
 bool FLFAimAssist::TryAssist(const FLFShotScene& Scene, const FVector& Origin, const FVector& Direction,
-	const FVector& Muzzle, FLFShotPlan& InOutPlan)
+	const FVector& Muzzle, FLFShotPlan& InOutPlan, bool bLampLit)
 {
 	using namespace LFAimAssistPrivate;
 	const FVector Aim = Direction.GetSafeNormal();
@@ -145,7 +145,11 @@ bool FLFAimAssist::TryAssist(const FLFShotScene& Scene, const FVector& Origin, c
 				const bool bSame = Previous.End == Plan.End && Previous.Man == Plan.Man && Previous.Touched == Plan.Touched;
 				// Compare fractions of the allowed correction so a reachable hand is easier
 				// to select. Use a little hysteresis where two choices overlap.
-				const double Score = (Angle - (bSame ? LFTuning::AssistHoldDegrees : 0.0)) / Radius;
+				// Two drawing hands at the rail can be a fraction of a degree apart on the bell.
+				// Favour the two contacts on a loose aim. A precise hit still costs zero.
+				const bool bBellAndLamp = bLampLit && bLookingAt && Metal.Prop == ELFProp::Bell && bHand && Plan.bThroughLamp;
+				const double Cost = bBellAndLamp ? LFTuning::BellLampHandCost : 1.;
+				const double Score = (Cost * Angle - (bSame ? LFTuning::AssistHoldDegrees : 0.0)) / Radius;
 				if (Score < BestScore)
 				{
 					Best = MoveTemp(Plan);

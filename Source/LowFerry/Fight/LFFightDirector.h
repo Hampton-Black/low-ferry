@@ -21,6 +21,10 @@ struct FLFFightTracer
 	int32 NextContact = 0;
 	/** Called once with the committed plan after its points have been aligned with the gun. */
 	void MarkContacts(const FLFFightEvent& Fired);
+	bool Awaiting(ELFProp Prop) const;
+	/** The bright tip, sparks, deck and sound all use this same clock. */
+	double TimeAt(double Distance) const;
+	double DistanceAt(double Age) const;
 	TArray<FVector> Points;
 	FLinearColor Color = FLinearColor::White;
 	float Thickness = 3.0f;
@@ -31,6 +35,7 @@ struct FLFFightTracer
 	float Travel = 0.0f;
 	double Length = 0.0;
 	double LampDistance = -1.0;
+	double BellDistance = -1.0;
 	int32 Bounces = 0;
 	ELFShotEnd End = ELFShotEnd::Nothing;
 	bool bHit = false;
@@ -46,6 +51,8 @@ struct FLFFightBanner
 	float Hold = 1.5f;
 	/** The man this line names, or -1. A line that names a man must not outlive him. */
 	int32 Man = -1;
+	/** Keep an effect's caption behind the visible impact. */
+	ELFProp WaitFor = ELFProp::None;
 };
 
 /**
@@ -148,7 +155,7 @@ private:
 	/** Shows the fight as it stands after starting over: the player back at the start, the lamp lit. Done while the screen is dark. */
 	void ApplyRestart();
 	/** Queues a banner behind any that is still being read. NamedMan is the man the line names, if it names one. */
-	void Say(const FString& Text, float Seconds, float Hold, int32 NamedMan = -1);
+	void Say(const FString& Text, float Seconds, float Hold, int32 NamedMan = -1, ELFProp WaitFor = ELFProp::None);
 	/** Drops whatever is waiting and shows this one next. */
 	void SayNow(const FString& Text, float Seconds, float Hold);
 	void ShowBanners(float RealSeconds);

@@ -31,6 +31,9 @@ bool FLFFerryContactTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the solid stop comes last"), Line.Contacts[2].Prop == ELFProp::Cover);
 	TestTrue(TEXT("halfway to the bell"), FMath::IsNearlyEqual(Line.Contacts[0].Seconds * 2, Line.Contacts[1].Seconds));
 	TestTrue(TEXT("wood is at the endpoint"), FMath::IsNearlyEqual(Line.Contacts[2].Seconds, Line.Travel));
+	TestTrue(TEXT("the caption waits for the glass"), Line.Awaiting(ELFProp::Lamp));
+	++Line.NextContact;
+	TestTrue(TEXT("the caption can precede a later bounce"), !Line.Awaiting(ELFProp::Lamp) && Line.Awaiting(ELFProp::Bell));
 
 	// A zero-travel Classic shot still needs the ordinary contacts in the right order.
 	FLFFightTracer Classic;
@@ -69,6 +72,44 @@ bool FLFFerryGlassTest::RunTest(const FString& Parameters)
 	Shot.Shot.bPutOutLamp = false;
 	Spent.MarkContacts(Shot);
 	TestTrue(TEXT("empty cage stays quiet"), Spent.Contacts.IsEmpty() && Spent.LampDistance < 0.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFPikeBellTest, "LowFerry.Ferry.BellGlassHand",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FLFPikeBellTest::RunTest(const FString& Parameters)
+{
+	const FVector Hand = LFDeck::DrawingHand(LFDeck::Lane(ELFMan::Pike).Covers[LFTuning::CoversPerLane - 1].Feet);
+	FLFFightEvent Fired;
+	Fired.Type = ELFFightEventType::Fired;
+	Fired.Plan.Points = {LFDeck::PlayerStartFeet() + FVector(0,0,130), LFDeck::PropCentre(ELFProp::Bell), Hand};
+	Fired.Shot.bPutOutLamp = true;
+	Fired.Shot.End = ELFShotEnd::Disarmed;
+	Fired.Shot.Man = LFIndex(ELFMan::Pike);
+	Fired.Shot.Touched = {ELFProp::Bell, ELFProp::Lamp};
+	FLFFightTracer Line;
+	Line.Points = Fired.Plan.Points;
+	Line.Travel = LFTuning::TrickTravelSeconds;
+	Line.MarkContacts(Fired);
+	if (!TestEqual(TEXT("metal and glass"), Line.Contacts.Num(), 2)) return false;
+	TestTrue(TEXT("separate sounds before the hand"), Line.Contacts[0].Prop == ELFProp::Bell && Line.Contacts[1].Prop == ELFProp::Lamp
+		&& Line.Contacts[1].Seconds - Line.Contacts[0].Seconds >= .1f && Line.Contacts[1].Seconds < Line.Travel);
+	TestTrue(TEXT("the bell rings at the rebound"), FMath::IsNearlyEqual(Line.DistanceAt(Line.Contacts[0].Seconds), Line.BellDistance, .01));
+	TestTrue(TEXT("the glass breaks on crossing"), FMath::IsNearlyEqual(Line.DistanceAt(Line.Contacts[1].Seconds), Line.LampDistance, .01));
+	double Last = 0.;
+	for (int32 I = 0; I <= 200; ++I)
+	{
+		const double T = I / 200. * Line.Travel;
+		const double Distance = Line.DistanceAt(T);
+		if (Distance < Last || !FMath::IsNearlyEqual(T, Line.TimeAt(Distance), .00001))
+		{
+			AddError(TEXT("impact clock diverged from the bright tip"));
+			return false;
+		}
+		Last = Distance;
+	}
+	TestTrue(TEXT("still ends in his hand"), FMath::IsNearlyEqual(Last, Line.Length, .01));
 	return true;
 }
 

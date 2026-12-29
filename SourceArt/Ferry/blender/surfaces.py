@@ -75,10 +75,10 @@ for k, mat in mats.items():
         em.inputs["Strength"].default_value = spec["glow"]
         link(tint, em.inputs[0])
         result = em.outputs[0]
-        if k == "Trickle":
+        if k in ("Trickle", "Chimney"):
             clear = build("ShaderNodeBsdfTransparent", -115, 90)
             blend = build("ShaderNodeMixShader", 90, 260)
-            blend.inputs[0].default_value = 0.31
+            blend.inputs[0].default_value = 0.31 if k == "Trickle" else 0.12
             link(clear.outputs[0], blend.inputs[1])
             link(result, blend.inputs[2])
             result = blend.outputs[0]

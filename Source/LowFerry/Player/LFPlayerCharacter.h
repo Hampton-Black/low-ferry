@@ -5,6 +5,7 @@
 #include "Rules/LFTraversal.h"
 #include "LFPlayerCharacter.generated.h"
 
+class ALFGameMode;
 class UCameraComponent;
 class ULFHaldane;
 class USpringArmComponent;
@@ -158,6 +159,9 @@ private:
 	bool bShiftHeld = false;
 	bool bRanWithShift = false;
 	bool bFirstPerson = false;
+	bool bWindowSeat = false;
+	void UpdateBellLens(float Seconds, const ALFGameMode* Game);
+	float BellLens = 0, BellHold = 0;
 	float SubjectFov = 0, SubjectTime = 0;
 	FVector SubjectFrom = FVector::ZeroVector, SubjectAt = FVector::ZeroVector;
 	/** The third-person camera has been pushed in close behind him (a wall at his back), so his figure is hidden. */

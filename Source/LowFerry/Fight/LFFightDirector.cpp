@@ -587,6 +587,8 @@ void ALFFightDirector::UpdateMen(float GameSeconds)
 	{
 		const FLFManSim& Man = Sim.Man(Index);
 		FLFFigure& Figure = Men[Index];
+		FVector VisualFeet = Man.Feet;
+		if (Figure.Performance && Figure.Performance->FollowDisarm(GameSeconds, Man, VisualFeet)) continue;
 
 		if (Man.State == ELFManState::Gone)
 		{
@@ -608,7 +610,7 @@ void ALFFightDirector::UpdateMen(float GameSeconds)
 			: (Man.IsCrouched() ? ELFFigurePose::Crouched : ELFFigurePose::Standing));
 		const FVector Travel = Man.MoveTo - Man.Feet;
 		const double Yaw = Figure.Performance && Man.bMoving && Travel.SizeSquared2D() > 1 ? Travel.Rotation().Yaw : ManYaw[Index];
-		Figure.SetFeet(Man.Feet, Yaw);
+		Figure.SetFeet(VisualFeet, Yaw);
 		Figure.SetGunShown(Man.bArmed);
 
 		// While he draws behind cover his gun hand can be hit, and only then. The gun is put where the
@@ -887,6 +889,10 @@ void ALFFightDirector::HandleEvents()
 			TArray<FVector> Seen = Event.Plan.Points;
 			Dir::DrawFromTheGun(GetWorld(), Event.Plan.bBent, Seen);
 			AddTracer(Seen, Dir::TracerOurs, 5.0f, &Event);
+			if (!bClassic && Event.Shot.End == ELFShotEnd::Disarmed && LFIsManIndex(Event.Man) && !Tracers.IsEmpty())
+			{
+				if (auto* Pose = Men[Event.Man].Performance.Get()) Pose->Disarm(Tracers.Last().Travel);
+			}
 			if (!bClassic)
 			{
 				RecoilLeft = LFTuning::RecoilSeconds;
@@ -1024,13 +1030,13 @@ void ALFFightDirector::HandleEvents()
 			break;
 
 		case ELFFightEventType::LampOut:
-			Say(LFStory::ScreenLine(ELFScreenLine::LampOut), 6.0f, 1.8f);
+			Say(LFStory::ScreenLine(ELFScreenLine::LampOut), 6.0f, 1.8f, -1, ELFProp::Lamp);
 			bRefresh = true;
 			Dir::LogFight(Session, TEXT("lamp_out"), Dir::Fields(LoggedAttempt));
 			break;
 
 		case ELFFightEventType::WinchTripped:
-			Say(TEXT("The winch lets go. The chain runs out."), 6.0f, 2.0f);
+			Say(TEXT("The winch lets go. The chain runs out."), 6.0f, 2.0f, -1, ELFProp::Winch);
 			bRefresh = true;
 			Dir::LogFight(Session, TEXT("winch_tripped"), Dir::Fields(LoggedAttempt));
 			break;
@@ -1173,6 +1179,7 @@ void ALFFightDirector::UpdateHud()
 	// Only the fight's own fields. The cylinder, the banner and the rest belong to others.
 	FLFHudModel& Hud = Controller->Hud();
 	Hud.ShotReadout.Reset();
+	Hud.HandLabel.Reset();
 	Hud.NextBreath.Reset();
 	Hud.bAssistedShot = Hud.bWarning = Hud.bDisarm = Hud.bLethal = Hud.bHasRound = false;
 
@@ -1250,6 +1257,34 @@ void ALFFightDirector::UpdateHud()
 		Hud.bAssistedShot = Hud.bLineValid && Sim.IsAssisted();
 		Hud.bLethal = Hud.bLineValid && Plan.End == ELFShotEnd::Killed;
 		Hud.bDisarm = Hud.bLineValid && Plan.End == ELFShotEnd::Disarmed;
+		// Only guide a committed preview. A straight shot, a bent round or a lost lock has no edge cue.
+		if (Hud.bDisarm && Settings.bAssist && !Plan.bBent && Plan.Man == LFIndex(ELFMan::Pike)
+			&& Plan.bThroughLamp && Plan.Touched.Num() == 2 && Plan.Touched[0] == ELFProp::Bell
+			&& Plan.Touched[1] == ELFProp::Lamp && Plan.Points.Num() >= 2)
+		{
+			int32 Width, Height;
+			Controller->GetViewportSize(Width, Height);
+			FVector2D From, Hand;
+			if (Width > 0 && Height > 0
+				&& Controller->ProjectWorldLocationToScreen(Plan.Points.Last(1), From)
+				&& Controller->ProjectWorldLocationToScreen(Plan.Points.Last(), Hand)
+				&& (Hand.X < 0 || Hand.X >= Width || Hand.Y < 0 || Hand.Y >= Height))
+			{
+				// Clip the actual outgoing ray. The marker belongs to the line, not the nameplate.
+				const FVector2D Span = Hand - From;
+				double T = 1.;
+				if (Hand.X < 0 && Span.X < 0) T = FMath::Min(T, -From.X / Span.X);
+				if (Hand.X >= Width && Span.X > 0) T = FMath::Min(T, (Width - From.X) / Span.X);
+				if (Hand.Y < 0 && Span.Y < 0) T = FMath::Min(T, -From.Y / Span.Y);
+				if (Hand.Y >= Height && Span.Y > 0) T = FMath::Min(T, (Height - From.Y) / Span.Y);
+				if (T >= 0.)
+				{
+					const FVector2D Edge = From + T * Span;
+					Hud.HandEdge = FVector2D(FMath::Clamp(Edge.X / Width, 0., 1.), FMath::Clamp(Edge.Y / Height, 0., 1.));
+					Hud.HandLabel = LFStory::PikeHand(*Record);
+				}
+			}
+		}
 		Hud.bWarning = Hud.bLineValid && ((Plan.bThroughLamp && !Record->bLampOut) || (Plan.bHitsWinch && !Record->bWinchTripped));
 	}
 
@@ -1275,7 +1310,8 @@ void ALFFightDirector::UpdateHud()
 		bHasListener |= Shown.bListening;
 		bKnownOpponent |= bKnown && Man.IsInFight() && Index != Plan.Man;
 		bDrawing |= Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
-		const bool bShowWord = bLive && !bForgotten && (bStill || Shown.bListening);
+		const bool bOnEdge = Index == Plan.Man && !Hud.HandLabel.IsEmpty();
+		const bool bShowWord = bLive && !bForgotten && !bOnEdge && (bStill || Shown.bListening);
 		const TCHAR* Word = bShowWord ? Sim.ManWord(Index) : nullptr;
 		if (!Word || !*Word)
 		{
@@ -1436,6 +1472,15 @@ void ALFFightDirector::DrawHandTarget(const FVector& At)
 	DrawMarker(At, Dir::LineDisarms);
 }
 
+bool FLFFightTracer::Awaiting(ELFProp Prop) const
+{
+	for (int32 I = NextContact; I < Contacts.Num(); ++I)
+	{
+		if (Contacts[I].Prop == Prop) return true;
+	}
+	return false;
+}
+
 void FLFFightTracer::MarkContacts(const FLFFightEvent& Fired)
 {
 	const FLFShotRecord& Shot = Fired.Shot;
@@ -1465,6 +1510,17 @@ void FLFFightTracer::MarkContacts(const FLFFightEvent& Fired)
 		Length += SpanLength;
 	}
 
+	// For this short leg the two transients used to land in the same frame.
+	// Stretch only the passage from the metal to the glass, after the shot is filed.
+	if (Travel > 0 && Shot.End == ELFShotEnd::Disarmed && Shot.Man == LFIndex(ELFMan::Pike)
+		&& Shot.Touched.Num() == 2 && Shot.Touched[0] == ELFProp::Bell && Shot.Touched[1] == ELFProp::Lamp
+		&& Points.Num() >= 3 && LampDistance > FVector::Dist(Points[0], Points[1]) + .01)
+	{
+		BellDistance = FVector::Dist(Points[0], Points[1]);
+		Travel += LFTuning::BellRingExtraSeconds;
+		Seconds += LFTuning::BellRingExtraSeconds;
+	}
+
 	int32 Segment = 1;
 	double Distance = 0.0;
 	bool bGlassLeft = Shot.bPutOutLamp;
@@ -1483,9 +1539,27 @@ void FLFFightTracer::MarkContacts(const FLFFightEvent& Fired)
 			At = Distance;
 			++Segment;
 		}
-		const float Along = float(FMath::Clamp(At / FMath::Max(Length, 1.0), 0.0, 1.0));
-		Contacts.Add({Prop, Travel * Along});
+		Contacts.Add({Prop, float(TimeAt(At))});
 	}
+}
+
+double FLFFightTracer::TimeAt(double Distance) const
+{
+	const double Along = FMath::Clamp(Distance / FMath::Max(Length, 1.), 0., 1.);
+	if (BellDistance < 0) return Travel * Along;
+	const double Crossing = FMath::Clamp((Distance - BellDistance) / (LampDistance - BellDistance), 0., 1.);
+	return Along * (Travel - LFTuning::BellRingExtraSeconds) + Crossing * LFTuning::BellRingExtraSeconds;
+}
+
+double FLFFightTracer::DistanceAt(double Age) const
+{
+	if (Age >= Travel) return Length;
+	if (BellDistance < 0) return Length * Age / Travel;
+	const double Bell = TimeAt(BellDistance);
+	const double Glass = TimeAt(LampDistance);
+	if (Age < Bell) return BellDistance * Age / Bell;
+	if (Age < Glass) return FMath::Lerp(BellDistance, LampDistance, (Age-Bell)/(Glass-Bell));
+	return FMath::Lerp(LampDistance, Length, (Age-Glass)/FMath::Max(1.e-6, Travel-Glass));
 }
 
 void ALFFightDirector::AddTracer(const TArray<FVector>& Points, const FLinearColor& Color, float Thickness, const FLFFightEvent* Fired)
@@ -1524,11 +1598,11 @@ void ALFFightDirector::DrawMovingTracer(const FLFFightTracer& Tracer)
 {
 	namespace Dir = LFFightDirectorPrivate;
 	const double Age = Tracer.Seconds - Tracer.SecondsLeft;
-	const double Head = FMath::Min(1.0, Age / Tracer.Travel) * Tracer.Length;
+	const double Head = Tracer.DistanceAt(Age);
 	const float Fade = FMath::Min(1.0f, Tracer.SecondsLeft / LFTuning::ShotAfterglowSeconds);
 	auto Impact = [this, &Tracer, Age](double Distance, const FVector& At, const FLinearColor& Tint)
 	{
-		const double Since = Age - Tracer.Travel * Distance / FMath::Max(1.0, Tracer.Length);
+		const double Since = Age - Tracer.TimeAt(Distance);
 		if (Since >= 0.0 && Since < LFTuning::ShotAfterglowSeconds)
 		{
 			Dir::FMark(GetWorld(), At).Sparks(Since / LFTuning::ShotAfterglowSeconds, Tint);
@@ -1614,7 +1688,7 @@ void ALFFightDirector::DrawTracers(float GameSeconds)
 	}
 }
 
-void ALFFightDirector::Say(const FString& Text, float Seconds, float Hold, int32 NamedMan)
+void ALFFightDirector::Say(const FString& Text, float Seconds, float Hold, int32 NamedMan, ELFProp WaitFor)
 {
 	namespace Dir = LFFightDirectorPrivate;
 
@@ -1631,6 +1705,7 @@ void ALFFightDirector::Say(const FString& Text, float Seconds, float Hold, int32
 	Banner.Seconds = Seconds;
 	Banner.Hold = Hold;
 	Banner.Man = NamedMan;
+	Banner.WaitFor = WaitFor;
 }
 
 void ALFFightDirector::SayNow(const FString& Text, float Seconds, float Hold)
@@ -1671,6 +1746,12 @@ void ALFFightDirector::ShowBanners(float RealSeconds)
 	ShownBannerLeft = FMath::Max(0.0f, ShownBannerLeft - RealSeconds);
 	BannerHold = FMath::Max(0.0f, BannerHold - RealSeconds);
 	if (BannerHold > 0.0f || BannerQueue.Num() == 0)
+	{
+		return;
+	}
+	// The night already knows the result. Let the player see and hear it before the words arrive.
+	const ELFProp WaitFor = BannerQueue[0].WaitFor;
+	if (WaitFor != ELFProp::None && Tracers.ContainsByPredicate([WaitFor](const FLFFightTracer& Line) { return Line.Awaiting(WaitFor); }))
 	{
 		return;
 	}

@@ -7,6 +7,7 @@ class AActor;
 class USceneComponent;
 class USoundAttenuation;
 class USoundWave;
+class UStaticMesh;
 class UStaticMeshComponent;
 struct FLFNightRecord;
 
@@ -38,6 +39,8 @@ struct FLFWellSet
 
 	void Build(AActor* Owner);
 	bool IsBuilt() const { return Parts.Num() > 0; }
+	/** One recessed housing shared by both loose loads. The caller owns visibility. */
+	static UStaticMeshComponent* Recess(USceneComponent* Axle, UStaticMeshComponent* Housing, UStaticMesh* Payload);
 	UStaticMeshComponent* FitDrum(USceneComponent* Axle, UStaticMeshComponent* Housing);
 	void Refresh(const FLFNightRecord& Night);
 	void Tick(float Seconds, const FVector& Player, bool bSpeaking, bool bKeeper, bool bCarrier, const FLFNightRecord& Night);

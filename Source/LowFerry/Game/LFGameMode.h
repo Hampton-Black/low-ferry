@@ -107,4 +107,8 @@ private:
 	bool bSaidGangwayBarred = false;
 	/** Real seconds the phone has gone on ringing unanswered since the screen last said so. */
 	float PhoneUnsaidSeconds = 0.0f;
+
+	/** Active only in the short silence after closing the Pike photograph. */
+	float ByPhotograph = -1.f;
+	FVector PhotographFeet = FVector::ZeroVector;
 };

@@ -28,7 +28,6 @@
 #include "Story/LFStory.h"
 #include "World/LFShapeKit.h"
 #include "World/LFTown.h"
-#include "World/LFTown.h"
 
 namespace LFPlayerCharacterPrivate
 {
@@ -184,8 +183,15 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 	// Fit the shoulder camera through the shop entrance. The normal collision test
 	// still runs when Haldane backs up to the files or the closet door.
 	const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
+	UpdateBellLens(Dt, Game);
 	const ALFTown* Room = Game ? Game->GetTown() : nullptr;
-	const double Inside = Room ? Room->GetOffice().InteriorWeight(GetActorLocation()) : 0.;
+	double Inside = Room ? Room->GetOffice().InteriorWeight(GetActorLocation()) : 0.;
+	if (Room && Room->GetPikeHouse().IsBuilt())
+	{
+		const FVector Offset = GetActorLocation() - FLFPikeHouse::Centre;
+		const double Approach = FMath::Max(FMath::Abs(Offset.X)-350, FMath::Abs(Offset.Y)-300);
+		Inside = FMath::Max(Inside, 1. - FMath::SmoothStep(-20., 115., Approach));
+	}
 	CameraBoom->TargetArmLength = FMath::Lerp(Local::BoomLength, LFTuning::OfficeCameraLength, float(Inside));
 	CameraBoom->SocketOffset.Y = FMath::Lerp(Local::ShoulderOffset, double(LFTuning::OfficeCameraShoulder), Inside);
 
@@ -383,12 +389,14 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 {
 	const bool bWasFramed = SubjectFov > 0;
 	SubjectFov = SubjectTime = 0;
+	bWindowSeat = false;
 	const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
 	ALFTown* Room = Game ? Game->GetTown() : nullptr;
 	const bool bOffice = Room && Room->GetOffice().IsBuilt();
 	const bool bWell = Room && Room->GetWell().IsBuilt();
 	const bool bCloset = bOffice && Point && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::ClosetDoor);
-	if (bOffice || bWell) Room->FrameInspection(Point);
+	const bool bHome = Room && Room->GetPikeHouse().IsBuilt();
+	if (bOffice || bWell || bHome) Room->FrameInspection(Point);
 	if (Point && Room && Room->GetFerry().IsBuilt())
 	{
 		const bool bBray = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Bray);
@@ -398,7 +406,23 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 		const bool bWick = bOffice && Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Marrow);
 		const bool bTobiah = bWell && Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Tobiah);
 		const bool bJubal = bWell && Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Reese);
-		if (bTobiah || bJubal)
+		const bool bHester = bHome && Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Hester);
+		const bool bOdell = bHome && Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Pike);
+		if (bHester || bOdell)
+		{
+			// Stay on the road side of the same open sash. Follow his weight into the seat.
+			SubjectFrom = bHester ? FLFPikeHouse::Hester + FVector(23,179,150) : FLFPikeHouse::Odell + FVector(-34,185,159);
+			SubjectAt = bHester ? FLFPikeHouse::Hester + FVector(-4,12,129) : FLFPikeHouse::Odell + FVector(3,22,144);
+			SubjectFov = bHester ? 51 : 54;
+			bWindowSeat = bOdell && Game->GetRecord().IsReturned(ELFMan::Pike);
+		}
+		else if (bHome && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::PikeLamp))
+		{
+			SubjectFrom = FLFPikeHouse::Lamp + FVector(28,111,43);
+			SubjectAt = FLFPikeHouse::Lamp + FVector(1,0,20);
+			SubjectFov = 57;
+		}
+		else if (bTobiah || bJubal)
 		{
 			const FVector Feet(Point->Location.X, Point->Location.Y, 0);
 			SubjectFrom = Feet + (bTobiah ? FVector(44,-164,155) : FVector(60,-187,169));
@@ -440,7 +464,8 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 			SubjectFov = 49;
 		}
 		else if (Point->Kind == ELFInteractKind::Readable && ((bOffice && Point->Id == int32(ELFReadable::MachineMarrow))
-			|| (bWell && Point->Id == int32(ELFReadable::MachineReese))))
+			|| (bWell && Point->Id == int32(ELFReadable::MachineReese))
+			|| (bHome && Point->Id == int32(ELFReadable::MachinePike))))
 		{
 			SubjectAt = Point->Location + FVector(-4, 0, -50);
 			SubjectFrom = SubjectAt + FVector(-103, 8, 8);
@@ -472,14 +497,53 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 	ApplyFigureSeen();
 }
 
+void ALFPlayerCharacter::UpdateBellLens(float Seconds, const ALFGameMode* Game)
+{
+	const auto* Fight = Game ? Game->GetFightDirector() : nullptr;
+	if (!Fight || !Fight->IsFightOn() || Fight->GetSim().IsRestartPending() || !Fight->GetSim().Settings().bAssist)
+	{
+		BellHold = BellLens = 0;
+		return;
+	}
+	const auto& Sim = Fight->GetSim();
+	// No tracking or re-framing during a breath, even if he starts drawing as it begins.
+	if (Sim.Player().bStill || Keys.bStillHeld)
+	{
+		BellHold = LFTuning::TrickTravelSeconds + LFTuning::BellRingExtraSeconds;
+		return;
+	}
+	BellHold = FMath::Max(0.f, BellHold - Seconds);
+	if (BellHold > 0) return;
+	const auto& Man = Sim.Man(ELFMan::Pike);
+	const bool bWaiting = Man.State == ELFManState::Hiding && Man.TimeLeft <= LFTuning::BellLeadSeconds;
+	const bool bDrawing = Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
+	const bool bOpen = (bWaiting || bDrawing) && Man.bArmed && Man.ShotsFromCover == 0
+		&& Man.Cover == LFTuning::CoversPerLane - 1 && !Game->GetRecord().bLampOut && Game->GetRecord().LiveRounds() > 0
+		&& FVector::DotProduct(GetControlRotation().Vector(), (LFDeck::PropCentre(ELFProp::Bell) - GetActorLocation()).GetSafeNormal()) > LFTuning::BellSightDot;
+	BellLens = FMath::FInterpConstantTo(BellLens, bOpen ? 1.f : 0.f, Seconds, 1.f / LFTuning::BellEaseSeconds);
+}
+
 void ALFPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	// Only the projection changes. GetAim, the control rotation and the gun never move with it.
+	OutResult.FOV += LFTuning::BellExtraFov * FMath::SmoothStep(0.f, 1.f, BellLens);
 	if (SubjectFov > 0)
 	{
 		const float Push = FMath::SmoothStep(0.f, 2.6f, SubjectTime) * .04f;
-		OutResult.Location = FMath::Lerp(SubjectFrom, SubjectAt, Push);
-		OutResult.Rotation = (SubjectAt - SubjectFrom).Rotation();
+		FVector From = SubjectFrom, At = SubjectAt;
+		if (bWindowSeat)
+		{
+			const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
+			if (Game && Game->GetTown())
+			{
+				const float Sit = Game->GetTown()->GetPikeHouse().Motion().Sit;
+				From.Z -= 42 * Sit;
+				At -= FVector(0,30,40) * Sit;
+			}
+		}
+		OutResult.Location = FMath::Lerp(From, At, Push);
+		OutResult.Rotation = (At - From).Rotation();
 		OutResult.FOV = SubjectFov;
 	}
 }

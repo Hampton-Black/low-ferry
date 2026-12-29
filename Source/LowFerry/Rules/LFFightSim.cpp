@@ -396,7 +396,7 @@ void FLFFightSim::UpdateAim(const FLFFightInput& Input)
 	bool bNewAssist = false;
 	if (Combat.bAssist && bLive && !bBending && !bSelectionLost)
 	{
-		bNewAssist = Assist.TryAssist(CurrentScene, Input.AimOrigin, AimDirection, Input.Muzzle, Straight);
+		bNewAssist = Assist.TryAssist(CurrentScene, Input.AimOrigin, AimDirection, Input.Muzzle, Straight, !Record->bLampOut);
 	}
 	else
 	{

@@ -120,6 +120,9 @@ namespace LFStory
 	 * Fight: empty (nobody can be reached).
 	 */
 	FLFTalk Talk(ELFTownsperson Who, const FLFNightRecord& Record);
+	/** Ambient line heard at the portrait. Reading and waiting confer no secret. */
+	FString PikeAside(const FLFNightRecord& Record);
+	FString PikeHand(const FLFNightRecord& Record);
 
 	/**
 	 * What a man says when you find him in town after the fight. Empty unless Record.IsHere(Man).

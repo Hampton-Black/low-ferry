@@ -693,6 +693,20 @@ void ALFTown::Tick(float DeltaSeconds)
 				Perform(ManFigures[LFIndex(ELFMan::Marrow)], bWick);
 				OfficeTime = 0;
 			}
+			const int32 Mother = LFTownPrivate::PersonIndex(ELFTownsperson::Hester);
+			if (Due(Mother, PikeTime))
+			{
+				const bool bHester = Speaker && *Speaker == LFStory::TownspersonName(ELFTownsperson::Hester);
+				const bool bOdell = Speaker && *Speaker == LFStory::ManName(ELFMan::Pike);
+				const FLFNightRecord& Night = Mode->GetRecord();
+				const FVector View = Controller ? Controller->GetControlRotation().Vector() : FVector::ZeroVector;
+				PikeHouse.Tick(PikeTime, Player, View, bHester || bOdell, Night);
+				if (FLFFamilyPose* MotherPose = TownFigures[Mother].Performance.Get())
+					MotherPose->AtWindow(PikeTime, Player, Night, bHester, PikeHouse.Motion());
+				if (FLFFamilyPose* SonPose = ManFigures[LFIndex(ELFMan::Pike)].Performance.Get())
+					SonPose->AtWindow(PikeTime, Player, Night, bOdell, PikeHouse.Motion());
+				PikeTime = 0;
+			}
 			const int32 Keeper = LFTownPrivate::PersonIndex(ELFTownsperson::Tobiah);
 			if (Due(Keeper, WellTime))
 			{
@@ -994,6 +1008,36 @@ void ALFTown::BuildHouses()
 	}
 
 	// --- Hester Pike's house: the lamp in the front window, the photograph on the shelf beside it. ---
+	if (Ferry.IsBuilt()) PikeHouse.Build(this);
+	if (PikeHouse.IsBuilt())
+	{
+		const FLFTownRoom House = MakeRoom(-950, -250, -1050, -450, WoodGrey);
+		AddRoom(this, House, {}, {}, {}, { MakeGap(-745,310,84,222), MakeGap(-460,160,0,230) }, true);
+		auto Block = [&](FVector At, FVector Extent)
+		{
+			Proxy(Solid(this, FLFPikeHouse::Centre + At, Extent, WoodBrown));
+		};
+		Block({0,0,312},{650,550,13});
+		Block({-207,246,46},{162,56,92});  // worktop
+		Block({-76,158,23},{46,49,46});
+		Block({-76,137,64},{46,7,55});
+		Block({-214,-199,26},{184,110,52});
+		Block({-6,-226,90},{173,86,180});
+		Block({222,-193,43},{79,79,86});
+		Block({285,-8,40},{66,156,80});
+		Block({227,193,111},{7,157,222});
+		Block({282,338,18},{39,39,36});
+		for (double X : {-334.,35.,331.}) Block({X,407,124},{16,16,248});
+		const int32 Mother = PersonIndex(ELFTownsperson::Hester);
+		PersonFeet[Mother] = FLFPikeHouse::Hester;
+		PersonStand[Mother] = FLFPikeHouse::Hester + FVector(0,158,-1);
+		PersonBeside[Mother] = FLFPikeHouse::Odell - FLFPikeHouse::Hester;
+		AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::PikePhotograph), FLFPikeHouse::Print,
+			FVector(-537,-652,0), TEXT("Look at the photograph"));
+		AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::PikeLamp), FLFPikeHouse::Lamp+FVector(0,0,28),
+			FVector(-862,-349,0), TEXT("Look at the lamp"));
+	}
+	else
 	{
 		const FLFTownRoom House = MakeRoom(-950.0, -250.0, -1050.0, -450.0, WoodGrey);
 		const double DoorX = -520.0;
@@ -1644,6 +1688,7 @@ void ALFTown::BuildLaundromat()
 		USceneComponent* Axle = AddPivot(this, FVector(MachineFrontX, MachineY, 66.0), FRotator(90.0, 0.0, 0.0));
 		DrumPivots.Add(Axle);
 		UStaticMeshComponent* Item = nullptr;
+		if (Index == LFIndex(ELFMan::Pike)) Item = PikeHouse.FitDrum(Axle, Housing);
 		if (Index == LFIndex(ELFMan::Reese)) Item = Waterworks.FitDrum(Axle, Housing);
 		if (Item)
 		{
@@ -1706,10 +1751,13 @@ void ALFTown::FrameInspection(const FLFInteractPoint* Point)
 	};
 	if (Telegraph.IsBuilt()) Label(ELFMan::Marrow, ELFReadable::MachineMarrow);
 	if (Waterworks.IsBuilt()) Label(ELFMan::Reese, ELFReadable::MachineReese);
+	if (PikeHouse.IsBuilt()) Label(ELFMan::Pike, ELFReadable::MachinePike);
 }
 
 const FLFFamilyPose* ALFTown::Performer(ELFFamilyRole Role) const
 {
+	if (Role == ELFFamilyRole::Hester) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Hester)].Performance.Get();
+	if (Role == ELFFamilyRole::Odell) return ManFigures[LFIndex(ELFMan::Pike)].Performance.Get();
 	if (Role == ELFFamilyRole::Tobiah) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Tobiah)].Performance.Get();
 	if (Role == ELFFamilyRole::Jubal) return ManFigures[LFIndex(ELFMan::Reese)].Performance.Get();
 	if (Role == ELFFamilyRole::Wick) return ManFigures[LFIndex(ELFMan::Marrow)].Performance.Get();
@@ -1802,6 +1850,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	Ferry.DressBar(Record);
 	Telegraph.Refresh(Record);
 	Waterworks.Refresh(Record);
+	PikeHouse.Refresh(Record);
 
 	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
 	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);
@@ -2008,6 +2057,10 @@ void ALFTown::SetInLaundromat(bool bInside, const FLFNightRecord& Record)
 FTransform ALFTown::GetArrivalTransform() const
 {
 	// A closer arrival for art checks. The ordinary night and all its records are unchanged.
+	if (FParse::Param(FCommandLine::Get(), TEXT("LFPike")))
+	{
+		return FTransform(FRotator(0, -94, 0), FVector(-647,112,120));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("LFWell")))
 	{
 		return FTransform(FRotator(0, 94, 0), FLFWellSet::Centre + FVector(43,-665,120));

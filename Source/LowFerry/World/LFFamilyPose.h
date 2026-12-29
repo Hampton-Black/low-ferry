@@ -10,8 +10,9 @@ struct FLFManSim;
 struct FLFNightRecord;
 struct FLFDeskMotion;
 struct FLFWellMotion;
+struct FLFPikeMotion;
 
-enum class ELFFamilyRole : uint8 { None, Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal };
+enum class ELFFamilyRole : uint8 { None, Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal, Hester, Odell };
 
 /**
  * A visual performance on the figure's existing root. The town and fight retain all
@@ -25,6 +26,11 @@ public:
 	void AtBar(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, UStaticMeshComponent* Cloth);
 	void AtOffice(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFDeskMotion& Desk);
 	void AtWell(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFWellMotion* Draw);
+	void AtWindow(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFPikeMotion& Motion);
+	const UStaticMeshComponent* WorkCap() const { return Cap; }
+	void Disarm(float Travel);
+	bool FollowDisarm(float Seconds, const FLFManSim& Man, FVector& VisualFeet);
+	const UStaticMeshComponent* LooseGun() const { return GunFall.IsSet() ? Revolver : nullptr; }
 	void OnDeck(float Seconds, const FLFManSim& Man, const FVector& Player, bool bDrawing);
 	FVector Bone(FName Name) const;
 	FVector ShotOrigin(const FVector& Fallback) const;
@@ -36,14 +42,29 @@ private:
 	void Rebuild();
 	void Turn(int32 Index, FRotator Angles);
 	void LookAt(double Yaw, double Pitch, float Seconds);
-	void PlantHand(int32 Side, const FVector& Wrist, const FVector& Along, double ElbowOut = .71);
+	void PlantHand(int32 Side, const FVector& Wrist, const FVector& Along, double ElbowOut = .71, double Roll = 0);
+	void PlantPalm(int32 Side, const FVector& Wrist, const FQuat& Palm, double ElbowOut);
+	void CurlFingers(int32 First, double Amount);
 	FVector Arm(int32 Side, const FVector& To, const FVector& Pole, const FQuat& Palm);
 	void Sit();
+	void SitByWindow(float Weight);
+	FTransform WornCap() const;
+	void PlaceCap(const FTransform& At);
 	void Finish();
 
 	ELFFamilyRole Role = ELFFamilyRole::None;
 	UPoseableMeshComponent* Body = nullptr;
 	UStaticMeshComponent* Revolver = nullptr;
+	UStaticMeshComponent* Cap = nullptr;
+	FTransform CapOnHead;
+	struct FFall
+	{
+		FTransform Start, Rest;
+		FVector Feet;
+		float Age = 0;
+		bool bLanded = false;
+	};
+	TOptional<FFall> GunFall;
 	TArray<int32> Parent;
 	TArray<FTransform> Rest, Local, Pose;
 	FLFBodyClip Idle, Crouch, Run;

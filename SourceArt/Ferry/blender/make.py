@@ -9,8 +9,9 @@ here = Path(__file__).resolve().parent
 D = here.parent
 office = os.environ.get("LF_OFFICE") == "1"
 well = os.environ.get("LF_WELL") == "1"
-if well and office:
-    raise ValueError("Build the office and well in separate Blender sessions")
+pike = os.environ.get("LF_PIKE") == "1"
+if sum((office, well, pike)) > 1:
+    raise ValueError("Build the office, well and Pike house in separate Blender sessions")
 art = D / "art"
 for target in [art, D / "look"]:
     target.mkdir(exist_ok=True)
@@ -138,12 +139,12 @@ if well:
     surface("Damp", "Playa", (0.89, 0.95, 1.0), 0.53, d=452, n=0.71)
 texfiles = {}
 for k, t in scans.items():
-    if office and k == "Playa":
+    if (office or pike) and k == "Playa":
         continue
     for ch, what in [("D", "diff"), ("R", "rough"), ("N", "nor_dx")]:
         key = "T_" + k + "_" + ch
         texfiles[key] = str(next((D / "raw").glob(t + "_" + what + "_*.jpg")).relative_to(D))
-for k in ([] if office or well else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
+for k in ([] if office or well or pike else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
     texfiles[k] = "art/" + k + ".png"
 Cedar = (0.85, 0.71, 0.57)
 Bone = (0.95, 0.90, 0.73)
@@ -583,7 +584,10 @@ def print_line(body, at, w, h, tint=(.044,.043,.039), face=font, mat="Foolscap",
     bpy.data.curves.remove(curve)
 
 
-if well:
+if pike:
+    for module in ("pike", "mending", "work_cap", "pike_pack"):
+        include(module)
+elif well:
     for module in ("stone", "windlass", "water", "well_pack"):
         include(module)
 elif office:

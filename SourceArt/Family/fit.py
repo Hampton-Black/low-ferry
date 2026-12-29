@@ -256,6 +256,24 @@ def fmesh(m, a, name):
             [17, 14.5],
             [8.2, 4.7, -.1],
         ),
+        "Hester": (
+            [19.8, -1.7, 152],
+            [31.9, -4.3, 124],
+            [41.8, -15.5, 100.8],
+            [45.5, -21.9, 81.1],
+            [32, 25.4, 20.5, 19.6, 18.9, 18.6, 19.8],
+            [14, 12.3],
+            [1.5, 0.7, -4.6],
+        ),
+        "Odell": (
+            [20.7, 3.1, 151.2],
+            [31.3, 4.7, 124.8],
+            [39.9, -3.4, 98.2],
+            [42.8, -8.1, 80.6],
+            [29.7, 24.6, 22.8, 21.4, 20.6, 20.7, 21],
+            [16.9, 14.5],
+            [4.3, 4.6, .7],
+        ),
         "Nat": (
             [18, 2, 146],
             [30, 0, 121],
@@ -271,6 +289,10 @@ def fmesh(m, a, name):
     boundary = np.interp(z, [100, 116, 124, 131, 136, 142, 150], edge)
     band = np.interp(z + delta, [0, 123, 131, 138, 145, 152, 160, 200], [2, 2, 1.3, 3.4, 6, 7, 7, 7])
     arm = smooth(boundary - band, boundary + band, ax) * smooth(164, 152, z + delta)
+    if name == "Hester":
+        # The apron flares wider than her shoulders. No part of the hem should
+        # follow the fingers, even where the outline crosses a wrist in front view.
+        arm *= smooth(75, 80, z)
     arm = relax(arm, 7)
     base = pts.copy()
     base[:, 2] = np.interp(z, [0, 9, 53, 98, 121, 151, 162, 194], [0, 8.4, 50.25, 94, 115.5, 144.5, 155, 187])
@@ -282,6 +304,8 @@ def fmesh(m, a, name):
         * np.interp(z, [0, 10, 53, 93, 110], [leg_x[0] - 14, leg_x[0] - 14, leg_x[1] - 12.3, 0.6, 0])
         * smooth(0, 8, ax)
     )
+    if name == "Hester":
+        base[:, 1] += np.interp(z, [35, 100, 140, 178], [0, .7, 3.85, 3.95])
     q = pts.copy()
     q[:, 0] = ax
     shoulder, elbow, wrist = map(np.array, (shoulders, elbows, wrists))
@@ -297,6 +321,10 @@ def fmesh(m, a, name):
     # Keep a continuous belt and soften the thigh transition along the coat hem.
     leg = (1 - arm) * smooth(103 - delta, 86 - delta, z)
     leg *= smooth(0, 4, ax) + (1 - smooth(0, 4, ax)) * smooth(99, 85, z) * 0.8
+    if name == "Hester":
+        # One uninterrupted skirt in this stationary role. Anchor to the hips,
+        # reserving the lower leg chains for the boots inside its bell.
+        leg *= smooth(28, 17, z) * smooth(28, 22, np.hypot(x, y))
     leg = relax(leg, 5)
     trunk = np.clip(1 - leg - arm, 0, 1)
     spine = [
@@ -312,6 +340,9 @@ def fmesh(m, a, name):
     ]
     # Headwear and loose hair are anchored to the skull. Fade the neck into the collar.
     zz = z + delta + smooth(7, 13, y) * smooth(154, 166, z + delta) * 6.5 + smooth(145, 159, z) * 3 * kid
+    if name in ("Hester", "Odell"):
+        # Keep the jaw and the low bun with the skull through a turn to the road.
+        zz += smooth(159, 168, z) * smooth(181, 170, z) * 3.7
     cl = smooth(134, 153, z + delta) * smooth(166, 151, z + delta) * smooth(4.5, 19, ax) * 0.77
     for h, (n, cent) in enumerate(spine):
         f = (smooth(spine[h - 1][1], cent, zz) if h else 1.0) * (
@@ -358,6 +389,12 @@ def fmesh(m, a, name):
         if weight[:, k].max() > 0:
             count = 2 if n.startswith(("thumb", "index", "middle", "pinky", "ring", "hand")) else 5
             weight[:, k] = relax(weight[:, k], count, 0.57)
+    if name == "Hester":
+        # A wide triangle on a lower LOD can diffuse boot weights back up
+        # the skirt during smoothing. Finish with the same falloff at all LODs.
+        cloth = smooth(18, 30, z) * smooth(79, 73, z)
+        weight *= col(1 - cloth)
+        add("pelvis", cloth)
     # Keep deformation weights normalized and cap to four real influences, excluding helpers and IK targets.
     selected = np.argpartition(weight, -4, axis=1)[:, -4:]
     out = np.zeros_like(weight)
@@ -375,6 +412,9 @@ def fmesh(m, a, name):
     quant = np.rint(out * 255).astype(np.int32)
     quant[np.arange(len(pts)), quant.argmax(axis=1)] += 255 - quant.sum(axis=1)
     assert np.all(quant >= 0) and np.all(quant.sum(axis=1) == 255)
+    if name == "Hester":
+        hem = (z > 30) & (z < 73)
+        assert np.all(quant[hem, nb.index("pelvis")] == 255)
     for k, n in enumerate(nb):
         values = quant[:, k]
         group = m.vertex_groups[n]

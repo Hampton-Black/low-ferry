@@ -1,0 +1,24 @@
+[
+  {
+    "mesh": "/Game/Family/SK_Hester.SK_Hester",
+    "skeleton": "/Game/Family/SK_Hester_Skeleton.SK_Hester_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      46949,
+      22092,
+      9939
+    ]
+  },
+  {
+    "mesh": "/Game/Family/SK_Odell.SK_Odell",
+    "skeleton": "/Game/Family/SK_Odell_Skeleton.SK_Odell_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      44414,
+      20443,
+      9034
+    ]
+  }
+]

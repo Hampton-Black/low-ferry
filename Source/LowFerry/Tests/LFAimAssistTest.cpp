@@ -7,13 +7,13 @@
 
 namespace LFAimAssistTestPrivate
 {
-	FLFShotScene AtCover(ELFMan Drawing, int32 Cover)
+	FLFShotScene AtCover(ELFMan Drawing, int32 Cover, int32 OtherDraw = INDEX_NONE)
 	{
 		FLFShotScene Scene;
 		Scene.Shapes = LFDeck::StaticShapes();
 		for (int32 Index = 0; Index < LFManCount; ++Index)
 		{
-			const bool bDraw = LFManAt(Index) == Drawing;
+			const bool bDraw = LFManAt(Index) == Drawing || Index == OtherDraw;
 			const FVector Feet = LFDeck::Lane(LFManAt(Index)).Covers[bDraw ? Cover : 0].Feet;
 			const FVector Size = LFDeck::BodyCrouched;
 			FLFShape Body = FLFShape::Box(Feet + FVector(0.0, 0.0, Size.Z * 0.5), Size, ELFSurface::Man, ELFProp::None);
@@ -30,13 +30,13 @@ namespace LFAimAssistTestPrivate
 	}
 
 	bool AimAt(FLFAimAssist& Assist, FLFShotPlan& Plan, const FLFShotScene& Scene,
-		const FVector& Eye, const FVector& Muzzle, const FVector& Point)
+		const FVector& Eye, const FVector& Muzzle, const FVector& Point, bool bLampLit = true)
 	{
 		const FVector Direction = (Point - Eye).GetSafeNormal();
 		const FVector FarEnd = Eye + Direction * LFTuning::MaxSegmentLength;
 		FLFSceneHit Hit;
 		Plan = LFShotSolver::SolveStraight(Scene, Muzzle, Scene.Trace(Eye, FarEnd, Hit) ? Hit.Point : FarEnd);
-		return Assist.TryAssist(Scene, Eye, Direction, Muzzle, Plan);
+		return Assist.TryAssist(Scene, Eye, Direction, Muzzle, Plan, bLampLit);
 	}
 }
 
@@ -72,6 +72,42 @@ bool FLFAimAssistDeckTest::RunTest(const FString& Parameters)
 				&& Replay.Man == Plan.Man && Replay.Touched == Plan.Touched && Replay.Points.Last().Equals(Plan.Points.Last(), 0.01));
 			TestTrue(TEXT("a slight tremor retains the contact"), AimAt(Assist, Plan, BellScene, BellEye, BellMuzzle, Bell + FVector(0.0, 3.0, 0.0))
 				&& Plan.End == ELFShotEnd::Disarmed && Plan.Points[1].Equals(Contact, 0.01));
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLFAimAssistOverlapTest, "LowFerry.Rules.Assist.TwoDrawsAtTheBell", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FLFAimAssistOverlapTest::RunTest(const FString& Parameters)
+{
+	using namespace LFAimAssistTestPrivate;
+	constexpr int32 Last = LFTuning::CoversPerLane - 1;
+	const auto Scene = AtCover(ELFMan::Pike, Last, LFIndex(ELFMan::Teague));
+	const auto Single = AtCover(ELFMan::Teague, Last);
+	const FVector Bell = LFDeck::PropCentre(ELFProp::Bell);
+	const FVector Start = LFDeck::PlayerStartFeet();
+	const FVector Muzzle = Start + FVector(-30, 1, 160);
+	for (bool bShoulder : {false, true})
+	{
+		const FVector Eye = Start + (bShoulder ? FVector(280,-106,145) : FVector(-10,0,160));
+		FLFAimAssist Assist;
+		FLFShotPlan Plan;
+		TestTrue(TEXT("when both draw, centre aim gives the glass and a disarm"),
+			AimAt(Assist, Plan, Scene, Eye, Muzzle, Bell) && Plan.End == ELFShotEnd::Disarmed
+			&& Plan.bThroughLamp && Plan.Man == LFIndex(ELFMan::Pike) && Plan.Bounces == 1);
+		Assist.Reset();
+		TestTrue(TEXT("no bonus for glass that has already broken"),
+			AimAt(Assist, Plan, Scene, Eye, Muzzle, Bell, false) && Plan.End == ELFShotEnd::Disarmed
+			&& !Plan.bThroughLamp && Plan.Man == LFIndex(ELFMan::Teague));
+		Assist.Reset();
+		if (TestTrue(TEXT("find the single-hand contact"),
+			AimAt(Assist, Plan, Single, Eye, Muzzle, Bell) && Plan.End == ELFShotEnd::Disarmed && Plan.Points.Num() > 1))
+		{
+			const FVector Exact = Plan.Points[1];
+			Assist.Reset();
+			TestTrue(TEXT("deliberate aim at the other contact still takes the nearer gun"),
+				AimAt(Assist, Plan, Scene, Eye, Muzzle, Exact) && Plan.Man == LFIndex(ELFMan::Teague)
+				&& Plan.End == ELFShotEnd::Disarmed && !Plan.bThroughLamp);
 		}
 	}
 	return true;

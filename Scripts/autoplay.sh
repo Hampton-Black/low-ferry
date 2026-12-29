@@ -1,11 +1,12 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike
+#   pike follows Hester and Odell, the portrait, the cap and the second washer. Use -Seed=2.
 #   well checks the well, Tobiah and Jubal, the fight and the fourth drum. Use -Seed=2.
 #   wire checks the office, Wick at the counter and on deck, the closet and the call. Use -Seed=2.
 #   family checks the print, ledger, room and people across the three outcomes. Use -Seed=2.
-#   bell waits behind cover for Pike's drawing hand, then tries the bank through the lamp.
+#   bell waits behind cover for Pike's drawing hand, then tries the bank through the lamp. Add -LFEyes for first person.
 #   ferry checks the walk-up, cover, lamp, winch and both gates. Use -LFBlockout for comparison.
 #   Set LF_AUDIO=1 to save the game mix as mix.wav offline, without using speakers.
 #   keys, traversal and deck exercise the real input bindings.

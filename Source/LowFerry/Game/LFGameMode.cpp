@@ -231,6 +231,25 @@ void ALFGameMode::Tick(float DeltaSeconds)
 	ALFPlayerController* Controller = GetLFController();
 	ALFPlayerCharacter* Player = GetLFPlayer();
 
+	if (ByPhotograph >= 0.f && Controller && Player)
+	{
+		if (Controller->IsScreenTaken() || FVector::DistSquared2D(PhotographFeet, Player->GetFeetLocation()) > FMath::Square(LFTuning::PikeLingerReach))
+		{
+			ByPhotograph = -1.f;
+		}
+		else if ((ByPhotograph += RealSeconds) >= LFTuning::PikeAsideDelay)
+		{
+			ByPhotograph = -1.f;
+			const FString Aside = LFStory::PikeAside(Record);
+			if (!Aside.IsEmpty())
+			{
+				Record.bHeardPikeAside = true;
+				Controller->Announce(Aside, LFTuning::PikeAsideDuration);
+				if (ULFSessionSubsystem* Session = GetSession()) Session->LogEvent(TEXT("pike_aside"));
+			}
+		}
+	}
+
 	// The night's first line, once there is a screen to put it on.
 	if (!bSaidArrival && Controller && Controller->HasActorBegunPlay())
 	{
@@ -553,6 +572,21 @@ void ALFGameMode::Interact(const FLFInteractPoint& Point)
 		}
 		else if (Controller)
 		{
+			if (What == ELFReadable::PikePhotograph && Town && Town->GetPikeHouse().IsBuilt())
+			{
+				Controller->ShowSpeech(LFStory::Read(What, Record), [WeakThis]()
+				{
+					ALFGameMode* Mode = WeakThis.Get();
+					if (!Mode || LFStory::PikeAside(Mode->Record).IsEmpty()) return;
+					if (const ALFPlayerCharacter* Guest = Mode->GetLFPlayer())
+					{
+						Mode->PhotographFeet = Guest->GetFeetLocation();
+						Mode->ByPhotograph = 0.f;
+					}
+				}, &Point);
+				Controller->Hud().Photograph = Town->GetPikeHouse().Photograph();
+				return;
+			}
 			Controller->ShowSpeech(LFStory::Read(What, Record), nullptr, &Point);
 			if (What == ELFReadable::FamilyPhotograph && Town)
 			{

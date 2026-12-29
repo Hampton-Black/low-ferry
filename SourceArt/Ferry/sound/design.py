@@ -428,3 +428,40 @@ tap(y, foley("Plank_medium", 0, 0.71, 77, 2514), 0.01, 0.37)
 for at in (2.22, 2.39, 2.49):
     tap(y, bubble(u(797, 1471), 0.009), at, u(0.059, 0.14))
 store("WellPour", space(y, 0.28, 0.095, 0.018), 0.74)
+
+# The open sash. Glass moves on its brass seat. A rustle at the brim, then
+# a cap landing on folded cloth or a chair taking someone's weight.
+y = np.zeros(length(0.63))
+tap(y, get("handleSmallLeather", 0.71, 470, 5100), 0, 0.17)
+tap(y, get("metalClick", 0.82, 370, 9100), 0.036, 0.081)
+tap(y, foley("Glass_medium", 0, 1.79, 780, 9400), 0.081, 0.064)
+store("PikeWick", space(y, 0.19, 0.12, 0.012), 0.45)
+
+
+def brush(tail, level):
+    # A short, uneven draw across wool, softened at both ends.
+    t = time(tail)
+    envelope = np.sin(np.pi * t / tail) ** 1.5
+    return level * envelope * (blow(t, 245, 3300, 0.032) + 0.075 * noise(tail, 2750, 9600))
+
+
+y = np.zeros(length(0.54))
+tap(y, brush(0.29, 0.17), 0, 1)
+tap(y, get("handleSmallLeather", 0.94, 340, 6900), 0.035, 0.27)
+store("PikeBrim", space(y, 0.14, 0.10, 0.018), 0.51)
+
+y = np.zeros(length(0.87))
+tap(y, brush(0.35, 0.12), 0, 1)
+tap(y, get("cloth2", 1.29, 380, 7100), 0.108, 0.21)
+tap(y, foley("Soft_heavy", 1, 1.71, 97, 1750), 0.166, 0.35)
+tap(y, foley("Wood_heavy", 0, 1.33, 106, 1280), 0.169, 0.09)
+tap(y, brush(0.29, 0.067), 0.287, 1)
+store("PikeCap", space(y, 0.19, 0.109, 0.014), 0.56)
+
+y = np.zeros(length(1.16))
+tap(y, brush(0.39, 0.085), 0, 1)
+tap(y, foley("Soft_heavy", 0, 1.17, 69, 1800), 0.195, 0.36)
+tap(y, get("creak3", 0.32, 86, 970), 0.172, 0.073)
+tap(y, foley("Wood_heavy", 1, 0.89, 94, 2000), 0.211, 0.37)
+tap(y, foley("Plank_medium", 0, 0.79, 84, 1470), 0.337, 0.136)
+store("PikeSeat", space(y, 0.22, 0.148, 0.011), 0.60)

@@ -10,7 +10,7 @@ public:
 
 	/** Replace free aim only with a verified reflection from the current muzzle. */
 	bool TryAssist(const FLFShotScene& Scene, const FVector& Origin, const FVector& Direction,
-		const FVector& Muzzle, FLFShotPlan& InOutPlan);
+		const FVector& Muzzle, FLFShotPlan& InOutPlan, bool bLampLit);
 
 private:
 	/** The last contact is only a suggestion. It must still be visible and solve to the same outcome. */

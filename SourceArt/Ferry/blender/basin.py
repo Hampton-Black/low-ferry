@@ -234,6 +234,12 @@ for x, y, a, b in [
     (-2050, -725, 600, 550),
     (-3600, -725, 700, 550),
 ]:
+    if x == -600:
+        # The separate Pike room now owns the roof, siding and open sash. Skip
+        # the old 39 boxes and 16 board tints without re-rolling the rest of town.
+        for _ in range(39 * 6 + 16):
+            R.random()
+        continue
     box(W, (x, y, 322), (a + 74, b + 92, 13), Dark, 0.73)
     for s in [-1, 1]:
         x1 = x + (a / 2 - 5) * s
@@ -265,14 +271,13 @@ for x, y, a, b in [
     box(M, (x - 136, y + 56, 366), (40, 38, 95), 0.67, 0.8)
     box(M, (x - 136, y + 56, 421), (53, 44, 15), 0.84, 0.8)
     # Only the elevations in the player's sightline off the stern. Leave every door
-    # and window in the original room layout open, including Hester's sill.
+    # and window in the remaining rooms open.
     seq = R.getstate()
     side = -1 if y > 0 else 1
     front = y + side * (b / 2 + 2.37)
     door, window, half, bottom, top = {
         1275: (1275, 1090, 60, 95, 205),
         800: (800, 600, 60, 95, 205),
-        -600: (-520, -800, 60, 95, 205),
         -650: (-600, -880, 60, 95, 205),
         -2050: (-2050, -2230, 60, 95, 205),
         -3600: (-3400, -3720, 90, 85, 215),
@@ -280,7 +285,6 @@ for x, y, a, b in [
     tint = {
         1275: (0.32, 0.46, 0.453),
         800: (0.77, 0.646, 0.45),
-        -600: (0.48, 0.464, 0.43),
         -650: (0.55, 0.327, 0.23),
         -2050: Oak,
         -3600: (0.656, 0.674, 0.59),

@@ -13,10 +13,18 @@
 #include "Rules/LFTuning.h"
 #include "World/LFTelegraphSet.h"
 #include "World/LFWellSet.h"
+#include "World/LFPikeHouse.h"
 
 namespace LFFamilyPosePrivate
 {
 	const FTransform MeshToFeet(FRotator(0, -90, 0));
+
+	FQuat PalmFrame(int32 Side, const FVector& Along, double Roll)
+	{
+		const double Sign = Side ? 1. : -1.;
+		return FQuat(Along.GetSafeNormal(), FMath::DegreesToRadians(Roll))
+			* FRotationMatrix::MakeFromXY(Along * -Sign, FVector::DownVector * Sign).ToQuat();
+	}
 
 	void Attach(UPrimitiveComponent* Part, USceneComponent* Parent)
 	{
@@ -54,6 +62,8 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 	case ELFFamilyRole::Ines: Name = TEXT("Ines"); break;
 	case ELFFamilyRole::Wick: Name = TEXT("Wick"); break;
 	case ELFFamilyRole::Tobiah: Name = TEXT("Tobiah"); break;
+	case ELFFamilyRole::Hester: Name = TEXT("Hester"); break;
+	case ELFFamilyRole::Odell: Name = TEXT("Odell"); break;
 	case ELFFamilyRole::Jubal: Name = TEXT("Jubal"); break;
 	default: return false;
 	}
@@ -89,15 +99,24 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 		Parent.Add(Rig.GetParentIndex(I));
 		if (Parent[I] == Arms[1].End || Fingers.Contains(Parent[I])) Fingers.Add(I);
 	}
-	if (!bFighter && (Role == ELFFamilyRole::Jubal || Role == ELFFamilyRole::Tobiah))
+	auto CacheFingers = [&](const TCHAR* Hand)
 	{
-		const TCHAR* Hand = Role == ELFFamilyRole::Jubal ? TEXT("l") : TEXT("r");
 		for (const TCHAR* Digit : {TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky")})
 		{
 			for (int32 J = 1; J <= 3; ++J)
 			{
 				HandleFingers.Add(Index(*FString::Printf(TEXT("%s_0%d_%s"), Digit, J, Hand)));
 			}
+		}
+	};
+	if (!bFighter)
+	{
+		if (Role == ELFFamilyRole::Jubal || Role == ELFFamilyRole::Tobiah)
+			CacheFingers(Role == ELFFamilyRole::Jubal ? TEXT("l") : TEXT("r"));
+		if (Role == ELFFamilyRole::Odell || Role == ELFFamilyRole::Hester)
+		{
+			CacheFingers(TEXT("l"));
+			CacheFingers(TEXT("r"));
 		}
 	}
 	Scale = Height / 187.0;
@@ -111,6 +130,23 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 	Body->RegisterComponent();
 	// The town or fight director writes the new pose before the mesh consumes it.
 	Body->AddTickPrerequisiteActor(Root->GetOwner());
+	if (Role == ELFFamilyRole::Odell)
+	{
+		if (UStaticMesh* Cloth = FLFPikeHouse::CapMesh())
+		{
+			Cap = NewObject<UStaticMeshComponent>(Root->GetOwner());
+			Attach(Cap, Root);
+			Cap->SetStaticMesh(Cloth);
+			Cap->RegisterComponent();
+			// Fit to the hairline in the common import frame, then follow the skull
+			// from this frame's pose, not a socket from the preceding frame.
+			Local = Rest;
+			Rebuild();
+			CapOnHead = FTransform(FRotator(5,0,0),FVector(1.42,-.18,177.2)).GetRelativeTransform(Pose[Head]);
+			Cap->SetRelativeScale3D(Scale * FVector(1.14,1.12,1.04));
+			PlaceCap(WornCap());
+		}
+	}
 	if (bFighter)
 	{
 		Revolver = Metal(Root, TEXT("Revolver"), FVector::ZeroVector);
@@ -132,7 +168,7 @@ FVector FLFFamilyPose::Bone(FName Name) const
 
 FVector FLFFamilyPose::ShotOrigin(const FVector& Fallback) const
 {
-	return Revolver && IsPresent() && !Revolver->bHiddenInGame
+	return Revolver && IsPresent() && !GunFall.IsSet() && !Revolver->bHiddenInGame
 		? Revolver->GetComponentTransform().TransformPosition(LFRevolver::Bore) : Fallback;
 }
 
@@ -195,17 +231,33 @@ FVector FLFFamilyPose::Arm(int32 Side, const FVector& To, const FVector& Pole, c
 	return Wrist;
 }
 
-void FLFFamilyPose::PlantHand(int32 Side, const FVector& Wrist, const FVector& Along, double ElbowOut)
+void FLFFamilyPose::PlantHand(int32 Side, const FVector& Wrist, const FVector& Along, double ElbowOut, double Roll)
 {
-	const double Sign = Side ? 1. : -1.;
-	const FQuat Palm = FRotationMatrix::MakeFromXY(Along * -Sign, FVector::DownVector * Sign).ToQuat();
-	Arm(Side, Wrist / Scale, FVector(-.84, Sign * ElbowOut, -1.34), Palm);
+	PlantPalm(Side, Wrist, LFFamilyPosePrivate::PalmFrame(Side, Along, Roll), ElbowOut);
+}
+
+void FLFFamilyPose::PlantPalm(int32 Side, const FVector& Wrist, const FQuat& Palm, double ElbowOut)
+{
+	Arm(Side, Wrist / Scale, FVector(-.84, Side ? ElbowOut : -ElbowOut, -1.34), Palm);
 	// Relax the whole open hand, including the thumb. The idle clip curls the last two fingers.
 	for (int32 I = Arms[Side].End + 1; I < Local.Num(); ++I)
 	{
 		int32 Ancestor = Parent[I];
 		while (Ancestor > Arms[Side].End) Ancestor = Parent[Ancestor];
 		if (Ancestor == Arms[Side].End) Local[I] = Rest[I];
+	}
+}
+
+void FLFFamilyPose::CurlFingers(int32 First, double Amount)
+{
+	// The thumb stays on the other side of the grip.
+	for (int32 I = 0; I < 12; ++I)
+	{
+		const int32 Joint = HandleFingers[First + I];
+		if (Joint == INDEX_NONE) continue;
+		const double Arc = I % 3 == 0 ? 14. : I % 3 == 1 ? 28. : 13.;
+		const FQuat Curl(FVector::UpVector, FMath::DegreesToRadians(-Arc * Amount));
+		Local[Joint].SetRotation(Local[Joint].GetRotation() * Curl);
 	}
 }
 
@@ -439,18 +491,63 @@ void FLFFamilyPose::AtWell(float Seconds, const FVector& Player, const FLFNightR
 	}
 	if (Draw)
 	{
-		// Close all four fingers over the wood. Leave the thumb on the near side.
-		for (int32 I = 0; I < HandleFingers.Num(); ++I)
-		{
-			const int32 Joint = HandleFingers[I];
-			if (Joint == INDEX_NONE) continue;
-			const double Arc = I % 3 == 0 ? 14. : I % 3 == 1 ? 28. : 13.;
-			const FQuat Curl(FVector::UpVector, FMath::DegreesToRadians(-Arc * (bOldMan ? .63 : 1.)));
-			Local[Joint].SetRotation(Local[Joint].GetRotation() * Curl);
-		}
+		CurlFingers(0, bOldMan ? .63 : 1.);
 	}
 	LookAt(Yaw, Pitch + Lean * FMath::Sin(Time * 3.3) * 1.8, Seconds);
 	Finish();
+}
+
+void FLFFamilyPose::Disarm(float Travel)
+{
+	if (!Revolver || !IsPresent() || GunFall.IsSet()) return;
+	// Reuse the weapon the player saw in his grip. It belongs to the deck after he leaves.
+	FFall& Fall = GunFall.Emplace();
+	Fall.Start = Revolver->GetComponentTransform();
+	Fall.Feet = Body->GetAttachParent()->GetComponentLocation();
+	Fall.Age = -Travel;
+	Revolver->AttachToComponent(Revolver->GetOwner()->GetRootComponent(), FAttachmentTransformRules::KeepWorldTransform);
+	const FVector Away = (Fall.Start.GetLocation() - Fall.Feet).GetSafeNormal2D();
+	FVector At = Fall.Start.GetLocation() + Away * 31;
+	const FBox2D Deck = LFDeck::FloorBounds();
+	At.X = FMath::Clamp(At.X, Deck.Min.X + 42, Deck.Max.X - 42);
+	// A gun on the outer lane glances back off the rail, clear of the hanging nets.
+	At.Y = FMath::Clamp(At.Y, Deck.Min.Y + 105, Deck.Max.Y - 105);
+	At.Z = LFDeck::FloorZ + 2.3 * Scale;
+	Fall.Rest = FTransform(FRotator(0, Away.Rotation().Yaw + 51, 90), At);
+}
+
+bool FLFFamilyPose::FollowDisarm(float Seconds, const FLFManSim& Man, FVector& VisualFeet)
+{
+	if (!GunFall.IsSet()) return false;
+	if (Man.bArmed)
+	{
+		// A new attempt restores the same component to the actor, including the cylinder.
+		Revolver->AttachToComponent(Body->GetAttachParent(), FAttachmentTransformRules::KeepRelativeTransform);
+		GunFall.Reset();
+		bFirst = true;
+		return false;
+	}
+	FFall& Fall = GunFall.GetValue();
+	const float Since = Fall.Age;
+	Fall.Age += Seconds;
+	if (Since < 0) return true; // The committed line is still in flight.
+	if (Since < LFTuning::FerryRiseSeconds)
+	{
+		const float StepOut = FMath::SmoothStep(0.f, LFTuning::FerryRiseSeconds, Since);
+		VisualFeet = FMath::Lerp(Fall.Feet, Man.Feet, StepOut);
+	}
+	if (!Fall.bLanded)
+	{
+		const double T = FMath::Clamp(Since / LFTuning::FerryDropSeconds, 0.f, 1.f);
+		const double Bounce = FMath::Clamp((Since - LFTuning::FerryDropSeconds)/LFTuning::FerrySkipSeconds, 0.f, 1.f);
+		const FVector Start = Fall.Start.GetLocation(), Resting = Fall.Rest.GetLocation();
+		FVector At = FMath::Lerp(Start, Resting, T);
+		At.Z = FMath::Lerp(Start.Z, Resting.Z, T*T) + 11. * Bounce * (1. - Bounce);
+		const FQuat TurnToSide = FQuat::Slerp(Fall.Start.GetRotation(), Fall.Rest.GetRotation(), T);
+		Revolver->SetWorldLocationAndRotation(At, TurnToSide);
+		Fall.bLanded = Bounce >= 1.;
+	}
+	return false;
 }
 
 void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& Player, bool bDrawing)
@@ -502,7 +599,12 @@ void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& P
 		const FTransform Lie(Roll, To - Roll.RotateVector(Hip));
 		Local[0] = MeshToFeet * Lie * MeshToFeet.Inverse();
 	}
-	if (Revolver)
+	if (Cap)
+	{
+		Rebuild();
+		PlaceCap(WornCap());
+	}
+	if (Revolver && !GunFall.IsSet())
 	{
 		const bool bGun = Man.bArmed && !bDown && !bLeaving;
 		Revolver->SetHiddenInGame(!bGun, true);
@@ -538,6 +640,133 @@ void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& P
 			Revolver->SetRelativeLocationAndRotation(Gun.GetLocation() * Scale, Gun.GetRotation());
 			Revolver->SetRelativeScale3D(FVector(Scale));
 		}
+	}
+	Finish();
+}
+
+FTransform FLFFamilyPose::WornCap() const
+{
+	FTransform At = CapOnHead * Pose[Head];
+	At.ScaleTranslation(Scale);
+	return At;
+}
+
+void FLFFamilyPose::PlaceCap(const FTransform& At)
+{
+	if (Cap) Cap->SetRelativeLocationAndRotation(At.GetLocation(), At.GetRotation());
+}
+
+void FLFFamilyPose::SitByWindow(float Weight)
+{
+	// Shift the pelvis back over the seat. Solve the knees from both hip-to-ankle
+	// lengths so the boots stay on the runner instead of swinging through the floor.
+	const double W = Weight;
+	const double Forward = FMath::Lerp(22., -15., W);
+	const double Height = FMath::Lerp(Pose[1].GetLocation().Z * Scale, 55.5, W);
+	Local[1].SetTranslation(FVector(0, Forward / Scale, Height / Scale));
+	Rebuild();
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const double S = Side ? 1 : -1;
+		const FLimb& L = Legs[Side];
+		const FQuat Sole = Pose[L.End].GetRotation();
+		const FVector Hip = Pose[L.A].GetLocation();
+		const FVector Foot = Pose[L.End].GetLocation();
+		const FVector To = FMath::Lerp(Foot, FVector(24 + 4*S, S*17, 10.1) / Scale, W) - Hip;
+		const double Thigh = Local[L.B].GetTranslation().Length();
+		const double Shin = Local[L.End].GetTranslation().Length();
+		const double Dist = FMath::Clamp(To.Length(), 1., Thigh + Shin - .04);
+		const double Along = (Thigh*Thigh + Dist*Dist - Shin*Shin) / (2*Dist);
+		const FVector Axis = To.GetSafeNormal();
+		const FVector Out = FVector::VectorPlaneProject(FVector(1,S*.24,0), Axis).GetSafeNormal();
+		const FVector Bent = Axis*Along + Out*FMath::Sqrt(FMath::Max(0.,Thigh*Thigh-Along*Along));
+		auto Point = [&](int32 Joint, int32 Child, const FVector& Direction)
+		{
+			const FVector Old = Pose[Child].GetLocation() - Pose[Joint].GetLocation();
+			const FQuat Swing = FQuat::FindBetweenNormals(Old.GetSafeNormal(), Direction.GetSafeNormal());
+			Local[Joint].SetRotation(Pose[Parent[Joint]].GetRotation().Inverse() * Swing * Pose[Joint].GetRotation());
+			Rebuild();
+		};
+		Point(L.A,L.B,Bent);
+		Point(L.B,L.End,Axis*Dist-Bent);
+		Local[L.End].SetRotation(Pose[L.B].GetRotation().Inverse() * Sole);
+	}
+	Turn(Back, FRotator(-11 * W - 16 * FMath::Sin(W * UE_DOUBLE_PI), 0, 0));
+}
+
+void FLFFamilyPose::AtWindow(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFPikeMotion& M)
+{
+	const FTransform& Feet = Body->GetAttachParent()->GetComponentTransform();
+	const FVector Guest = Feet.InverseTransformPosition(Player);
+	bool bNear;
+	if (!BeginCounter(Seconds, Guest, bSpeaking, bNear)) return;
+	const bool bReturned = Night.IsReturned(ELFMan::Pike);
+	const double Beat = FMath::Sin(Time * 1.29);
+	const double Listen = Lean;
+	if (Role == ELFFamilyRole::Hester)
+	{
+		// A planted skirt with one continuous fall. All the work is above her belt.
+		Local[1] = Rest[1];
+		for (const FLimb& Leg : Legs)
+		{
+			Local[Leg.A] = Rest[Leg.A];
+			Local[Leg.B] = Rest[Leg.B];
+			Local[Leg.End] = Rest[Leg.End];
+		}
+		Rebuild();
+		const double Reach = M.Reach;
+		const double Pass = Reach * (1. - M.Settle);
+		const double Mend = M.Mend * (1.-M.Tend) * (1.-Listen) * (1.-Reach);
+		const double Wick = M.Tend * (1.-Reach);
+		const double Yaw = 21 * Wick - 24 * Pass;
+		Turn(Back, FRotator(-9 - Wick*6 - 2*Mend + 4*Listen, Yaw, -3*Wick+5*Pass));
+		const FVector Sew(26 + 3*Mend, 7, 103 + Mend * 7);
+		const FVector Lamp = Feet.InverseTransformPosition(FLFPikeHouse::Lamp);
+		const FVector Wheel = Lamp + FVector(-12, -11+M.Straighten, 22);
+		const FVector Cloth = Feet.InverseTransformPosition(M.InHands().GetLocation());
+		// She takes the crown from below. Slide around the back of the band as she turns it over.
+		const double Round = FMath::Sin(UE_DOUBLE_PI * M.Settle);
+		const FVector Take = Cloth + FVector(-7 - 11*Round, 16-30*M.Settle, -4+9*M.Settle);
+		const FVector Hold = FMath::Lerp(FVector(30,-13,102), Take, Reach);
+		const FVector Needle = FMath::Lerp(FMath::Lerp(Sew, Wheel, Wick), Cloth+FVector(-6,15,5), double(M.Settle));
+		PlantHand(1, Needle, FVector(1, .38*Wick-.31, -.16-.19*Mend),1.22, 22*Wick-43*M.Settle);
+		PlantHand(0, Hold, FVector(1.-.45*Pass,-.08-1.12*Pass+.43*M.Settle,-.1+.31*Pass),1.03, 121*Pass + 46*M.Settle);
+		CurlFingers(0, .15+.38*Reach);
+		CurlFingers(12, .44+.29*Mend+.24*Wick);
+		const double Watch = FMath::Lerp(8 + Wick * 33 - Pass * 46, 2., Listen);
+		const double Pitch = FMath::Lerp(-26. + Pass*28. + 3.2*Beat, 15. + Beat, Listen);
+		LookAt(Watch - Yaw, Pitch, Seconds);
+	}
+	else
+	{
+		SitByWindow(M.Sit);
+		const double Alert = bReturned ? 1. : 0.;
+		Turn(Chest, FRotator(1+4*M.Touch, 6*M.Touch, 1.8*Beat));
+		const double Road = bReturned ? 21 + 18 * Beat : -11 + 8 * Beat;
+		LookAt(FMath::Lerp(Road,9., Listen), FMath::Lerp(4.-5*M.Touch+12*M.Sit,5.+13*Alert, Listen), Seconds);
+		FTransform Held = WornCap();
+		const FTransform Offer = M.InHands().GetRelativeTransform(Feet);
+		// A hand first finds the peak. Only the spared man actually lifts the cap.
+		// Tip the peak down as the crown clears his hair so the elbow never locks.
+		Held.AddToTranslation(FVector(8,3,14.5) * M.Lift);
+		Held.SetRotation(Held.GetRotation() * FRotator(-13*M.Lift, 0., 14*M.Lift).Quaternion());
+		Held.BlendWith(Offer, M.Pass);
+		// Swing clear of his forehead before he turns his wrist towards Hester.
+		Held.AddToTranslation(FVector(11,0,5) * FMath::Sin(UE_DOUBLE_PI * M.Pass));
+		PlaceCap(Held);
+		// The thumb stays below the peak and the first two fingers rest above it.
+		// Rotate the whole grip with the cap, including the roll around his forearm.
+		using LFFamilyPosePrivate::PalmFrame;
+		const FVector Pinch = Held.TransformPosition(FVector(15.8,17.5,-1.9));
+		const FQuat Grasp = Held.GetRotation() * PalmFrame(1, FVector(-.35,-1,.50), 41);
+		const FVector Waiting = FMath::Lerp(FVector(26,26,94), FVector(10,21,66), double(M.Sit));
+		const FVector Wrist = FMath::Lerp(Waiting, Pinch, double(M.Touch)) + FVector(12,3,0) * FMath::Sin(UE_DOUBLE_PI*M.Touch);
+		const FVector Fall = FMath::Lerp(FVector(.22,-.07,-1), FVector(1,-.09,-.12), double(M.Sit));
+		const FQuat Resting = PalmFrame(1, Fall, -12 * (1. - M.Sit));
+		PlantPalm(1, Wrist, FQuat::Slerp(Resting, Grasp, double(M.Touch)), 1.14);
+		PlantHand(0, FMath::Lerp(FVector(26,-25,96),FVector(8,-18,66),double(M.Sit)), Fall, .64, 61*(1.-M.Sit));
+		CurlFingers(0, .46 - .19*M.Sit);
+		CurlFingers(12, .36 + .13*M.Touch - .12*M.Sit);
 	}
 	Finish();
 }

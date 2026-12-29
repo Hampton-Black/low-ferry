@@ -17,6 +17,8 @@ art = D / "art"
 manifest = "office.json" if os.environ.get("LF_OFFICE") == "1" else "parts.json"
 if os.environ.get("LF_WELL") == "1":
     manifest = "well.json"
+if os.environ.get("LF_PIKE") == "1":
+    manifest = "pike.json"
 meta = json.loads((art / manifest).read_text())
 tools = u.AssetToolsHelpers.get_asset_tools()
 lib = u.EditorAssetLibrary
@@ -122,6 +124,12 @@ def material(k, spec):
         prefix = "T_" + spec["tex"]
         surf = sample(prefix if spec["unlit"] else prefix + "_D", -1060, -130)
         color = mul(color, surf, -645, -225)
+    if k == "Chimney":
+        m.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+        edge = expr("Fresnel", -885, -97)
+        edge.set_editor_property("exponent", 2.7)
+        edge.set_editor_property("base_reflect_fraction", 0.13)
+        prop(mul(edge, 0.62, -490, -90), "OPACITY")
     if k in ("Trickle", "Water"):
         # The flume is clear against the dark wood. Leave the water in each pail
         # opaque for screen reflections, with a slower travelling shimmer on top.

@@ -815,7 +815,10 @@ const FLFInteractPoint* ALFPlayerController::GetFocus() const
 			const double Facing = FVector::DotProduct(Forward, FlatTo);
 			if (Facing < Local::FocusMinDot) continue;
 			// A nearer bystander should not take the prompt from the person we face.
-			Cost += LFTuning::FocusSideCost * (1. - FMath::SmoothStep(LFTuning::FocusSideDot, 1., Facing));
+			// The lamp is on the near side of Hester's workbench. Look at it directly to inspect it.
+			const bool bLamp = Point.Kind == ELFInteractKind::Readable && Point.Id == int32(ELFReadable::PikeLamp) && Town->GetPikeHouse().IsBuilt();
+			const double SideDot = bLamp ? LFTuning::PikeLampFocusDot : LFTuning::FocusSideDot;
+			Cost += LFTuning::FocusSideCost * (1. - FMath::SmoothStep(SideDot, 1., Facing));
 			if (Cost > BestCost) continue;
 		}
 

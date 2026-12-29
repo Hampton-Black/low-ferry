@@ -92,7 +92,7 @@ void ULFAutoPlaySubsystem::Shot(const FString& Name)
 	ShotWaitFrames = 0;
 	// Inspection cameras frame the artwork alone. Player views keep the HUD.
 	const bool bArtView = ScriptName == TEXT("haldane") || ScriptName == TEXT("ferry") || ScriptName == TEXT("bell")
-		|| ScriptName == TEXT("traversal") || ScriptName == TEXT("family") || ScriptName == TEXT("wire") || ScriptName == TEXT("well");
+		|| ScriptName == TEXT("traversal") || ScriptName == TEXT("family") || ScriptName == TEXT("wire") || ScriptName == TEXT("well") || ScriptName == TEXT("pike");
 	const bool bShowUI = ScriptName != TEXT("animation") && (!bArtView || !OverviewCamera.IsValid());
 	FScreenshotRequest::RequestScreenshot(PendingShot, bShowUI, /*bAddFilenameSuffix*/ false);
 	UE_LOG(LogLowFerry, Display, TEXT("AUTOPLAY shot %s"), *PendingShot);

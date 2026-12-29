@@ -78,6 +78,9 @@ struct FLFHudModel
 	/** One short description of the actual path, including any warning before its endpoint. */
 	FString ShotReadout;
 	bool bDisarm = false;
+	/** Where the last segment crosses the edge of the viewport, in fractions of its size. */
+	FVector2D HandEdge = FVector2D::ZeroVector;
+	FString HandLabel;
 	bool bLethal = false;
 	bool bWarning = false;
 	bool bAssistedShot = false;
