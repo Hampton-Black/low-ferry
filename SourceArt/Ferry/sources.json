@@ -49,6 +49,21 @@
     "sha256": "469ea3c219147ba83d7a650d7769cc43f25b5e3d8ea8ae4e5e89e7226a32658a",
     "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/hessian_230/hessian_230_rough_1k.jpg"
   },
+  "raw/rock_05_diff_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "5681891240b82184103c7310bd07da93dd438126df69bfe6a19b5d9816b748a8",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_05/rock_05_diff_2k.jpg"
+  },
+  "raw/rock_05_nor_dx_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "5760c8d7aba62de5f4e7e5ec25034659309c17dab8b03ac1565441a92454eb38",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_05/rock_05_nor_dx_2k.jpg"
+  },
+  "raw/rock_05_rough_2k.jpg": {
+    "license": "CC0-1.0",
+    "sha256": "7d41012958b4a3c0fba902e6cf91f1f35f56322de73b26453c7559f5502ba2d1",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_05/rock_05_rough_2k.jpg"
+  },
   "raw/rough_wood_diff_2k.jpg": {
     "license": "CC0-1.0",
     "sha256": "0bd2b3195db9b54d55aa0f842801220ec5e1d389f5fc1e670b378bdaca3f8e7b",

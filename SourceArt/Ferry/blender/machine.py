@@ -1,30 +1,3 @@
-def chain(a, b, count, width, mat=Fe, c=0.83, n=12, w=6, normal=X):
-    a = V(a)
-    b = V(b)
-    axis = (b - a).normalized()
-    step = (b - a).length / count
-    right = axis.cross(normal).normalized()
-    if right.length < 0.1:
-        right = basis(axis)[0]
-    out = right.cross(axis).normalized()
-    for j in range(count):
-        p = a.lerp(b, (j + 0.5) / count)
-        t = 0.18 if j % 2 == 0 else 1.33
-        y = right * cos(t) + out * sin(t)
-        tube(
-            mat,
-            [
-                p + axis * (step * 0.675 * cos(i * 2 * pi / n)) + y * (width * 0.38 * sin(i * 2 * pi / n))
-                for i in range(n)
-            ],
-            width * 0.118,
-            c,
-            w,
-            True,
-            axis.cross(y),
-        )
-
-
 def tackle(x, y, z, stop):
     h = z - 30
     for t in [-1, 1]:

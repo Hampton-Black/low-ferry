@@ -1,7 +1,8 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well
+#   well checks the well, Tobiah and Jubal, the fight and the fourth drum. Use -Seed=2.
 #   wire checks the office, Wick at the counter and on deck, the closet and the call. Use -Seed=2.
 #   family checks the print, ledger, room and people across the three outcomes. Use -Seed=2.
 #   bell waits behind cover for Pike's drawing hand, then tries the bank through the lamp.

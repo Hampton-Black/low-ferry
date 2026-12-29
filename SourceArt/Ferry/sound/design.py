@@ -369,3 +369,62 @@ for down in [True, False]:
     tap(y, foley("Metal_light", 1, 1.22, 740, 9600), 0.005, 0.21)
     y *= np.exp(-t / (0.024 if down else 0.016))
     store("KeyDown" if down else "KeyUp", space(y, 0.12, 0.04, 0.011), 0.61 if down else 0.43)
+
+# Well. Use dry creaks and leather, short contacts and locally synthesized water.
+R = np.random.default_rng(93217)
+u = R.uniform
+t = time(1.83)
+y = np.zeros_like(t)
+tap(y, get("creak2", 0.68, 72, 4200), 0.025, 0.36)
+tap(y, get("handleSmallLeather", 0.72, 90, 5800), 0.04, 0.39)
+tap(y, foley("Metal_light", 0, 0.71, 108, 3800), 0.016, 0.19)
+tap(y, get("creak3", 0.68, 93, 5200), 0.63, 0.37)
+tap(y, get("creak1", 0.79, 133, 3700), 1.09, 0.21)
+for i in range(12):
+    # The ratchet teeth crowd together in the middle of the turn.
+    at = 0.08 + 1.44 * (np.arccos(1 - 2 * i / 12) / np.pi)
+    tap(
+        y,
+        foley("Wood_heavy", 1, u(1.04, 1.22), 76, 1800)[: length(0.094)] * np.exp(-time(0.094) / 0.025),
+        at,
+        u(0.084, 0.14),
+    )
+store("WellCreak", space(y, 0.21, 0.138, 0.017), 0.63)
+
+
+def bubble(hz, tail):
+    t = time(0.076)
+    wet = bend(hz, hz * u(1.14, 1.96), 0.0098, t)
+    return (wet + 0.44 * noise(0.076, 1000, 9000)) * (1 - np.exp(-t / 0.00047)) * np.exp(-t / tail)
+
+
+t = time(0.98)
+y = np.zeros_like(t)
+for at, hz, amp in [
+    (0, 1280, 0.33),
+    (0.011, 563, 0.73),
+    (0.035, 2120, 0.29),
+    (0.283, 1391, 0.16),
+    (0.294, 981, 0.28),
+]:
+    tap(y, bubble(hz, 0.011), at, amp)
+for at, gain in [(0.007, 0.36), (0.281, 0.18)]:
+    tap(y, noise(0.28, 170, 413) * np.exp(-time(0.28) / 0.081), at, gain)
+store("WellDrip", space(y, 0.43, 0.185, 0.027), 0.58)
+
+# First a splash on the timber. A half-second later a narrow fall hits the pail.
+t = time(2.79)
+f = np.interp(
+    t,
+    [0, 0.072, 0.52, 0.665, 1.26, 1.72, 2.04, 2.31, 2.58, 2.79],
+    [0, 0.34, 0.48, 0.89, 0.99, 0.77, 0.48, 0.12, 0, 0],
+)
+y = noise(2.79, 238, 3900) * 0.48 + noise(2.79, 85, 333) * 0.44 + noise(2.79, 6300, 11200) * 0.17
+for i in range(1030):
+    at = u(0.001, 2.44)
+    tap(y, bubble(np.exp(u(np.log(271), np.log(4280))), u(0.0013, 0.011)), at, u(0.029, 0.27))
+y *= f * (0.82 + 0.30 * np.interp(t, np.arange(0, 2.9, 0.028), R.random(len(np.arange(0, 2.9, 0.028)))))
+tap(y, foley("Plank_medium", 0, 0.71, 77, 2514), 0.01, 0.37)
+for at in (2.22, 2.39, 2.49):
+    tap(y, bubble(u(797, 1471), 0.009), at, u(0.059, 0.14))
+store("WellPour", space(y, 0.28, 0.095, 0.018), 0.74)

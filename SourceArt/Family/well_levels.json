@@ -1,0 +1,24 @@
+[
+  {
+    "mesh": "/Game/Family/SK_Tobiah.SK_Tobiah",
+    "skeleton": "/Game/Family/SK_Tobiah_Skeleton.SK_Tobiah_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      45978,
+      21352,
+      9539
+    ]
+  },
+  {
+    "mesh": "/Game/Family/SK_Jubal.SK_Jubal",
+    "skeleton": "/Game/Family/SK_Jubal_Skeleton.SK_Jubal_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      45330,
+      20798,
+      9199
+    ]
+  }
+]

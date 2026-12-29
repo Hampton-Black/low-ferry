@@ -7,6 +7,7 @@
 #include "World/LFFerrySet.h"
 #include "World/LFFerryAudio.h"
 #include "World/LFTelegraphSet.h"
+#include "World/LFWellSet.h"
 #include "LFTown.generated.h"
 
 struct FLFNightRecord;
@@ -94,6 +95,7 @@ public:
 	void PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
 	void PlayDeckContact(ELFProp Prop);
 	const FLFFerrySet& GetFerry() const { return Ferry; }
+	const FLFWellSet& GetWell() const { return Waterworks; }
 	const FLFTelegraphSet& GetOffice() const { return Telegraph; }
 	void FrameInspection(const FLFInteractPoint* Point);
 	const FLFFamilyPose* Performer(ELFFamilyRole Role) const;
@@ -135,6 +137,8 @@ private:
 	FLFFerryAudio FerryAudio;
 	UPROPERTY()
 	FLFTelegraphSet Telegraph;
+	UPROPERTY()
+	FLFWellSet Waterworks;
 
 	/** Drives the ferry outside and turns the washing machines inside. */
 	virtual void Tick(float DeltaSeconds) override;
@@ -274,4 +278,5 @@ private:
 	bool bFightStaging = false;
 	float BarTime = 0.0f;
 	float OfficeTime = 0.0f;
+	float WellTime = 0.0f;
 };

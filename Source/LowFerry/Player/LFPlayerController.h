@@ -83,8 +83,8 @@ public:
 	// --- The E key -------------------------------------------------------------------
 
 	/**
-	 * The nearest enabled interact point within LFTuning::InteractRange that the player is roughly
-	 * facing and can see (nothing solid between his eyes and it), or null. Null while anything has
+	 * The nearest visible interaction in range, with a preference for the direction of the camera.
+	 * Range and line of sight still apply before comparing focus. Null while anything has
 	 * taken over the screen, during the fight, or while fading. The phone is never the answer
 	 * while it is quiet after being put down.
 	 */

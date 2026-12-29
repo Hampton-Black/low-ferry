@@ -10,32 +10,8 @@ walnut = (0.312, 0.17, 0.114)
 oxblood = (0.471, 0.113, 0.068)
 brass = (1.0, 0.78, 0.44)
 buff = (0.88, 0.705, 0.472)
-type_ink = (0.044, 0.043, 0.039)
 silk = "Foolscap"
 script = bpy.data.fonts.load(str(D / "raw/fonts/Kalam-Regular.ttf"))
-
-
-def print_line(body, at, w, h, tint=type_ink, face=font, mat=silk, right=-X, up=Z):
-    # Painted type. Screen right is south when viewed from the street.
-    curve = bpy.data.curves.new("Lettering", "FONT")
-    curve.body = body
-    curve.font = face
-    curve.resolution_u = 2
-    ob = bpy.data.objects.new("Lettering", curve)
-    scene.collection.objects.link(ob)
-    bpy.context.view_layer.update()
-    obj = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    geo = obj.to_mesh()
-    xs = [v.co.x for v in geo.vertices]
-    ys = [v.co.y for v in geo.vertices]
-    cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-    sx, sy = w / (max(xs) - min(xs)), h / (max(ys) - min(ys))
-    vs = [V(at) + (x - cx) * sx * right + (y - cy) * sy * up for x, y in zip(xs, ys)]
-    fs = [tuple(t.vertices)[::-1] for t in geo.loop_triangles if t.area > 1e-11]
-    part.add(vs, fs, mat, tint)
-    obj.to_mesh_clear()
-    bpy.data.objects.remove(ob, do_unlink=True)
-    bpy.data.curves.remove(curve)
 
 
 def frame(at, w, h, strip, deep, colour, mat=W, chamfer=0.36):

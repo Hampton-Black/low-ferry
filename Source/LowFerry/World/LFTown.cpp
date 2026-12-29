@@ -693,6 +693,20 @@ void ALFTown::Tick(float DeltaSeconds)
 				Perform(ManFigures[LFIndex(ELFMan::Marrow)], bWick);
 				OfficeTime = 0;
 			}
+			const int32 Keeper = LFTownPrivate::PersonIndex(ELFTownsperson::Tobiah);
+			if (Due(Keeper, WellTime))
+			{
+				const bool bOldMan = Speaker && *Speaker == LFStory::TownspersonName(ELFTownsperson::Tobiah);
+				const bool bJubal = Speaker && *Speaker == LFStory::ManName(ELFMan::Reese);
+				FLFFamilyPose* Tobiah = TownFigures[Keeper].Performance.Get();
+				FLFFamilyPose* Jubal = ManFigures[LFIndex(ELFMan::Reese)].Performance.Get();
+				const FLFNightRecord& Night = Mode->GetRecord();
+				Waterworks.Tick(WellTime, Player, bJubal, Tobiah != nullptr, Jubal != nullptr, Night);
+				const FLFWellMotion* Draw = Waterworks.IsBuilt() ? &Waterworks.Motion() : nullptr;
+				if (Tobiah) Tobiah->AtWell(WellTime, Player, Night, bOldMan, Draw);
+				if (Jubal) Jubal->AtWell(WellTime, Player, Night, bJubal, Draw);
+				WellTime = 0;
+			}
 		}
 		return;
 	}
@@ -1037,48 +1051,78 @@ void ALFTown::BuildWell()
 {
 	using namespace LFTownPrivate;
 
-	const FVector Well(-2000.0, 560.0, 0.0);
-
-	// The stone ring and the dark of its mouth.
-	AddPart(this, ELFShape::Cylinder, Well + FVector(0.0, 0.0, 35.0), FVector(220.0, 220.0, 70.0), FRotator::ZeroRotator, StoneColor, true);
-	Deco(this, ELFShape::Cylinder, Well + FVector(0.0, 0.0, 70.5), FVector(176.0, 176.0, 2.0), WaterDarkColor);
-
-	// The windlass: two posts, an axle across them, a crank and a rope.
-	for (const double Side : { -1.0, 1.0 })
-	{
-		IgnoreCamera(Solid(this, Well + FVector(Side * 122.0, 0.0, 95.0), FVector(14.0, 14.0, 190.0), WoodBrown));
-	}
-	AddPart(this, ELFShape::Cylinder, Well + FVector(0.0, 0.0, 172.0), FVector(11.0, 11.0, 262.0), FRotator(90.0, 0.0, 0.0), WoodDark, false);
-	Deco(this, ELFShape::Box, Well + FVector(136.0, 0.0, 158.0), FVector(5.0, 5.0, 34.0), IronColor);
-	Deco(this, ELFShape::Box, Well + FVector(0.0, 0.0, 121.0), FVector(3.0, 3.0, 100.0), WoodPale);
-
-	// The chain: across the mouth until the fight is over, then lying where it was dropped.
-	WellChainOn.Add(Deco(this, ELFShape::Box, Well + FVector(0.0, 0.0, 74.0), FVector(250.0, 9.0, 7.0), IronColor, 38.0));
-	WellChainOn.Add(Deco(this, ELFShape::Box, Well + FVector(0.0, 0.0, 75.0), FVector(250.0, 9.0, 7.0), IronColor, -38.0));
-	WellChainOn.Add(Deco(this, ELFShape::Box, Well + FVector(0.0, -112.0, 62.0), FVector(16.0, 8.0, 20.0), IronColor));
-	WellChainOff.Add(Deco(this, ELFShape::Box, Well + FVector(95.0, -150.0, 3.5), FVector(120.0, 9.0, 7.0), IronColor, 15.0));
-	WellChainOff.Add(Deco(this, ELFShape::Box, Well + FVector(160.0, -122.0, 3.5), FVector(70.0, 9.0, 7.0), IronColor, -60.0));
-	WellChainOff.Add(Deco(this, ELFShape::Box, Well + FVector(42.0, -164.0, 6.0), FVector(16.0, 20.0, 8.0), IronColor, 15.0));
-
-	// The buckets, in a row. Wet while somebody still carries water at night.
+	const FVector Well = FLFWellSet::Centre;
+	if (Ferry.IsBuilt()) Waterworks.Build(this);
+	const bool bDressed = Waterworks.IsBuilt();
 	const FVector FirstBucket = Well + FVector(-150.0, -60.0, 0.0);
-	for (int32 Index = 0; Index < 3; ++Index)
-	{
-		const FVector Bucket = FirstBucket + FVector(-44.0 * Index, 4.0 * Index, 0.0);
-		BucketWood.Add(AddPart(this, ELFShape::Cylinder, Bucket + FVector(0.0, 0.0, 17.0), FVector(30.0, 30.0, 34.0), FRotator::ZeroRotator, BucketWetColor, true));
-		BucketInsides.Add(Deco(this, ELFShape::Cylinder, Bucket + FVector(0.0, 0.0, 34.4), FVector(25.0, 25.0, 1.0), WaterDarkColor));
-	}
-	// The drips run off toward the houses.
-	for (int32 Index = 0; Index < 5; ++Index)
-	{
-		const FVector Drip = FirstBucket + FVector(30.0 + 36.0 * Index, -40.0 - 30.0 * Index, 0.4);
-		BucketDrips.Add(AddPart(this, ELFShape::Cylinder, Drip, FVector(12.0, 12.0, 0.8), FRotator::ZeroRotator, FLinearColor(0.30f, 0.26f, 0.21f), false, false));
-	}
-
 	const int32 Tobiah = PersonIndex(ELFTownsperson::Tobiah);
-	PersonFeet[Tobiah] = Well + FVector(240.0, -60.0, 0.0);
-	PersonStand[Tobiah] = Well + FVector(240.0, -210.0, 0.0);
-	PersonBeside[Tobiah] = FVector(130.0, 0.0, 0.0);
+
+	if (bDressed)
+	{
+		// Keep the original stone and bucket stops. Only the two runs of fence occupy new ground.
+		Proxy(AddPart(this, ELFShape::Cylinder, Well + FVector(0,0,35), FVector(220,220,70), FRotator::ZeroRotator, StoneColor, true));
+		for (int32 Side : {-1,1})
+		{
+			IgnoreCamera(Proxy(Solid(this, Well + FVector(122 * Side,0,114), FVector(16,19,228), WoodBrown)));
+		}
+		for (int32 I = 0; I < 3; ++I)
+		{
+			Proxy(AddPart(this, ELFShape::Cylinder, FirstBucket + FVector(-44*I,4*I,17), FVector(30,30,34), FRotator::ZeroRotator, BucketWetColor, true));
+		}
+		for (double X : {-272.5, 227.5})
+		{
+			Proxy(Solid(this, Well + FVector(X,289,56), FVector(345,20,112), WoodBrown));
+		}
+		Proxy(Solid(this, Well + FVector(-285,253,51), FVector(104,29,102), WoodBrown));
+		// Backing under the eave should not put the sign between the player and the camera.
+		Proxy(Solid(this, Well + FVector(0,-94,226), FVector(265,12,32), WoodBrown));
+		Proxy(Solid(this, Well + FVector(0,0,251), FVector(332,227,30), WoodBrown));
+		Proxy(Solid(this, Well + FVector(0,0,142), FVector(271,21,21), WoodBrown));
+		PersonFeet[Tobiah] = FLFWellSet::Keeper;
+		PersonStand[Tobiah] = FLFWellSet::Keeper - FVector(0,150,0);
+		PersonBeside[Tobiah] = FLFWellSet::Carrier - FLFWellSet::Keeper;
+	}
+	else
+	{
+		// The stone ring and the dark of its mouth.
+		AddPart(this, ELFShape::Cylinder, Well + FVector(0.0, 0.0, 35.0), FVector(220.0, 220.0, 70.0), FRotator::ZeroRotator, StoneColor, true);
+		Deco(this, ELFShape::Cylinder, Well + FVector(0.0, 0.0, 70.5), FVector(176.0, 176.0, 2.0), WaterDarkColor);
+
+		// The windlass: two posts, an axle across them, a crank and a rope.
+		for (const double Side : { -1.0, 1.0 })
+		{
+			IgnoreCamera(Solid(this, Well + FVector(Side * 122.0, 0.0, 95.0), FVector(14.0, 14.0, 190.0), WoodBrown));
+		}
+		AddPart(this, ELFShape::Cylinder, Well + FVector(0.0, 0.0, 172.0), FVector(11.0, 11.0, 262.0), FRotator(90.0, 0.0, 0.0), WoodDark, false);
+		Deco(this, ELFShape::Box, Well + FVector(136.0, 0.0, 158.0), FVector(5.0, 5.0, 34.0), IronColor);
+		Deco(this, ELFShape::Box, Well + FVector(0.0, 0.0, 121.0), FVector(3.0, 3.0, 100.0), WoodPale);
+
+		// The chain: across the mouth until the fight is over, then lying where it was dropped.
+		WellChainOn.Add(Deco(this, ELFShape::Box, Well + FVector(0.0, 0.0, 74.0), FVector(250.0, 9.0, 7.0), IronColor, 38.0));
+		WellChainOn.Add(Deco(this, ELFShape::Box, Well + FVector(0.0, 0.0, 75.0), FVector(250.0, 9.0, 7.0), IronColor, -38.0));
+		WellChainOn.Add(Deco(this, ELFShape::Box, Well + FVector(0.0, -112.0, 62.0), FVector(16.0, 8.0, 20.0), IronColor));
+		WellChainOff.Add(Deco(this, ELFShape::Box, Well + FVector(95.0, -150.0, 3.5), FVector(120.0, 9.0, 7.0), IronColor, 15.0));
+		WellChainOff.Add(Deco(this, ELFShape::Box, Well + FVector(160.0, -122.0, 3.5), FVector(70.0, 9.0, 7.0), IronColor, -60.0));
+		WellChainOff.Add(Deco(this, ELFShape::Box, Well + FVector(42.0, -164.0, 6.0), FVector(16.0, 20.0, 8.0), IronColor, 15.0));
+
+		// The buckets, in a row. Wet while somebody still carries water at night.
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			const FVector Bucket = FirstBucket + FVector(-44.0 * Index, 4.0 * Index, 0.0);
+			BucketWood.Add(AddPart(this, ELFShape::Cylinder, Bucket + FVector(0.0, 0.0, 17.0), FVector(30.0, 30.0, 34.0), FRotator::ZeroRotator, BucketWetColor, true));
+			BucketInsides.Add(Deco(this, ELFShape::Cylinder, Bucket + FVector(0.0, 0.0, 34.4), FVector(25.0, 25.0, 1.0), WaterDarkColor));
+		}
+		// The drips run off toward the houses.
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			const FVector Drip = FirstBucket + FVector(30.0 + 36.0 * Index, -40.0 - 30.0 * Index, 0.4);
+			BucketDrips.Add(AddPart(this, ELFShape::Cylinder, Drip, FVector(12.0, 12.0, 0.8), FRotator::ZeroRotator, FLinearColor(0.30f, 0.26f, 0.21f), false, false));
+		}
+
+		PersonFeet[Tobiah] = Well + FVector(240.0, -60.0, 0.0);
+		PersonStand[Tobiah] = Well + FVector(240.0, -210.0, 0.0);
+		PersonBeside[Tobiah] = FVector(130.0, 0.0, 0.0);
+	}
 
 	AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::Well),
 		Well + FVector(0.0, 0.0, 110.0), Well + FVector(0.0, -175.0, 0.0), TEXT("Look at the well"));
@@ -1593,19 +1637,28 @@ void ALFTown::BuildLaundromat()
 	for (int32 Index = 0; Index < LFManCount; ++Index)
 	{
 		const double MachineY = LaundromatY - 225.0 + 150.0 * Index;
-		Solid(this, FVector(North - 40.0, MachineY, 55.0), FVector(80.0, 85.0, 110.0), MachineColor);
+		UStaticMeshComponent* Housing = Solid(this, FVector(North - 40.0, MachineY, 55.0), FVector(80.0, 85.0, 110.0), MachineColor);
 		Deco(this, ELFShape::Box, FVector(MachineFrontX - 0.8, MachineY, 100.0), FVector(1.6, 62.0, 9.0), FLinearColor(0.35f, 0.36f, 0.38f));
 
 		// The drum's axle points out of the front of the machine, into the room.
 		USceneComponent* Axle = AddPivot(this, FVector(MachineFrontX, MachineY, 66.0), FRotator(90.0, 0.0, 0.0));
 		DrumPivots.Add(Axle);
-		AddOnPivot(this, Axle, ELFShape::Cylinder, FVector(0.0, 0.0, 2.0), FVector(54.0, 54.0, 4.0), FLinearColor(0.60f, 0.62f, 0.65f), false);
-		AddOnPivot(this, Axle, ELFShape::Cylinder, FVector(0.0, 0.0, 2.6), FVector(44.0, 44.0, 5.0), FLinearColor(0.05f, 0.06f, 0.08f), false);
-		// A paddle that is always there, so a turning drum can be seen to turn even when empty.
-		AddOnPivot(this, Axle, ELFShape::Box, FVector(11.0, 0.0, 5.6), FVector(18.0, 4.0, 1.2), FLinearColor(0.30f, 0.32f, 0.35f), false);
-		// What is going round behind the glass.
-		UStaticMeshComponent* Belt = Index == LFIndex(ELFMan::Marrow) ? Telegraph.FitBelt(Axle) : nullptr;
-		DrumItems.Add(Belt ? Belt : AddOnPivot(this, Axle, ELFShape::Box, FVector(-6.0, 9.0, 5.8), FVector(17.0, 12.0, 1.6), ColorForMachineItem(Index), false));
+		UStaticMeshComponent* Item = nullptr;
+		if (Index == LFIndex(ELFMan::Reese)) Item = Waterworks.FitDrum(Axle, Housing);
+		if (Item)
+		{
+			// In the recessed machine the paddle turns along the inside wall.
+			AddOnPivot(this, Axle, ELFShape::Box, FVector(20.3, 0, -15.5), FVector(2.5, 4, 30), FLinearColor(.3f,.32f,.35f), false);
+		}
+		else
+		{
+			AddOnPivot(this, Axle, ELFShape::Cylinder, FVector(0.0, 0.0, 2.0), FVector(54.0, 54.0, 4.0), FLinearColor(0.60f, 0.62f, 0.65f), false);
+			AddOnPivot(this, Axle, ELFShape::Cylinder, FVector(0.0, 0.0, 2.6), FVector(44.0, 44.0, 5.0), FLinearColor(0.05f, 0.06f, 0.08f), false);
+			// A paddle that is always there, so a turning drum can be seen to turn even when empty.
+			AddOnPivot(this, Axle, ELFShape::Box, FVector(11.0, 0.0, 5.6), FVector(18.0, 4.0, 1.2), FLinearColor(0.30f, 0.32f, 0.35f), false);
+			if (Index == LFIndex(ELFMan::Marrow)) Item = Telegraph.FitBelt(Axle);
+		}
+		DrumItems.Add(Item ? Item : AddOnPivot(this, Axle, ELFShape::Box, FVector(-6.0, 9.0, 5.8), FVector(17.0, 12.0, 1.6), ColorForMachineItem(Index), false));
 
 		MachineLabels.Add(WorldLabel(this, FString(), FVector(MachineFrontX - 1.2, MachineY, 20.0), 180.0, 9.0f, FColor(45, 50, 55)));
 
@@ -1640,19 +1693,25 @@ void ALFTown::BuildLaundromat()
 
 void ALFTown::FrameInspection(const FLFInteractPoint* Point)
 {
-	if (!Telegraph.IsBuilt()) return;
 	const bool bReading = Point && Point->Kind == ELFInteractKind::Readable;
 	Telegraph.InspectSupplies(bReading && Point->Id == int32(ELFReadable::ClosetDoor));
 	// The narration repeats the label. Keep its large world lettering outside the close shot.
-	const int32 Index = LFIndex(ELFMan::Marrow);
-	if (MachineLabels.IsValidIndex(Index) && MachineLabels[Index])
+	auto Label = [&](ELFMan Man, ELFReadable Machine)
 	{
-		MachineLabels[Index]->SetVisibility(!bReading || Point->Id != int32(ELFReadable::MachineMarrow));
-	}
+		const int32 Index = LFIndex(Man);
+		if (MachineLabels.IsValidIndex(Index) && MachineLabels[Index])
+		{
+			MachineLabels[Index]->SetVisibility(!bReading || Point->Id != int32(Machine));
+		}
+	};
+	if (Telegraph.IsBuilt()) Label(ELFMan::Marrow, ELFReadable::MachineMarrow);
+	if (Waterworks.IsBuilt()) Label(ELFMan::Reese, ELFReadable::MachineReese);
 }
 
 const FLFFamilyPose* ALFTown::Performer(ELFFamilyRole Role) const
 {
+	if (Role == ELFFamilyRole::Tobiah) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Tobiah)].Performance.Get();
+	if (Role == ELFFamilyRole::Jubal) return ManFigures[LFIndex(ELFMan::Reese)].Performance.Get();
 	if (Role == ELFFamilyRole::Wick) return ManFigures[LFIndex(ELFMan::Marrow)].Performance.Get();
 	if (Role == ELFFamilyRole::Ines) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Ines)].Performance.Get();
 	if (Role == ELFFamilyRole::Teague) return ManFigures[LFIndex(ELFMan::Teague)].Performance.Get();
@@ -1742,6 +1801,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	Ferry.Refresh(Record.bLampOut, Record.bWinchTripped);
 	Ferry.DressBar(Record);
 	Telegraph.Refresh(Record);
+	Waterworks.Refresh(Record);
 
 	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
 	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);
@@ -1789,7 +1849,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 
 	// The buckets.
 	const int32 Buckets = Record.IsForgotten(ELFMan::Reese) ? 0 : 1;
-	if (Buckets != BucketsApplied)
+	if (!Waterworks.IsBuilt() && Buckets != BucketsApplied)
 	{
 		BucketsApplied = Buckets;
 		const bool bWet = Buckets == 1;
@@ -1948,6 +2008,10 @@ void ALFTown::SetInLaundromat(bool bInside, const FLFNightRecord& Record)
 FTransform ALFTown::GetArrivalTransform() const
 {
 	// A closer arrival for art checks. The ordinary night and all its records are unchanged.
+	if (FParse::Param(FCommandLine::Get(), TEXT("LFWell")))
+	{
+		return FTransform(FRotator(0, 94, 0), FLFWellSet::Centre + FVector(43,-665,120));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("LFOffice")))
 	{
 		return FTransform(FRotator(0, 90, 0), FVector(-600, 42, 120));

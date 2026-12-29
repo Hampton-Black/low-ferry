@@ -386,8 +386,9 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 	const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
 	ALFTown* Room = Game ? Game->GetTown() : nullptr;
 	const bool bOffice = Room && Room->GetOffice().IsBuilt();
+	const bool bWell = Room && Room->GetWell().IsBuilt();
 	const bool bCloset = bOffice && Point && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::ClosetDoor);
-	if (bOffice) Room->FrameInspection(Point);
+	if (bOffice || bWell) Room->FrameInspection(Point);
 	if (Point && Room && Room->GetFerry().IsBuilt())
 	{
 		const bool bBray = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Bray);
@@ -395,7 +396,30 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 		const bool bTeague = Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Teague);
 		const bool bInes = bOffice && Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Ines);
 		const bool bWick = bOffice && Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Marrow);
-		if (bInes || bWick)
+		const bool bTobiah = bWell && Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Tobiah);
+		const bool bJubal = bWell && Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Reese);
+		if (bTobiah || bJubal)
+		{
+			const FVector Feet(Point->Location.X, Point->Location.Y, 0);
+			SubjectFrom = Feet + (bTobiah ? FVector(44,-164,155) : FVector(60,-187,169));
+			SubjectAt = Feet + (bTobiah ? FVector(-6,-8,131) : FVector(-11,-13,143));
+			SubjectFov = bTobiah ? 49 : 54;
+		}
+		else if (bWell && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::Well))
+		{
+			// Follow the lock to the ground. Keep it above the narration panel on both visits.
+			const bool bLoose = Game->GetRecord().FightOver();
+			SubjectFrom = FLFWellSet::Centre + (bLoose ? FVector(137,-300,141) : FVector(82,-316,169));
+			SubjectAt = FLFWellSet::Centre + (bLoose ? FVector(60,-133,13) : FVector(12,-83,57));
+			SubjectFov = bLoose ? 53 : 62;
+		}
+		else if (bWell && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::WellBuckets))
+		{
+			SubjectFrom = FLFWellSet::Centre + FVector(-132,-192,131);
+			SubjectAt = FLFWellSet::Centre + FVector(-192,-64,14);
+			SubjectFov = 55;
+		}
+		else if (bInes || bWick)
 		{
 			const FVector Feet(Point->Location.X, Point->Location.Y, 0);
 			SubjectFrom = Feet + FVector(bInes ? 27 : -35, -173, bInes ? 153 : 159);
@@ -415,7 +439,8 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 			SubjectFrom = SubjectAt + FVector(0, -161, 4);
 			SubjectFov = 49;
 		}
-		else if (bOffice && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::MachineMarrow))
+		else if (Point->Kind == ELFInteractKind::Readable && ((bOffice && Point->Id == int32(ELFReadable::MachineMarrow))
+			|| (bWell && Point->Id == int32(ELFReadable::MachineReese))))
 		{
 			SubjectAt = Point->Location + FVector(-4, 0, -50);
 			SubjectFrom = SubjectAt + FVector(-103, 8, 8);

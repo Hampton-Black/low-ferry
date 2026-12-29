@@ -52,6 +52,9 @@ namespace LFShapeKit
 
 	UStaticMeshComponent* AddBox(AActor* Owner, const FVector& Center, const FVector& Size, const FLinearColor& Color, FName Tag = NAME_None);
 
+	/** Keep the shoulder camera clear of a protruding prop without blocking walking, focus or shots. */
+	void GuardCamera(AActor* Owner, const FVector& At, const FVector& HalfExtent);
+
 	/** Flat text standing in the world. Rotation yaw 0 faces +X. */
 	UTextRenderComponent* AddText(AActor* Owner, const FString& Text, const FVector& Location, const FRotator& Rotation, float WorldSize, const FColor& Color, USceneComponent* AttachTo = nullptr);
 

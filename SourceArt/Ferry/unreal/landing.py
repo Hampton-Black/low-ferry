@@ -15,6 +15,8 @@ D = project / "SourceArt/Ferry"
 dst = "/Game/Ferry"
 art = D / "art"
 manifest = "office.json" if os.environ.get("LF_OFFICE") == "1" else "parts.json"
+if os.environ.get("LF_WELL") == "1":
+    manifest = "well.json"
 meta = json.loads((art / manifest).read_text())
 tools = u.AssetToolsHelpers.get_asset_tools()
 lib = u.EditorAssetLibrary
@@ -120,6 +122,52 @@ def material(k, spec):
         prefix = "T_" + spec["tex"]
         surf = sample(prefix if spec["unlit"] else prefix + "_D", -1060, -130)
         color = mul(color, surf, -645, -225)
+    if k in ("Trickle", "Water"):
+        # The flume is clear against the dark wood. Leave the water in each pail
+        # opaque for screen reflections, with a slower travelling shimmer on top.
+        falling = k == "Trickle"
+        if falling:
+            m.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+        pos = expr("WorldPosition", -2300, -1120)
+        clock = expr("Time", -2300, -1560)
+
+        def add(a, b, x, y):
+            node = expr("Add", x, y)
+            link(a, node, "A")
+            if isinstance(b, (float, int)):
+                node.set_editor_property("const_b", b)
+            else:
+                link(b, node, "B")
+            return node
+
+        def ripple(direction, speed, y):
+            dot = expr("DotProduct", -1790, y)
+            link(pos, dot, "A")
+            link(const(direction, -2030, y + 70), dot, "B")
+            phase = add(dot, mul(clock, speed, -1780, y - 119), -1570, y)
+            sine = expr("Sine", -1370, y)
+            link(phase, sine)
+            return sine
+
+        a = ripple((0.211, 0.092, 0.083), 3.79, -1700) if falling else ripple((0.041, 0.094, 0), 0.27, -1700)
+        b = (
+            ripple((-0.084, 0.411, 0.19), 6.42, -1160)
+            if falling
+            else ripple((0.111, -0.053, 0), -0.165, -1160)
+        )
+        wave = mul(add(a, b, -1170, -1510), 0.25, -970, -1510)
+        wave = add(wave, 0.5, -805, -1510)
+        glint = expr("Power", -660, -1510)
+        link(wave, glint, "Base")
+        glint.set_editor_property("const_exponent", 4.0)
+        if falling:
+            rim = expr("Fresnel", -1070, -820)
+            rim.set_editor_property("exponent", 2.4)
+            bright = add(glint, mul(rim, 0.52, -818, -820), -462, -1220)
+            prop(add(mul(bright, 0.53, -300, -1120), 0.126, -119, -1120), "OPACITY")
+            color = mul(color, add(mul(bright, 1.17, -315, -760), 0.38, -160, -760), -123, -427)
+        else:
+            color = add(color, mul(glint, const((0.094, 0.1, 0.096), -772, -965), -542, -970), -354, -434)
     if k == "Deck":
         co = expr("TextureCoordinate", -1360, -840)
         co.set_editor_property("coordinate_index", 1)
@@ -199,7 +247,9 @@ def part(k, entry):
         save(mesh)
     box = mesh.get_bounding_box()
     err = max(
-        abs(v - r) for p, ref in zip((box.min, box.max), entry["bounds"]) for v, r in zip((p.x, p.y, p.z), ref)
+        abs(v - r)
+        for p, ref in zip((box.min, box.max), entry["bounds"])
+        for v, r in zip((p.x, p.y, p.z), ref)
     )
     note(k, "delta_cm", round(err, 3), "slots", len(mesh.get_editor_property("static_materials")))
     assert err < 0.14, (err, k)

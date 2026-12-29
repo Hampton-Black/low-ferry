@@ -4690,6 +4690,272 @@ namespace LFAutoPlayScriptsPrivate
 		}
 	}
 
+	void Portrait(FSteps& Out, ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
+	{
+		Use(Out, Kind, Id);
+		Out.Add(CheckPortrait(Name));
+		Snap(Out, Shot);
+		Out.Add(ReadAll(Name));
+	}
+
+	void InspectLoad(FSteps& Out, ELFReadable Which, FName MeshName, bool bTurning, const TCHAR* Shot)
+	{
+		Look(Out, Which, Shot);
+		Out.Add(Until(TEXT("inspect the load and axle"), 4.,
+			[MeshName, bTurning, bFirst = true, Start = FQuat::Identity](ULFAutoPlaySubsystem& Auto) mutable
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Parts(Town(Auto));
+			for (const UStaticMeshComponent* Part : Parts)
+			{
+				if (!Part->GetStaticMesh() || Part->GetStaticMesh()->GetFName() != MeshName) continue;
+				if (bFirst)
+				{
+					bFirst = false;
+					Start = Part->GetComponentQuat();
+					return false;
+				}
+				Auto.Check(Part->IsVisible() == bTurning && !Part->GetComponentQuat().Equals(Start, .00001) == bTurning,
+					TEXT("load and drum disagree with the night"));
+				return true;
+			}
+			Auto.Fail(TEXT("laundry item missing from kit"));
+			return true;
+		}));
+	}
+
+	/** Use the actual game views for conversation, then compare the same part of the street on each visit. */
+	void BuildWell(FSteps& Out)
+	{
+		const FVector Base = FLFWellSet::Centre;
+		auto View = [&](const FString& Name, FVector From, FVector At, float Fov)
+		{
+			Out.Add(Do(Name, [=](ULFAutoPlaySubsystem& Auto) { Auto.ShotFrom(Name, Base + From, Base + At, Fov); }));
+		};
+		auto Mark = [&](FVector At)
+		{
+			Out.Add(Do(TEXT("approach from the road"), [=](ULFAutoPlaySubsystem& Auto) { Auto.GetPlayer()->PlaceAt(Base + At, 90.); }));
+		};
+		auto Visit = [&](const FString& Label)
+		{
+			Mark(FVector(542,-448,0));
+			Out.Add(Wait(TEXT("let the street settle"), .62));
+			Out.Add(Do(TEXT("inspect the well ") + Label, [](ULFAutoPlaySubsystem& Auto)
+			{
+				const FLFNightRecord& Night = Rec(Auto);
+				const bool bHere = Night.IsHere(ELFMan::Reese);
+				const ALFTown* Street = Town(Auto);
+				Auto.Check(Street->GetWell().Matches(Night), TEXT("wrong chain, rope, pail or mark of water"));
+				Auto.Check(ManIsInTown(Auto, ELFMan::Reese) == bHere, TEXT("wrong conversation at the well"));
+				auto* Keeper = Street->Performer(ELFFamilyRole::Tobiah);
+				auto* Carrier = Street->Performer(ELFFamilyRole::Jubal);
+				Auto.Check(Carrier && Carrier->IsPresent() == bHere, TEXT("Jubal disagrees with the record"));
+				if (!Auto.Check(Keeper && Keeper->IsPresent(), TEXT("no keeper"))) return;
+				Auto.Check(FVector::Dist(Keeper->Bone(TEXT("hand_r")), FLFWellSet::Keeper + FVector(28,-22.6,98.5)) < 3.,
+					TEXT("Tobiah lost his grip on the crook"));
+				if (bHere && Carrier)
+				{
+					const FVector Hand = Carrier->Bone(TEXT("hand_l"));
+					Auto.Check(Carrier->ShotOrigin(Hand).Equals(Hand), TEXT("Jubal brought a gun back to town"));
+				}
+			}));
+			View(TEXT("street_") + Label, FVector(318,-815,163), FVector(20,10,124), 54);
+			View(TEXT("stones_") + Label, FVector(79,-379,149), FVector(17,-79,77), 62);
+			View(TEXT("pails_") + Label, FVector(-122,-212,126), FVector(-189,-59,22), 51);
+			View(TEXT("company_") + Label, FVector(307,-415,141), FVector(185,14,114), 58);
+			Look(Out, ELFReadable::Well, TEXT("lock_") + Label);
+			Look(Out, ELFReadable::WellBuckets, TEXT("row_") + Label);
+		};
+		auto Watch = [&](bool bReturned)
+		{
+			const FString Label = bReturned ? TEXT("returned") : TEXT("spared");
+			// Both speakers are in range. Turn between them without changing position.
+			Mark(FVector(225,-177,0));
+			Out.Add(Do(TEXT("choose both speakers from the same spot"), [](ULFAutoPlaySubsystem& Auto)
+			{
+				const auto Check = [&](ELFInteractKind Kind, int32 Id)
+				{
+					const auto* Target = Town(Auto)->FindPoint(Kind, Id);
+					if (!Auto.Check(Target != nullptr, TEXT("missing speaker"))) return;
+					LookAt(Auto, Target->Location);
+					Auto.Check(PC(Auto)->GetFocus() == Target, TEXT("the other speaker took the prompt"));
+				};
+				Check(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Tobiah));
+				Check(ELFInteractKind::Man, IdOf(ELFMan::Reese));
+			}));
+			Mark(FVector(185,-300,0));
+			Out.Add(Expect(TEXT("rest the crank"), [](ULFAutoPlaySubsystem& Auto) { return Town(Auto)->GetWell().Motion().Turn == 0; }, 18.));
+			// The poseable mesh has consumed the previous frame's handle when the runner samples it.
+			Out.Add(Until(TEXT("one loaded turn ") + Label, 14.,
+				[Previous = FVector::ZeroVector, Worst = 0., Peak = 0.f, Label, bReturned](ULFAutoPlaySubsystem& Auto) mutable
+			{
+				const ALFTown* Street = Town(Auto);
+				const auto& Draw = Street->GetWell().Motion();
+				const auto* Man = Street->Performer(ELFFamilyRole::Jubal);
+				if (!Auto.Check(Man && Street->GetWell().Matches(Rec(Auto)), TEXT("tackle off its mark"))) return true;
+				const FVector Wrist = Man->Bone(TEXT("hand_l"));
+				const FVector Grip = Draw.Grip() + FVector(.35,7.6,6.1);
+				if (!Previous.IsZero()) Worst = FMath::Max(Worst, FMath::Min(FVector::Dist(Wrist, Previous), FVector::Dist(Wrist, Grip)));
+				Previous = Grip;
+				Peak = FMath::Max(Peak, Draw.Turn);
+				if (Draw.Stream < .72f) return false;
+				Auto.Note(Label + TEXT("_grip_error_mm"), FMath::RoundToInt(Worst * 10));
+				Auto.Check(Worst < 3 && Peak >= .999f && (Draw.Watch > .7f) == bReturned, TEXT("hand, crank or glance out of time"));
+				return true;
+			}));
+			View(TEXT("pour_") + Label, FVector(-271,-185,95), FVector(-129,-50,59), 47);
+			View(TEXT("look_") + Label, FVector(288,-168,166), FVector(180,27,160), 40);
+			Out.Add(Expect(TEXT("wind the rope back down"), [](ULFAutoPlaySubsystem& Auto)
+			{
+				return Town(Auto)->GetWell().Motion().Turn < .58f;
+			}, 8.));
+			View(TEXT("handle_") + Label, FVector(195,-126,151), FVector(152,1,143), 48);
+			Portrait(Out, ELFInteractKind::Man, IdOf(ELFMan::Reese), TEXT("Jubal"), bReturned ? TEXT("remembers") : TEXT("in_the_open"));
+		};
+
+		Out.Add(FightCamera(false));
+		Arrive(Out);
+		Out.Add(Do(TEXT("installed well models"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckCastMesh(Auto, TEXT("Tobiah"));
+			CheckCastMesh(Auto, TEXT("Jubal"));
+			Auto.Check(Town(Auto)->GetWell().IsBuilt(), TEXT("well kit missing"));
+			const FVector Origin = FLFWellSet::Centre;
+			for (const FVector Offset : {FVector(122,-40,177), FVector(-122,-40,157)})
+			{
+				const FVector Lamp = Origin + Offset;
+				FHitResult Hit;
+				Auto.GetGameWorld()->LineTraceSingleByChannel(Hit, Lamp - FVector(0,75,0), Lamp, ECC_Camera);
+				const UPrimitiveComponent* Guard = Hit.GetComponent();
+				Auto.Check(Guard && Hit.GetActor() == Town(Auto) && Guard->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Ignore
+					&& Guard->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Ignore, TEXT("well lamp obstructs play or admits the camera"));
+			}
+			for (const FVector Offset : {FVector(0,-98,44), FVector(-150,-60,17), FVector(230,289,83)})
+			{
+				FHitResult Hit;
+				const FVector End = Origin + Offset;
+				Auto.GetGameWorld()->LineTraceSingleByChannel(Hit, End - FVector(0,75,0), End, ECC_Camera);
+				const UPrimitiveComponent* Wall = Hit.GetComponent();
+				Auto.Check(Wall && Hit.GetActor() == Town(Auto) && Wall->bHiddenInGame
+					&& Wall->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block, TEXT("well, bucket or rail lost its hidden stop"));
+			}
+		}));
+		Mark(FVector(43,-665,0));
+		Snap(Out, TEXT("road"));
+		Out.Add(WalkRoute(TEXT("walk to the curb and round the pails"), [=](ULFAutoPlaySubsystem&)
+		{
+			return TArray<FVector>{Base + FVector(0,-195,0), Base + FVector(-197,-205,0)};
+		}));
+		Out.Add(Do(TEXT("look back along the row"), [=](ULFAutoPlaySubsystem& Auto) { LookAt(Auto, Base + FVector(-140,-60,78)); }));
+		Out.Add(Wait(TEXT("let the camera settle"), .4));
+		Snap(Out, TEXT("approach"));
+		Out.Add(WalkRoute(TEXT("circle the wheel and pass through the gate"), [=](ULFAutoPlaySubsystem&)
+		{
+			return TArray<FVector>{Base + FVector(-425,-220,0), Base + FVector(-467,145,0),
+				Base + FVector(34,192,0), Base + FVector(-24,461,0)};
+		}));
+		Mark(FVector(500,-434,0));
+		View(TEXT("trail"), FVector(-59,-608,54), FVector(-152,-223,67), 67);
+		Visit(TEXT("before"));
+		TakeTheJob(Out, FString());
+		Out.Add(Do(TEXT("reading the well is not the secret"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(!Rec(Auto).bSecretKnown[LFIndex(ELFMan::Reese)], TEXT("reading gave away the carrier"));
+		}));
+		Portrait(Out, ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Tobiah), TEXT("Tobiah"), TEXT("never_saw"));
+		Out.Add(Expect(TEXT("Tobiah shared his secret"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Rec(Auto).bSecretKnown[LFIndex(ELFMan::Reese)];
+		}));
+		View(TEXT("stick"), FVector(381,-141,107), FVector(320,-50,101), 45);
+		LearnSecret(Out, ELFMan::Teague);
+		LearnSecret(Out, ELFMan::Pike);
+		LearnSecret(Out, ELFMan::Marrow);
+		StartTheFight(Out, FString());
+		Out.Add(TakeTheFight(false));
+		Out.Add(Expect(TEXT("watch Jubal draw"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto& Man = Director(Auto)->GetSim().Man(ELFMan::Reese);
+			return Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
+		}, 10.));
+		Out.Add(Wait(TEXT("reach the gun"), .28));
+		Out.Add(Do(TEXT("hand inside legal target"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* Fight = Director(Auto);
+			const auto* Pose = Fight->Performer(ELFMan::Reese);
+			if (!Auto.Check(Pose && Pose->IsPresent(), TEXT("no Jubal on deck"))) return;
+			const FVector At = Fight->GetSim().Man(ELFMan::Reese).Feet;
+			const double Miss = FVector::Dist(Pose->Bone(TEXT("middle_01_r")), LFDeck::DrawingHand(At));
+			Auto.Note(TEXT("disarm_error_mm"), FMath::RoundToInt(Miss * 10));
+			Auto.Check(Miss < LFDeck::HandRadius, TEXT("Jubal's knuckle outside disarm target"));
+			Auto.ShotFrom(TEXT("draw"), At + FVector(120, 195, 149), At + FVector(0,0,95), 54, 2);
+		}));
+		Out.Add(BendKill(ELFMan::Reese, TEXT("bent_line")));
+		Out.Add(ShootLamp(FString()));
+		Out.Add(CallMan(ELFMan::Teague));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Marrow));
+		AfterTheFight(Out);
+		Out.Add(Do(TEXT("the job is done"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckFate(Auto, ELFMan::Reese, ELFManFate::Dead);
+			CheckEqual(Auto, Rec(Auto).Population(), 8, TEXT("population"));
+			CheckNothingNamesTheForgotten(Auto);
+		}));
+		Visit(TEXT("forgotten"));
+		Talk(Out, ELFTownsperson::Tobiah, TEXT("nobody"));
+		ThroughTheCloset(Out);
+		Out.Add(ReadAll(TEXT("first visit to the machines"), false));
+		InspectLoad(Out, ELFReadable::MachineReese, TEXT("SM_WellLoad"), true, TEXT("copper"));
+		PickUpPhone(Out);
+		Say(Out, TEXT("Jubal Reese."));
+		Say(Out, TEXT("He carried the water."));
+		Say(Out, TEXT("What will it cost?"));
+		Say(Out, TEXT("I'll spend a round."));
+		Out.Add(WaitOfferUp());
+		Out.Add(Do(TEXT("his name costs a live round"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckOfferOnScreen(Auto, {ELFReturned::Reese, ELFReturned::OtherLine, ELFReturned::Nobody});
+			Auto.Check(Rec(Auto).IsForgotten(ELFMan::Reese) && Rec(Auto).LiveRounds() == 3, TEXT("changed before paying"));
+		}));
+		Snap(Out, TEXT("price"));
+		ChooseByReturned(Out, ELFReturned::Reese, TEXT("line"));
+		Out.Add(Expect(TEXT("buy his name back"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& N = Rec(Auto);
+			return N.LiveRounds() == 2 && N.IsReturned(ELFMan::Reese) && N.CasingMan[0] == INDEX_NONE && Town(Auto)->GetWell().Matches(N);
+		}));
+		InspectLoad(Out, ELFReadable::MachineReese, TEXT("SM_WellLoad"), false, TEXT("empty"));
+		BackThroughTheDoor(Out);
+		Visit(TEXT("returned"));
+		Watch(true);
+		Talk(Out, ELFTownsperson::Tobiah, TEXT("twice"));
+		NightCardStepThrough(Out);
+		Out.Add(Do(TEXT("reset the chain and water"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& N = Rec(Auto);
+			Auto.Check(!N.IsHere(ELFMan::Reese) && !N.DoorsOpen() && Town(Auto)->GetWell().Matches(N), TEXT("well carried over"));
+		}));
+		TakeTheJob(Out, FString());
+		for (int32 I = 0; I < LFManCount; ++I) LearnSecret(Out, LFManAt(I));
+		StartTheFight(Out, FString());
+		Out.Add(TakeTheFight());
+		Out.Add(ShootLamp(FString()));
+		Out.Add(CallMan(ELFMan::Teague));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Marrow));
+		Out.Add(ShootWinch(FString()));
+		Out.Add(CallMan(ELFMan::Reese, TEXT("call_jubal")));
+		AfterTheFight(Out);
+		Out.Add(Do(TEXT("everybody walks away"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckFate(Auto, ELFMan::Reese, ELFManFate::BackedDown);
+			CheckEqual(Auto, Rec(Auto).MenDead(), 0, TEXT("men killed"));
+		}));
+		Visit(TEXT("spared"));
+		Watch(false);
+		Talk(Out, ELFTownsperson::Tobiah, TEXT("open_well"));
+	}
+
 	/** Fixed lenses for the four visits. Entry, use, trade and exit use the player's own controls. */
 	void BuildWire(FSteps& Out)
 	{
@@ -4745,13 +5011,6 @@ namespace LFAutoPlayScriptsPrivate
 				View(TEXT("rate_") + Visit, FVector(-569, 586, 151), FVector(-572, 815, 135), 58);
 			}
 		};
-		auto Portrait = [&Out](ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
-		{
-			Use(Out, Kind, Id);
-			Out.Add(CheckPortrait(Name));
-			Snap(Out, Shot);
-			Out.Add(ReadAll(Name));
-		};
 		Out.Add(FightCamera(false));
 		Arrive(Out);
 		Out.Add(Do(TEXT("installed office models"), [](ULFAutoPlaySubsystem& Auto)
@@ -4801,7 +5060,7 @@ namespace LFAutoPlayScriptsPrivate
 		{
 			Auto.Check(!Rec(Auto).bSecretKnown[LFIndex(ELFMan::Marrow)], TEXT("the board unlocked the call"));
 		}));
-		Portrait(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Ines), TEXT("Ines"), TEXT("the_clerk"));
+		Portrait(Out, ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Ines), TEXT("Ines"), TEXT("the_clerk"));
 		Out.Add(Expect(TEXT("the clerk shared Wick's secret"), [](ULFAutoPlaySubsystem& Auto)
 		{
 			return Rec(Auto).bSecretKnown[LFIndex(ELFMan::Marrow)];
@@ -4883,31 +5142,7 @@ namespace LFAutoPlayScriptsPrivate
 		View(TEXT("open"), FVector(-384,819,140), FVector(-380,1028,137), 66);
 		ThroughTheCloset(Out);
 		Out.Add(ReadAll(TEXT("first visit to the machines"), false));
-		auto Machine = [&Out](bool bTurning, const TCHAR* Shot)
-		{
-			Look(Out, ELFReadable::MachineMarrow, Shot);
-			Out.Add(Until(TEXT("inspect the belt and axle"), 4.,
-				[bTurning, bFirst = true, Start = FQuat::Identity](ULFAutoPlaySubsystem& Auto) mutable
-			{
-				TInlineComponentArray<UStaticMeshComponent*> Parts(Town(Auto));
-				for (const UStaticMeshComponent* Part : Parts)
-				{
-					if (!Part->GetStaticMesh() || Part->GetStaticMesh()->GetFName() != FName(TEXT("SM_OfficeBelt"))) continue;
-					if (bFirst)
-					{
-						bFirst = false;
-						Start = Part->GetComponentQuat();
-						return false;
-					}
-					Auto.Check(Part->IsVisible() == bTurning && !Part->GetComponentQuat().Equals(Start, .00001) == bTurning,
-						TEXT("the belt and drum disagree with Wick's fate"));
-					return true;
-				}
-				Auto.Fail(TEXT("gun belt missing from kit"));
-				return true;
-			}));
-		};
-		Machine(true, TEXT("belt"));
+		InspectLoad(Out, ELFReadable::MachineMarrow, TEXT("SM_OfficeBelt"), true, TEXT("belt"));
 		PickUpPhone(Out);
 		Say(Out, TEXT("Wick Marrow."));
 		Say(Out, TEXT("He held his fire."));
@@ -4926,7 +5161,7 @@ namespace LFAutoPlayScriptsPrivate
 			const FLFNightRecord& N = Rec(Auto);
 			return N.LiveRounds() == 2 && N.IsReturned(ELFMan::Marrow) && N.CasingMan[0] == INDEX_NONE && Town(Auto)->GetOffice().Matches(N);
 		}));
-		Machine(false, TEXT("empty"));
+		InspectLoad(Out, ELFReadable::MachineMarrow, TEXT("SM_OfficeBelt"), false, TEXT("empty"));
 		BackThroughTheDoor(Out);
 		Snap(Out, TEXT("step_out"));
 		Inspect(TEXT("returned"));
@@ -4956,7 +5191,7 @@ namespace LFAutoPlayScriptsPrivate
 			Auto.ShotFrom(TEXT("watching"), FVector(-753,623,157), FVector(-527,815,139), 41);
 		}));
 		Talk(Out, ELFTownsperson::Ines, TEXT("your_name"));
-		Portrait(ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"), TEXT("he_remembers"));
+		Portrait(Out, ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"), TEXT("he_remembers"));
 		Look(Out, ELFReadable::WireBoard, TEXT("read_returned"));
 
 		// Go through the real last door. Now let him walk off the deck alive.
@@ -4983,7 +5218,7 @@ namespace LFAutoPlayScriptsPrivate
 			CheckEqual(Auto, Rec(Auto).MenDead(), 0, TEXT("men killed on the second night"));
 		}));
 		Inspect(TEXT("spared"));
-		Portrait(ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"), TEXT("the_rate"));
+		Portrait(Out, ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"), TEXT("the_rate"));
 		Talk(Out, ELFTownsperson::Ines, TEXT("same_rate"));
 	}
 
@@ -5074,15 +5309,8 @@ namespace LFAutoPlayScriptsPrivate
 		View(TEXT("the_ledger"), FVector(6254, 173, 271), FVector(6280, 170, 211), 47);
 		Read(TEXT("three"));
 		Look(Out, ELFReadable::Logbook, TEXT("read_log"));
-		auto Portrait = [&Out](ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
-		{
-			Use(Out, Kind, Id);
-			Out.Add(CheckPortrait(Name));
-			Snap(Out, Shot);
-			Out.Add(ReadAll(Name));
-		};
-		Portrait(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Bray), TEXT("Bray"), TEXT("the_job"));
-		Portrait(ELFInteractKind::Townsperson, IdOf(LFStory::SecretHolder(ELFMan::Teague)), TEXT("Nat"), TEXT("school"));
+		Portrait(Out, ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Bray), TEXT("Bray"), TEXT("the_job"));
+		Portrait(Out, ELFInteractKind::Townsperson, IdOf(LFStory::SecretHolder(ELFMan::Teague)), TEXT("Nat"), TEXT("school"));
 		Out.Add(Expect(TEXT("Nat shared Teague's secret"),
 			[](ULFAutoPlaySubsystem& Auto) { return Rec(Auto).bSecretKnown[LFIndex(ELFMan::Teague)]; }));
 		for (bool bKilled : {false, true})
@@ -5114,7 +5342,7 @@ namespace LFAutoPlayScriptsPrivate
 				View(TEXT("blank_line"), FVector(6254, 173, 271), FVector(6280, 170, 211), 47);
 				Read(TEXT("two"));
 			}
-			else Portrait(ELFInteractKind::Man, IdOf(ELFMan::Teague), TEXT("Teague"), TEXT("unarmed"));
+			else Portrait(Out, ELFInteractKind::Man, IdOf(ELFMan::Teague), TEXT("Teague"), TEXT("unarmed"));
 		}
 		Out.Add(Do(TEXT("pay one live cartridge"), [](ULFAutoPlaySubsystem& Auto)
 		{
@@ -5366,6 +5594,11 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 	if (ScriptName == TEXT("animation"))
 	{
 		LFAutoPlayScriptsPrivate::BuildAnimation(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("well"))
+	{
+		LFAutoPlayScriptsPrivate::BuildWell(Out);
 		return true;
 	}
 	if (ScriptName == TEXT("wire"))

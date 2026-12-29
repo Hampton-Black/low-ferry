@@ -8,6 +8,9 @@ from mathutils import Vector as V, Matrix, Euler
 here = Path(__file__).resolve().parent
 D = here.parent
 office = os.environ.get("LF_OFFICE") == "1"
+well = os.environ.get("LF_WELL") == "1"
+if well and office:
+    raise ValueError("Build the office and well in separate Blender sessions")
 art = D / "art"
 for target in [art, D / "look"]:
     target.mkdir(exist_ok=True)
@@ -127,6 +130,12 @@ scans = dict(
     Hessian="hessian_230",
     Playa="dry_ground_01",
 )
+if well:
+    scans["Stone"] = "rock_05"
+    surface("Fieldstone", "Stone", (1.42, 1.38, 1.34), 0.99, d=137, n=0.78)
+    surface("Water", None, (0.63, 0.73, 0.78), 0.12, 0.27, 0.111)
+    surface("Trickle", None, (0.74, 0.87, 0.95), 0.12, glow=0.78, d=28, two=True, unlit=True)
+    surface("Damp", "Playa", (0.89, 0.95, 1.0), 0.53, d=452, n=0.71)
 texfiles = {}
 for k, t in scans.items():
     if office and k == "Playa":
@@ -134,7 +143,7 @@ for k, t in scans.items():
     for ch, what in [("D", "diff"), ("R", "rough"), ("N", "nor_dx")]:
         key = "T_" + k + "_" + ch
         texfiles[key] = str(next((D / "raw").glob(t + "_" + what + "_*.jpg")).relative_to(D))
-for k in ([] if office else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
+for k in ([] if office or well else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
     texfiles[k] = "art/" + k + ".png"
 Cedar = (0.85, 0.71, 0.57)
 Bone = (0.95, 0.90, 0.73)
@@ -524,7 +533,60 @@ def quad(mat, points, c, reverse=False, uv=None, smooth=False):
     part.add([V(p) for p in points], [f], mat, c, [uv] if uv else None, smooth)
 
 
-if office:
+def chain(a, b, count, width, mat=Fe, c=0.83, n=12, w=6, normal=X):
+    a = V(a)
+    b = V(b)
+    axis = (b - a).normalized()
+    step = (b - a).length / count
+    right = axis.cross(normal).normalized()
+    if right.length < 0.1:
+        right = basis(axis)[0]
+    out = right.cross(axis).normalized()
+    for j in range(count):
+        p = a.lerp(b, (j + 0.5) / count)
+        t = 0.18 if j % 2 == 0 else 1.33
+        y = right * cos(t) + out * sin(t)
+        tube(
+            mat,
+            [
+                p + axis * (step * 0.675 * cos(i * 2 * pi / n)) + y * (width * 0.38 * sin(i * 2 * pi / n))
+                for i in range(n)
+            ],
+            width * 0.118,
+            c,
+            w,
+            True,
+            axis.cross(y),
+        )
+
+
+def print_line(body, at, w, h, tint=(.044,.043,.039), face=font, mat="Foolscap", right=-X, up=Z):
+    # Painted type. Screen right is south when viewed from the street.
+    curve = bpy.data.curves.new("Lettering", "FONT")
+    curve.body = body
+    curve.font = face
+    curve.resolution_u = 2
+    ob = bpy.data.objects.new("Lettering", curve)
+    scene.collection.objects.link(ob)
+    bpy.context.view_layer.update()
+    obj = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    geo = obj.to_mesh()
+    xs = [v.co.x for v in geo.vertices]
+    ys = [v.co.y for v in geo.vertices]
+    cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+    sx, sy = w / (max(xs) - min(xs)), h / (max(ys) - min(ys))
+    vs = [V(at) + (x - cx) * sx * right + (y - cy) * sy * up for x, y in zip(xs, ys)]
+    fs = [tuple(t.vertices)[::-1] for t in geo.loop_triangles if t.area > 1e-11]
+    part.add(vs, fs, mat, tint)
+    obj.to_mesh_clear()
+    bpy.data.objects.remove(ob, do_unlink=True)
+    bpy.data.curves.remove(curve)
+
+
+if well:
+    for module in ("stone", "windlass", "water", "well_pack"):
+        include(module)
+elif office:
     for module in ("office", "wire", "office_pack"):
         include(module)
 else:

@@ -86,6 +86,9 @@ namespace LFTuning
 	inline constexpr int32 StartingPopulation = 9;
 	/** How close you must be to talk to someone or read something, in cm. */
 	inline constexpr float InteractRange = 280.0f;
+	/** Effective extra distance in cm at the edge of a group. Turning in place can pick either speaker. */
+	inline constexpr double FocusSideCost = 90.;
+	inline constexpr double FocusSideDot = .84;
 
 	// --- The call ----------------------------------------------------------
 
@@ -147,6 +150,25 @@ namespace LFTuning
 	inline constexpr float OfficeCameraShoulder = 54.f;
 	inline constexpr double OfficeCameraHide = 108.;
 	inline constexpr double OfficeCameraClear = 133.;
+
+	// One turn lifts the pail through the circumference of the winding barrel.
+	inline constexpr double WellBarrelRadius = 12.;
+	inline constexpr double WellCrankRadius = 17.;
+	inline constexpr double WellLiftTravel = 2. * UE_DOUBLE_PI * WellBarrelRadius;
+	inline constexpr float WellDrawSeconds = 9.8f;
+	inline constexpr float WellPourStart = 3.35f;
+	inline constexpr float WellTiltDegrees = 67.f;
+	inline constexpr float WellRippleSpeed = 237.f;
+	inline constexpr float WellSecondLook = 1.7f;
+	inline constexpr float WellDropSeconds = 6.3f;
+	inline constexpr float WellHearing = 1000.f;
+	inline constexpr float WellCreakGain = .39f;
+	inline constexpr float WellPourGain = .49f;
+	inline constexpr float WellDropGain = .37f;
+	inline constexpr float WellLampIntensity = 2440.f;
+	inline constexpr float WellLampRange = 442.f;
+	inline constexpr float WellBounceIntensity = 1020.f;
+	inline constexpr float WellBounceRange = 465.f;
 
 	// Shot presentation. The simulated result remains fixed on the firing tick.
 	inline constexpr float StraightTravelSeconds = 0.14f;

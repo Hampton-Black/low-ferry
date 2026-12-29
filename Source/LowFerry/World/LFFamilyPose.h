@@ -9,8 +9,9 @@ class UStaticMeshComponent;
 struct FLFManSim;
 struct FLFNightRecord;
 struct FLFDeskMotion;
+struct FLFWellMotion;
 
-enum class ELFFamilyRole : uint8 { None, Bray, Nat, Teague, Ines, Wick };
+enum class ELFFamilyRole : uint8 { None, Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal };
 
 /**
  * A visual performance on the figure's existing root. The town and fight retain all
@@ -23,6 +24,7 @@ public:
 	bool Build(USceneComponent* Root, ELFFamilyRole Role, double Height, bool bFighter);
 	void AtBar(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, UStaticMeshComponent* Cloth);
 	void AtOffice(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFDeskMotion& Desk);
+	void AtWell(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFWellMotion* Draw);
 	void OnDeck(float Seconds, const FLFManSim& Man, const FVector& Player, bool bDrawing);
 	FVector Bone(FName Name) const;
 	FVector ShotOrigin(const FVector& Fallback) const;
@@ -46,7 +48,7 @@ private:
 	TArray<FTransform> Rest, Local, Pose;
 	FLFBodyClip Idle, Crouch, Run;
 	TArray<FQuat4f> Grip;
-	TArray<int32> Fingers;
+	TArray<int32> Fingers, HandleFingers;
 	struct FLimb { int32 A, B, End; };
 	FLimb Arms[2], Legs[2];
 	int32 Head, Neck, Back, Chest;

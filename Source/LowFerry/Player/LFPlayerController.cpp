@@ -787,7 +787,7 @@ const FLFInteractPoint* ALFPlayerController::GetFocus() const
 	const bool bPhoneQuiet = GameMode->IsPhoneQuiet();
 
 	const FLFInteractPoint* Best = nullptr;
-	double BestDistance = LFTuning::InteractRange;
+	double BestCost = TNumericLimits<double>::Max();
 	for (const FLFInteractPoint& Point : Town->GetInteractPoints())
 	{
 		if (!Point.bEnabled || (bPhoneQuiet && Point.Kind == ELFInteractKind::Phone))
@@ -802,19 +802,21 @@ const FLFInteractPoint* ALFPlayerController::GetFocus() const
 		}
 
 		const double Distance = To.Size();
-		if (Distance > BestDistance)
+		if (Distance > LFTuning::InteractRange || Distance > BestCost)
 		{
 			continue;
 		}
 
+		double Cost = Distance;
 		const double FlatDistance = To.Size2D();
 		if (FlatDistance > Local::FocusAlwaysWithin)
 		{
 			const FVector FlatTo(To.X / FlatDistance, To.Y / FlatDistance, 0.0);
-			if (FVector::DotProduct(Forward, FlatTo) < Local::FocusMinDot)
-			{
-				continue;
-			}
+			const double Facing = FVector::DotProduct(Forward, FlatTo);
+			if (Facing < Local::FocusMinDot) continue;
+			// A nearer bystander should not take the prompt from the person we face.
+			Cost += LFTuning::FocusSideCost * (1. - FMath::SmoothStep(LFTuning::FocusSideDot, 1., Facing));
+			if (Cost > BestCost) continue;
 		}
 
 		// Nothing is offered through a wall. Some things sit inside their own shape (a person, a
@@ -829,7 +831,7 @@ const FLFInteractPoint* ALFPlayerController::GetFocus() const
 		}
 
 		Best = &Point;
-		BestDistance = Distance;
+		BestCost = Cost;
 	}
 	return Best;
 }

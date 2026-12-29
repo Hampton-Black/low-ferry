@@ -1,6 +1,5 @@
 #include "World/LFFerrySet.h"
 
-#include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -24,23 +23,6 @@ namespace LFFerrySetPrivate
 	constexpr double CrateDepth = 60.0;
 	const FLinearColor Wick(1.0f, 0.49f, 0.21f);
 	const FLinearColor Cabin(1.0f, 0.61f, 0.31f);
-
-	// The wall lanterns stand proud of the saloon. Keep the shoulder camera on
-	// the deck side of each shade without adding cover or narrowing the door.
-	void ClearSconce(AActor* Owner, const FVector& At)
-	{
-		UBoxComponent* Guard = NewObject<UBoxComponent>(Owner);
-		Guard->SetupAttachment(Owner->GetRootComponent());
-		Guard->SetWorldLocation(At);
-		Guard->InitBoxExtent(FVector(23, 25, 32));
-		Guard->SetCanEverAffectNavigation(false);
-		Guard->SetGenerateOverlapEvents(false);
-		Guard->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		Guard->SetCollisionResponseToAllChannels(ECR_Ignore);
-		Guard->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
-		Owner->AddInstanceComponent(Guard);
-		Guard->RegisterComponent();
-	}
 
 	void Spill(AActor* Owner, FVector At, float Intensity, float Radius, const FLinearColor& Tint)
 	{
@@ -234,7 +216,7 @@ void FLFFerrySet::Build(AActor* Owner)
 	{
 		Spill(Owner, Centre + FVector(-1110, 727 * Side, 161), 3550.0f, 590.0f, Wick);
 		const FVector Sconce(Floor.Max.X - 40., Centre.Y + 136 * Side, Centre.Z + 183.);
-		ClearSconce(Owner, Sconce);
+		LFShapeKit::GuardCamera(Owner, Sconce, FVector(23, 25, 32));
 		Spill(Owner, Sconce - FVector(22, 0, 0), 2670.0f, 529.0f, Cabin);
 	}
 

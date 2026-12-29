@@ -12,6 +12,7 @@
 #include "Rules/LFNightRecord.h"
 #include "Rules/LFTuning.h"
 #include "World/LFTelegraphSet.h"
+#include "World/LFWellSet.h"
 
 namespace LFFamilyPosePrivate
 {
@@ -52,6 +53,8 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 	case ELFFamilyRole::Teague: Name = TEXT("Teague"); break;
 	case ELFFamilyRole::Ines: Name = TEXT("Ines"); break;
 	case ELFFamilyRole::Wick: Name = TEXT("Wick"); break;
+	case ELFFamilyRole::Tobiah: Name = TEXT("Tobiah"); break;
+	case ELFFamilyRole::Jubal: Name = TEXT("Jubal"); break;
 	default: return false;
 	}
 	const FString Path = FString::Printf(TEXT("/Game/Family/SK_%s.SK_%s"), Name, Name);
@@ -86,8 +89,20 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 		Parent.Add(Rig.GetParentIndex(I));
 		if (Parent[I] == Arms[1].End || Fingers.Contains(Parent[I])) Fingers.Add(I);
 	}
+	if (!bFighter && (Role == ELFFamilyRole::Jubal || Role == ELFFamilyRole::Tobiah))
+	{
+		const TCHAR* Hand = Role == ELFFamilyRole::Jubal ? TEXT("l") : TEXT("r");
+		for (const TCHAR* Digit : {TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky")})
+		{
+			for (int32 J = 1; J <= 3; ++J)
+			{
+				HandleFingers.Add(Index(*FString::Printf(TEXT("%s_0%d_%s"), Digit, J, Hand)));
+			}
+		}
+	}
 	Scale = Height / 187.0;
 	Time = Role == ELFFamilyRole::Nat ? 4.9 : Role == ELFFamilyRole::Teague ? 2.7 : Role == ELFFamilyRole::Wick ? 1.5 : .43;
+	if (Role == ELFFamilyRole::Jubal) Time = 3.3;
 	Body = NewObject<UPoseableMeshComponent>(Root->GetOwner());
 	Attach(Body, Root);
 	Body->SetRelativeScale3D(FVector(Scale));
@@ -106,7 +121,7 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 			Metal(Revolver, TEXT("Trigger"), LFRevolver::Trigger);
 		}
 	}
-	UE_LOG(LogLowFerry, Display, TEXT("%s: %d bones, %d LODs, %.0f cm on %s"), Name, Rig.GetNum(), Skin->GetLODNum(), Height, bFighter ? TEXT("deck") : TEXT("counter"));
+	UE_LOG(LogLowFerry, Display, TEXT("%s: %d bones, %d LODs, %.0f cm on %s"), Name, Rig.GetNum(), Skin->GetLODNum(), Height, bFighter ? TEXT("deck") : TEXT("street"));
 	return true;
 }
 
@@ -375,6 +390,66 @@ void FLFFamilyPose::AtOffice(float Seconds, const FVector& Player, const FLFNigh
 		Pitch = FMath::Lerp(Pitch, bReturned ? -2. : 6., double(Lean));
 	}
 	LookAt(Yaw, Pitch + Lean * FMath::Sin(Time * 4.35) * 1.47, Seconds);
+	Finish();
+}
+
+void FLFFamilyPose::AtWell(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFWellMotion* Draw)
+{
+	if (!Body) return;
+	const FTransform& Feet = Body->GetAttachParent()->GetComponentTransform();
+	const FVector Guest = Feet.InverseTransformPosition(Player);
+	bool bNear;
+	if (!BeginCounter(Seconds, Guest, bSpeaking, bNear)) return;
+
+	const bool bOldMan = Role == ELFFamilyRole::Tobiah;
+	const FRotator Eyes = (Guest - Pose[Head].GetLocation() * Scale).Rotation();
+	const double Beat = FMath::SmoothStep(.38, .95, FMath::Sin(Time * .83));
+	double Yaw = 0, Pitch = 0;
+	if (bOldMan)
+	{
+		// Settle into the stick. His free hand turns out towards the buckets as he tells the secret.
+		const double Explain = Lean * (.52 + .48 * FMath::Sin(Time * 2.64));
+		Turn(Back, FRotator(-8 + Lean * 3, -7 - 6 * Beat, 4.2));
+		Turn(Chest, FRotator(-2.6, Explain * -7, -1.8));
+		if (Draw) PlantHand(1, FVector(22.6, 28, 98.5), FVector(1, .07, -.08), 1.32);
+		PlantHand(0, FVector(14 + Explain * 15, -24 - 13 * Explain, 87 + 26 * Explain), FVector(.19, -.21 - Explain, -1 + 1.19 * Explain), .74);
+		const bool bListen = bNear && Guest.X > 0 && Beat < .72;
+		Yaw = bListen ? Eyes.Yaw + 6. : (Night.IsHere(ELFMan::Reese) ? -47. : -29.) + 28. * Beat;
+		Pitch = bListen ? Eyes.Pitch + 11 : Night.IsHere(ELFMan::Reese) ? 12. : -11. + Beat * 18.;
+		Yaw = FMath::Lerp(Yaw, 15., double(Lean));
+		Pitch = FMath::Lerp(Pitch, 12., double(Lean));
+	}
+	else if (Draw)
+	{
+		// Push the shoulder through the far part of the circle. Both soles stay on the ground.
+		const FVector Handle = Feet.InverseTransformPosition(Draw->Grip());
+		const double Reach = FMath::SmoothStep(28., 58., Handle.X);
+		const double Watch = (1. - Lean) * Draw->Watch;
+		const double Twist = -7 + Reach * 9 + 13 * Watch;
+		Turn(Back, FRotator(-4.5 - Reach * 6 + 3 * Lean, Twist, -2.8));
+		Turn(Chest, FRotator(-2. + 4. * Watch, 4. * Watch, -1.));
+		PlantHand(0, Handle + FVector(-7.6, .35, 6.1), FVector(1, .01, -.075), 1.14);
+		// A returned Jubal looks past Haldane up the road, then drops his gaze even in conversation.
+		const bool bReturned = Night.IsReturned(ELFMan::Reese);
+		const double Road = bNear && Guest.X > -8 ? FMath::Clamp(Eyes.Yaw + 16., 22., 58.) : 55.;
+		Yaw = FMath::Lerp(-28. + 11. * Beat, Road, Watch) - Twist;
+		Pitch = FMath::Lerp(-17. + 7. * Beat + 4. * Reach, 9., Watch);
+		Yaw = FMath::Lerp(Yaw, bReturned ? -8. : 15., double(Lean));
+		Pitch = FMath::Lerp(Pitch, bReturned ? -13. : 5., double(Lean));
+	}
+	if (Draw)
+	{
+		// Close all four fingers over the wood. Leave the thumb on the near side.
+		for (int32 I = 0; I < HandleFingers.Num(); ++I)
+		{
+			const int32 Joint = HandleFingers[I];
+			if (Joint == INDEX_NONE) continue;
+			const double Arc = I % 3 == 0 ? 14. : I % 3 == 1 ? 28. : 13.;
+			const FQuat Curl(FVector::UpVector, FMath::DegreesToRadians(-Arc * (bOldMan ? .63 : 1.)));
+			Local[Joint].SetRotation(Local[Joint].GetRotation() * Curl);
+		}
+	}
+	LookAt(Yaw, Pitch + Lean * FMath::Sin(Time * 3.3) * 1.8, Seconds);
 	Finish();
 }
 

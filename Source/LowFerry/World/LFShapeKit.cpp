@@ -1,5 +1,6 @@
 #include "World/LFShapeKit.h"
 
+#include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -60,6 +61,21 @@ namespace
 	{
 		return AttachTo ? AttachTo : (Owner ? Owner->GetRootComponent() : nullptr);
 	}
+}
+
+void LFShapeKit::GuardCamera(AActor* Owner, const FVector& At, const FVector& HalfExtent)
+{
+	UBoxComponent* Guard = NewObject<UBoxComponent>(Owner);
+	Guard->SetupAttachment(Owner->GetRootComponent());
+	Guard->SetWorldLocation(At);
+	Guard->InitBoxExtent(HalfExtent);
+	Guard->SetCanEverAffectNavigation(false);
+	Guard->SetGenerateOverlapEvents(false);
+	Guard->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Guard->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Guard->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+	Owner->AddInstanceComponent(Guard);
+	Guard->RegisterComponent();
 }
 
 UStaticMeshComponent* LFShapeKit::AddShape(AActor* Owner, const FLFShapeParams& Params, USceneComponent* AttachTo)
