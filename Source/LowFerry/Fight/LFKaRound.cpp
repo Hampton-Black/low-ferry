@@ -56,7 +56,11 @@ TArray<FVector> ALFKaRound::Trail() const
 void ALFKaRound::Follow(float RealSeconds, FVector& OutEye, FRotator& OutLook)
 {
 	const float Ease = 1.0f - FMath::Exp(-11.0f * RealSeconds);
-	Heading = FMath::Lerp(Heading, Route.Direction(), static_cast<double>(Ease)).GetSafeNormal();
+	// Turning into a hop shorter than the camera's own distance would put what was struck in the way.
+	if (Route.LegLength() >= LFShowdownTuning::BulletCamTurnLeast)
+	{
+		Heading = FMath::Lerp(Heading, Route.Direction(), static_cast<double>(Ease)).GetSafeNormal();
+	}
 	if (Heading.IsNearlyZero()) Heading = Route.Direction();
 	const FVector At = Route.Position();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Heading).GetSafeNormal();

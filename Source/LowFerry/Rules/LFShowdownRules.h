@@ -98,6 +98,8 @@ struct FLFKaRoute
 	FVector Position() const;
 	/** The way it is flying. Kept after it arrives. */
 	FVector Direction() const;
+	/** The length of the stretch it is on, in cm. */
+	double LegLength() const;
 
 	TArray<FVector> Points;
 

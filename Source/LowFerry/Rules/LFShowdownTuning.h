@@ -70,6 +70,8 @@ namespace LFShowdownTuning
 	inline constexpr float BulletCamHold = 0.45f;
 	inline constexpr float BulletCamBlend = 0.12f;
 	inline constexpr float BulletCamDilation = 0.06f;
+	/** The camera does not turn to follow a hop shorter than this, in cm. */
+	inline constexpr double BulletCamTurnLeast = 200.0;
 	/** Everything goes quiet for this long after an erasure. */
 	inline constexpr float ErasureSilence = 0.4f;
 
@@ -126,6 +128,6 @@ namespace LFShowdownTuning
 	inline const FVector AimBoom(210.0, 78.0, 66.0);
 	inline const FVector FocusBoom(150.0, 58.0, 62.0);
 	/** From the middle of Haldane's body: back, right, up. */
-	inline const FVector StandoffEye(-78.0, 35.0, -25.0);
+	inline const FVector StandoffEye(-78.0, 60.0, -25.0);
 	inline constexpr float DrawHitstop = 0.3f;
 }

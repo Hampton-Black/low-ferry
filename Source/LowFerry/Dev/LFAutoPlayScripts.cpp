@@ -5965,6 +5965,10 @@ namespace LFAutoPlayScriptsPrivate
 			Auto.Check(Duel(Auto)->IsFollowing(), TEXT("the camera is not on the round"));
 			Auto.Shot(TEXT("bullet_camera"));
 		}));
+		Out.Add(Wait(TEXT("off the bell"), T::TrickFlight * 0.15));
+		Out.Add(Do(TEXT("shot bullet at the lamp"), [](ULFAutoPlaySubsystem& Auto) { Auto.Shot(TEXT("bullet_lamp")); }));
+		Out.Add(Wait(TEXT("the last stretch"), T::TrickFlight * 0.2));
+		Out.Add(Do(TEXT("shot bullet at the gun"), [](ULFAutoPlaySubsystem& Auto) { Auto.Shot(TEXT("bullet_gun")); }));
 		Out.Add(Until(TEXT("it lands"), 8.0, [](ULFAutoPlaySubsystem& Auto) { return !Duel(Auto)->IsRoundFlying(); }));
 		Out.Add(Do(TEXT("Odell has no gun and the lamp is out"), [](ULFAutoPlaySubsystem& Auto)
 		{

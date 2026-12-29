@@ -42,8 +42,8 @@ namespace LFShowdownPrivate
 	const FLinearColor Rose(2.0f, 0.95f, 0.65f);
 	const FLinearColor Crimson(1.7f, 0.05f, 0.10f);
 
-	/** Where the player waits for the draw, and the four men facing him. */
-	FVector StandoffFeet() { return FVector(5055.0, 0.0, LFDeck::FloorZ); }
+	/** Where the player waits for the draw, clear of the crate behind him so it never cuts the camera short, and the four men facing him. */
+	FVector StandoffFeet() { return FVector(4830.0, 0.0, LFDeck::FloorZ); }
 	FVector ManStandoffFeet(int32 Index)
 	{
 		const double X[LFManCount] = { 3800.0, 3850.0, 3810.0, 3860.0 };
@@ -532,8 +532,14 @@ TArray<FVector> ALFShowdown::RouteOf(const ULFKaAnchorComponent& Anchor) const
 {
 	TArray<FVector> Points;
 	Points.Add(Player()->WeaponTip());
-	Points.Add(Anchor.Glint);
-	for (int32 I = 1; I < Anchor.Hops.Num(); ++I) Points.Add(LFDeck::PropCentre(Anchor.Hops[I]));
+	for (int32 I = 0; I < Anchor.Hops.Num(); ++I)
+	{
+		// It strikes the near side of a thing. A round inside a bell cannot be seen.
+		const FVector Middle = I == 0 ? Anchor.Glint : LFDeck::PropCentre(Anchor.Hops[I]);
+		FLFSceneHit Hit;
+		const bool bStruck = Deck.Trace(Points.Last(), Middle, Hit) && Hit.Prop == Anchor.Hops[I];
+		Points.Add(bStruck ? Hit.Point : Middle);
+	}
 	Points.Add(Men[Anchor.Man].GunStanding());
 	return Points;
 }

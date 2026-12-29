@@ -148,6 +148,13 @@ FVector FLFKaRoute::Direction() const
 	return (Points[To] - Points[To - 1]).GetSafeNormal();
 }
 
+double FLFKaRoute::LegLength() const
+{
+	if (Points.Num() < 2) return 0.0;
+	const int32 To = FMath::Min(Next, Points.Num() - 1);
+	return FVector::Dist(Points[To - 1], Points[To]);
+}
+
 bool FLFNerve::Shake(float Amount)
 {
 	if (State != ELFNerve::Steady) return false;
