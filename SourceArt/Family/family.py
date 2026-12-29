@@ -1,6 +1,7 @@
-"""Build the three skeletal actors and both versions of the photograph in a blank Wharf project."""
+"""Build one group of actors and their materials in a blank Wharf project."""
 
 import json
+import os
 from pathlib import Path
 
 import unreal as u
@@ -8,6 +9,8 @@ import unreal as u
 if Path(u.Paths.get_project_file_path()).stem != "Wharf":
     raise RuntimeError("Use an empty scratch Wharf project")
 project = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir())).resolve()
+group = os.environ.get("LF_CAST", "bar")
+actors = json.loads((project / "SourceArt" / "Family" / "cast.json").read_text())[group]
 art = project / "SourceArt" / "Family" / "art"
 dst = "/Game/Family"
 tools = u.AssetToolsHelpers.get_asset_tools()
@@ -162,7 +165,8 @@ def actor(name):
 
 assert not lib.list_assets(dst)
 with open(project / "Saved" / "family.json", "w") as out:
-    info = [actor(n) for n in ("Bray", "Nat", "Teague")]
-    for n in ("Family", "Pair"):
-        material(n, True)
+    info = [actor(n) for n in actors]
+    if group == "bar":
+        for n in ("Family", "Pair"):
+            material(n, True)
     json.dump(info, out, indent=2)

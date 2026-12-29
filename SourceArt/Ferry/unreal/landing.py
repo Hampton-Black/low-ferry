@@ -1,7 +1,12 @@
 """Import the ferry into an isolated Wharf project. No map or gameplay modules are loaded."""
 
+import json
+import os
+import shutil
+import traceback
 from pathlib import Path
-import unreal as u, json, traceback, shutil
+
+import unreal as u
 
 if Path(u.Paths.get_project_file_path()).stem != "Wharf":
     raise RuntimeError("Run in a scratch Wharf project. This script creates new /Game/Ferry packages.")
@@ -9,7 +14,8 @@ project = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir())).res
 D = project / "SourceArt/Ferry"
 dst = "/Game/Ferry"
 art = D / "art"
-meta = json.loads((art / "parts.json").read_text())
+manifest = "office.json" if os.environ.get("LF_OFFICE") == "1" else "parts.json"
+meta = json.loads((art / manifest).read_text())
 tools = u.AssetToolsHelpers.get_asset_tools()
 lib = u.EditorAssetLibrary
 mel = u.MaterialEditingLibrary

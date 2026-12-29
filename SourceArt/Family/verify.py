@@ -1,5 +1,7 @@
 """Open each finished rig from disk and check every LOD in a background Blender."""
 
+import json
+import os
 from pathlib import Path
 
 import bpy
@@ -7,7 +9,10 @@ import numpy as np
 
 if not bpy.app.background:
     raise RuntimeError("Open the saved files in a separate background process.")
-art = Path(__file__).resolve().parent / "art"
+base = Path(__file__).resolve().parent
+group = os.environ.get("LF_CAST", "bar")
+actors = json.loads((base / "cast.json").read_text())[group]
+art = base / "art"
 
 
 def verify(obj, rig):
@@ -40,7 +45,7 @@ def verify(obj, rig):
     print(obj.name, len(xyz), "vertices", len(tri), "triangles", max(influences), "influences", flush=True)
 
 
-for actor in ("Bray", "Nat", "Teague"):
+for actor in actors:
     bpy.ops.wm.open_mainfile(filepath=str(art / f"{actor}.blend"))
     scene = bpy.context.scene
     (rig,) = [o for o in scene.objects if o.type == "ARMATURE"]

@@ -7,6 +7,7 @@ from mathutils import Vector as V, Matrix, Euler
 
 here = Path(__file__).resolve().parent
 D = here.parent
+office = os.environ.get("LF_OFFICE") == "1"
 art = D / "art"
 for target in [art, D / "look"]:
     target.mkdir(exist_ok=True)
@@ -128,10 +129,12 @@ scans = dict(
 )
 texfiles = {}
 for k, t in scans.items():
+    if office and k == "Playa":
+        continue
     for ch, what in [("D", "diff"), ("R", "rough"), ("N", "nor_dx")]:
         key = "T_" + k + "_" + ch
         texfiles[key] = str(next((D / "raw").glob(t + "_" + what + "_*.jpg")).relative_to(D))
-for k in ["T_Afterglow", "T_BlueHour", "T_Wear"]:
+for k in ([] if office else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
     texfiles[k] = "art/" + k + ".png"
 Cedar = (0.85, 0.71, 0.57)
 Bone = (0.95, 0.90, 0.73)
@@ -521,11 +524,9 @@ def quad(mat, points, c, reverse=False, uv=None, smooth=False):
     part.add([V(p) for p in points], [f], mat, c, [uv] if uv else None, smooth)
 
 
-include("deck")
-include("machine")
-include("house")
-include("basin")
-include("outfit")
-include("saloon")
-include("cargo")
-include("pack")
+if office:
+    for module in ("office", "wire", "office_pack"):
+        include(module)
+else:
+    for module in ("deck", "machine", "house", "basin", "outfit", "saloon", "cargo", "pack"):
+        include(module)

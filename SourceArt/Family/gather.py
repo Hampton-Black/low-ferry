@@ -1,14 +1,18 @@
-"""Unpack the three H3.5 GLBs into Blender. No changes to the user's open scene."""
+"""Unpack the selected H3.5 GLBs into Blender. No changes to the user's open scene."""
 
+import json
+import os
 from pathlib import Path
 
 import bpy
 import numpy as np
 
 base = Path(__file__).resolve().parent
+group = os.environ.get("LF_CAST", "bar")
+actors = json.loads((base / "cast.json").read_text())[group]
 art = base / "art"
 assert bpy.app.background
-for name in ("Bray", "Teague", "Nat"):
+for name in actors:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.import_scene.gltf(

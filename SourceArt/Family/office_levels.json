@@ -1,0 +1,24 @@
+[
+  {
+    "mesh": "/Game/Family/SK_Ines.SK_Ines",
+    "skeleton": "/Game/Family/SK_Ines_Skeleton.SK_Ines_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      46132,
+      21410,
+      9688
+    ]
+  },
+  {
+    "mesh": "/Game/Family/SK_Wick.SK_Wick",
+    "skeleton": "/Game/Family/SK_Wick_Skeleton.SK_Wick_Skeleton",
+    "height_cm": 187.0,
+    "bones": 89,
+    "verts": [
+      45096,
+      20780,
+      9233
+    ]
+  }
+]

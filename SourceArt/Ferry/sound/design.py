@@ -358,3 +358,14 @@ t = time(0.513)
 y = 0.27 * bend(962, 230, 0.271, t) + 0.58 * noise(0.513, 346, 997) + 0.34 * noise(0.513, 1400, 4890)
 y *= np.sin(t * np.pi / 0.513) ** 1.84
 store("Bend", space(y, 0.36, 0.1), 0.46)
+
+# Two independent contacts so the key can be held down, or left alone mid-sentence.
+R = np.random.default_rng(519)
+for down in [True, False]:
+    t = time(0.155)
+    y = np.zeros_like(t)
+    tap(y, get("metalClick", 1.47 if down else 1.74, 560, 10500), 0, 0.48 if down else 0.69)
+    tap(y, foley("Plank_medium", 0, 1.87, 214, 3460), 0.001, 0.74 if down else 0.28)
+    tap(y, foley("Metal_light", 1, 1.22, 740, 9600), 0.005, 0.21)
+    y *= np.exp(-t / (0.024 if down else 0.016))
+    store("KeyDown" if down else "KeyUp", space(y, 0.12, 0.04, 0.011), 0.61 if down else 0.43)

@@ -1,5 +1,6 @@
 """Reduce each bind mesh with UV and normal constraints. Keep every chart seam closed."""
 
+import json
 import os
 from ctypes import CDLL, byref
 from ctypes import c_float as Float
@@ -185,7 +186,9 @@ def generate(name, level, target):
 
 if __name__ == "__main__":
     base = Path(__file__).resolve().parent
-    for who in ("Bray", "Teague", "Nat"):
+    group = os.environ.get("LF_CAST", "bar")
+    actors = json.loads((base / "cast.json").read_text())[group]
+    for who in actors:
         data = np.load(base / (who + ".npz"))
         idx, pts, uv, nrm = [data[n] for n in ("idx", "pts", "uv", "nrm")]
         pts = pts * 0.001

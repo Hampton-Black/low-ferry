@@ -1,6 +1,7 @@
 """Fit a shared rest pose, bind up to four influences and write the three LODs."""
 
 import json
+import os
 from pathlib import Path
 
 import bpy
@@ -9,6 +10,8 @@ from mathutils import Matrix, Vector
 
 assert bpy.app.background
 work = Path(__file__).resolve().parent
+group = os.environ.get("LF_CAST", "bar")
+actors = json.loads((work / "cast.json").read_text())[group]
 art = work / "art"
 
 
@@ -217,6 +220,24 @@ def fmesh(m, a, name):
             [20, 16],
             [6, 3, 1],
         ),
+        "Ines": (
+            [19, 2, 151],
+            [31.4, 3, 124],
+            [44, -2.7, 102],
+            [52.5, -6.6, 83.3],
+            [31, 24, 19, 18.5, 18.7, 19, 19.5],
+            [16, 13],
+            [4, 2, 0],
+        ),
+        "Wick": (
+            [20, 2, 150],
+            [32, 2, 123],
+            [43, 0, 102],
+            [52, -2.7, 79.6],
+            [30, 25, 23.4, 22.5, 22, 21, 20.8],
+            [15, 13],
+            [6, 5, 1],
+        ),
         "Nat": (
             [18, 2, 146],
             [30, 0, 121],
@@ -366,7 +387,7 @@ def fmesh(m, a, name):
 
 if __name__ == "__main__":
     result = []
-    for name in ("Bray", "Nat", "Teague"):
+    for name in actors:
         s, a, meshes = open_scene(name)
         for i, m in enumerate(meshes):
             result.append(fmesh(m, a, name))
@@ -391,4 +412,4 @@ if __name__ == "__main__":
                     v.shading.color_type = "TEXTURE"
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(art / (name + ".blend")), compress=True)
-    (art / "binding.json").write_text(json.dumps(result, indent=2))
+    (art / ("binding.json" if group == "bar" else group + "_binding.json")).write_text(json.dumps(result, indent=2))

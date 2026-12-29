@@ -249,9 +249,9 @@ namespace LFTownPrivate
 	}
 
 	/** A door leaf. The hinge stands at the foot of one jamb and the leaf runs along the hinge's own forward when shut. */
-	void AddLeaf(AActor* Owner, USceneComponent* Hinge, double Width, double Height, double Thick, const FLinearColor& Color)
+	UStaticMeshComponent* AddLeaf(AActor* Owner, USceneComponent* Hinge, double Width, double Height, double Thick, const FLinearColor& Color)
 	{
-		AddOnPivot(Owner, Hinge, ELFShape::Box, FVector(0.5 * Width, 0.0, 0.5 * Height), FVector(Width, Thick, Height), Color, true);
+		return AddOnPivot(Owner, Hinge, ELFShape::Box, FVector(0.5 * Width, 0.0, 0.5 * Height), FVector(Width, Thick, Height), Color, true);
 	}
 
 	template <typename ComponentType>
@@ -371,13 +371,13 @@ namespace LFTownPrivate
 	 * The four walls. Gaps in the south and north walls are placed by their world Y; gaps in
 	 * the west and east walls by their world X.
 	 */
-	void AddRoom(AActor* Owner, const FLFTownRoom& Room, const TArray<FLFTownGap>& South, const TArray<FLFTownGap>& North, const TArray<FLFTownGap>& West, const TArray<FLFTownGap>& East)
+	void AddRoom(AActor* Owner, const FLFTownRoom& Room, const TArray<FLFTownGap>& South, const TArray<FLFTownGap>& North, const TArray<FLFTownGap>& West, const TArray<FLFTownGap>& East, bool bOnlyCollision = false)
 	{
 		const double Thick = Room.Thick;
-		AddWall(Owner, false, Room.X0 + 0.5 * Thick, Room.Y0, Room.Y1, Room.BaseZ, Room.Height, Thick, Room.Color, South);
-		AddWall(Owner, false, Room.X1 - 0.5 * Thick, Room.Y0, Room.Y1, Room.BaseZ, Room.Height, Thick, Room.Color, North);
-		AddWall(Owner, true, Room.Y0 + 0.5 * Thick, Room.X0 + Thick, Room.X1 - Thick, Room.BaseZ, Room.Height, Thick, Room.Color, West);
-		AddWall(Owner, true, Room.Y1 - 0.5 * Thick, Room.X0 + Thick, Room.X1 - Thick, Room.BaseZ, Room.Height, Thick, Room.Color, East);
+		AddWall(Owner, false, Room.X0 + 0.5 * Thick, Room.Y0, Room.Y1, Room.BaseZ, Room.Height, Thick, Room.Color, South, bOnlyCollision);
+		AddWall(Owner, false, Room.X1 - 0.5 * Thick, Room.Y0, Room.Y1, Room.BaseZ, Room.Height, Thick, Room.Color, North, bOnlyCollision);
+		AddWall(Owner, true, Room.Y0 + 0.5 * Thick, Room.X0 + Thick, Room.X1 - Thick, Room.BaseZ, Room.Height, Thick, Room.Color, West, bOnlyCollision);
+		AddWall(Owner, true, Room.Y1 - 0.5 * Thick, Room.X0 + Thick, Room.X1 - Thick, Room.BaseZ, Room.Height, Thick, Room.Color, East, bOnlyCollision);
 	}
 
 	/** A seat and a back. The sitter would face YawDegrees. */
@@ -654,23 +654,44 @@ void ALFTown::Tick(float DeltaSeconds)
 			const FVector Player = Mode->GetLFPlayer()->GetFeetLocation() + FVector::UpVector * LFDeck::PlayerEye;
 			const int32 Bray = LFTownPrivate::PersonIndex(ELFTownsperson::Bray);
 			const int32 Nat = LFTownPrivate::PersonIndex(ELFTownsperson::Nat);
-			BarTime += DeltaSeconds;
-			const bool bFar = FVector::DistSquared2D(Player, PersonFeet[Bray]) > FMath::Square(1250.);
-			if (!bFar || BarTime > .12f)
+			const int32 Ines = LFTownPrivate::PersonIndex(ELFTownsperson::Ines);
+			ALFPlayerController* Controller = Mode->GetLFController();
+			const FString* Speaker = Controller && Controller->IsSpeechOpen() ? &Controller->Hud().Speaker : nullptr;
+			auto Due = [&](int32 Index, float& Elapsed)
 			{
-				ALFPlayerController* Controller = Mode->GetLFController();
-				const FString Speaker = Controller && Controller->IsSpeechOpen() ? Controller->Hud().Speaker : FString();
+				Elapsed += DeltaSeconds;
+				return Elapsed >= LFTuning::DistantPoseInterval ||
+					FVector::DistSquared2D(Player, PersonFeet[Index]) < FMath::Square(LFTuning::CounterPoseReach);
+			};
+			if (Due(Bray, BarTime))
+			{
 				auto Perform = [&](FLFFigure& Figure, const TCHAR* Who)
 				{
 					if (Figure.Performance)
 					{
-						Figure.Performance->AtBar(BarTime, Player, Mode->GetRecord(), Speaker == Who, Ferry.GetCloth());
+						Figure.Performance->AtBar(BarTime, Player, Mode->GetRecord(), Speaker && *Speaker == Who, Ferry.GetCloth());
 					}
 				};
 				Perform(TownFigures[Bray], LFStory::TownspersonName(ELFTownsperson::Bray));
 				Perform(TownFigures[Nat], LFStory::TownspersonName(ELFTownsperson::Nat));
 				Perform(ManFigures[LFIndex(ELFMan::Teague)], LFStory::ManName(ELFMan::Teague));
 				BarTime = 0;
+			}
+			if (Due(Ines, OfficeTime))
+			{
+				const bool bClerk = Speaker && *Speaker == LFStory::TownspersonName(ELFTownsperson::Ines);
+				const bool bWick = Speaker && *Speaker == LFStory::ManName(ELFMan::Marrow);
+				Telegraph.Tick(OfficeTime, Player, bClerk, Mode->GetRecord());
+				auto Perform = [&](FLFFigure& Figure, bool bSpeaking)
+				{
+					if (Figure.Performance)
+					{
+						Figure.Performance->AtOffice(OfficeTime, Player, Mode->GetRecord(), bSpeaking, Telegraph.Motion());
+					}
+				};
+				Perform(TownFigures[Ines], bClerk);
+				Perform(ManFigures[LFIndex(ELFMan::Marrow)], bWick);
+				OfficeTime = 0;
 			}
 		}
 		return;
@@ -1076,64 +1097,72 @@ void ALFTown::BuildTelegraphOffice()
 	const double ClosetHeight = 220.0;
 	const double BackWallY = Office.Y1 - Office.Thick;
 
+	ClosetHinge = AddPivot(this, FVector(ClosetX - 0.5 * ClosetWidth, BackWallY + 3.0, 0.0), FRotator(0.0, ClosetShutYaw, 0.0));
+	if (Ferry.IsBuilt()) Telegraph.Build(this, ClosetHinge);
+	const bool bDressed = Telegraph.IsBuilt();
+	auto Block = [&](UStaticMeshComponent* Part) { if (bDressed) Proxy(Part); };
 	AddRoom(this, Office,
 		{},
 		{},
 		{ DoorGap(DoorX), WindowGap(-880.0) },
-		{ MakeGap(ClosetX, ClosetWidth, 0.0, ClosetHeight) });
-	WorldLabel(this, TEXT("TELEGRAPH"), FVector(DoorX, Office.Y0 - (Ferry.IsBuilt() ? 6.5 : 1.5), 275.0), -90.0, 30.0f, LetterPaint);
+		{ MakeGap(ClosetX, ClosetWidth, 0.0, ClosetHeight) }, bDressed);
 
 	// The counter runs along the room and stops short of the north wall: that gap is the way round to the closet.
 	const double CounterSouth = Office.X0 + Office.Thick;
 	const double CounterNorth = -425.0;
 	const double CounterY = 760.0;
-	Solid(this, FVector(0.5 * (CounterSouth + CounterNorth), CounterY, 52.5), FVector(CounterNorth - CounterSouth, 50.0, 105.0), WoodDark);
-	Deco(this, ELFShape::Box, FVector(0.5 * (CounterSouth + CounterNorth), CounterY, 106.5), FVector(CounterNorth - CounterSouth, 60.0, 3.0), WoodPale);
-	// The key, and a stack of forms.
-	Deco(this, ELFShape::Box, FVector(-640.0, CounterY, 111.0), FVector(22.0, 12.0, 6.0), IronColor);
-	Deco(this, ELFShape::Box, FVector(-720.0, CounterY, 110.0), FVector(22.0, 30.0, 4.0), PaperColor);
-
-	// The board of pinned forms, behind the counter. The one near the middle is the wire.
+	Block(Solid(this, FVector(0.5 * (CounterSouth + CounterNorth), CounterY, 52.5), FVector(CounterNorth - CounterSouth, 50.0, 105.0), WoodDark));
 	const double BoardX = -900.0;
-	Deco(this, ELFShape::Box, FVector(BoardX, BackWallY - 3.0, 150.0), FVector(170.0, 6.0, 110.0), WoodDark);
-	for (int32 Index = 0; Index < 5; ++Index)
-	{
-		const double Lift = (Index % 2 == 0) ? 4.0 : -10.0;
-		Deco(this, ELFShape::Box, FVector(BoardX - 62.0 + 31.0 * Index, BackWallY - 7.0, 152.0 + Lift), FVector(24.0, 2.0, 32.0), PaperColor);
-	}
-
-	// --- The closet, let into the back wall behind the counter. -----------------------------------
 	const double AlcoveBackY = Office.Y1 + 150.0;
-	Solid(this, FVector(ClosetX - 0.5 * ClosetWidth - 10.0, 0.5 * (Office.Y1 + AlcoveBackY) + 5.0, 120.0), FVector(20.0, AlcoveBackY - Office.Y1 + 10.0, 240.0), WoodBrown);
-	Solid(this, FVector(ClosetX + 0.5 * ClosetWidth + 10.0, 0.5 * (Office.Y1 + AlcoveBackY) + 5.0, 120.0), FVector(20.0, AlcoveBackY - Office.Y1 + 10.0, 240.0), WoodBrown);
-	Solid(this, FVector(ClosetX, AlcoveBackY, 120.0), FVector(ClosetWidth + 40.0, 20.0, 240.0), WoodBrown);
-	Solid(this, FVector(ClosetX, 0.5 * (Office.Y1 + AlcoveBackY) + 5.0, 245.0), FVector(ClosetWidth + 40.0, AlcoveBackY - Office.Y1 + 30.0, 10.0), WoodBrown);
+	Block(Solid(this, FVector(ClosetX - 0.5 * ClosetWidth - 10.0, 0.5 * (Office.Y1 + AlcoveBackY) + 5.0, 120.0), FVector(20.0, AlcoveBackY - Office.Y1 + 10.0, 240.0), WoodBrown));
+	Block(Solid(this, FVector(ClosetX + 0.5 * ClosetWidth + 10.0, 0.5 * (Office.Y1 + AlcoveBackY) + 5.0, 120.0), FVector(20.0, AlcoveBackY - Office.Y1 + 10.0, 240.0), WoodBrown));
+	Block(Solid(this, FVector(ClosetX, AlcoveBackY, 120.0), FVector(ClosetWidth + 40.0, 20.0, 240.0), WoodBrown));
+	Block(Solid(this, FVector(ClosetX, 0.5 * (Office.Y1 + AlcoveBackY) + 5.0, 245.0), FVector(ClosetWidth + 40.0, AlcoveBackY - Office.Y1 + 30.0, 10.0), WoodBrown));
 
-	// Before: shelves and a back wall.
-	for (int32 Index = 0; Index < 3; ++Index)
+	Block(AddLeaf(this, ClosetHinge, ClosetWidth, ClosetHeight, 6.0, WoodDark));
+	if (!bDressed)
 	{
-		ClosetShutOnly.Add(Deco(this, ELFShape::Box, FVector(ClosetX, AlcoveBackY - 28.0, 70.0 + 55.0 * Index), FVector(ClosetWidth - 2.0, 36.0, 4.0), WoodDark));
+		WorldLabel(this, TEXT("TELEGRAPH"), FVector(DoorX, Office.Y0 - (Ferry.IsBuilt() ? 6.5 : 1.5), 275.0), -90.0, 30.0f, LetterPaint);
+		Deco(this, ELFShape::Box, FVector(0.5 * (CounterSouth + CounterNorth), CounterY, 106.5), FVector(CounterNorth - CounterSouth, 60.0, 3.0), WoodPale);
+		// The key, and a stack of forms.
+		Deco(this, ELFShape::Box, FVector(-640.0, CounterY, 111.0), FVector(22.0, 12.0, 6.0), IronColor);
+		Deco(this, ELFShape::Box, FVector(-720.0, CounterY, 110.0), FVector(22.0, 30.0, 4.0), PaperColor);
+
+		// The board of pinned forms, behind the counter. The one near the middle is the wire.
+		Deco(this, ELFShape::Box, FVector(BoardX, BackWallY - 3.0, 150.0), FVector(170.0, 6.0, 110.0), WoodDark);
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			const double Lift = (Index % 2 == 0) ? 4.0 : -10.0;
+			Deco(this, ELFShape::Box, FVector(BoardX - 62.0 + 31.0 * Index, BackWallY - 7.0, 152.0 + Lift), FVector(24.0, 2.0, 32.0), PaperColor);
+		}
+
+		// Before: shelves and a back wall.
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			ClosetShutOnly.Add(Deco(this, ELFShape::Box, FVector(ClosetX, AlcoveBackY - 28.0, 70.0 + 55.0 * Index), FVector(ClosetWidth - 2.0, 36.0, 4.0), WoodDark));
+		}
+		ClosetShutOnly.Add(Deco(this, ELFShape::Box, FVector(ClosetX - 20.0, AlcoveBackY - 30.0, 136.0), FVector(34.0, 24.0, 18.0), PaperColor));
+		ClosetShutOnly.Add(Deco(this, ELFShape::Cylinder, FVector(ClosetX + 28.0, AlcoveBackY - 30.0, 82.0), FVector(16.0, 16.0, 20.0), TinColor));
+
+		// After: a white rectangle where the back wall was, and white light with it.
+		ClosetOpenOnly.Add(AddPart(this, ELFShape::Box, FVector(ClosetX, AlcoveBackY - 13.0, 108.0), FVector(ClosetWidth - 2.0, 4.0, 214.0), FRotator::ZeroRotator, FLinearColor(0.95f, 0.95f, 0.95f), false, false));
+		OfficeLamp = GlowLight(this, FVector(-640.0, 700.0, 250.0), OfficeLampIntensity, OfficeLampRadius, WarmLightColor);
 	}
-	ClosetShutOnly.Add(Deco(this, ELFShape::Box, FVector(ClosetX - 20.0, AlcoveBackY - 30.0, 136.0), FVector(34.0, 24.0, 18.0), PaperColor));
-	ClosetShutOnly.Add(Deco(this, ELFShape::Cylinder, FVector(ClosetX + 28.0, AlcoveBackY - 30.0, 82.0), FVector(16.0, 16.0, 20.0), TinColor));
 
-	// After: a white rectangle where the back wall was, and white light with it.
-	ClosetOpenOnly.Add(AddPart(this, ELFShape::Box, FVector(ClosetX, AlcoveBackY - 13.0, 108.0), FVector(ClosetWidth - 2.0, 4.0, 214.0), FRotator::ZeroRotator, FLinearColor(0.95f, 0.95f, 0.95f), false, false));
-	ClosetLights.Add(GlowLight(this, FVector(ClosetX, Office.Y1 + 75.0, 150.0), ClosetLightIntensity, ClosetLightRadius, ClosetLightColor));
-	// The second one stands just inside the street door and carries the white out onto the street.
-	ClosetLights.Add(GlowLight(this, FVector(DoorX, Office.Y0 + 70.0, 200.0), OfficeDoorLightIntensity, OfficeDoorLightRadius, ClosetLightColor));
-
-	// The closet door hangs on its south jamb and opens flat against the back wall.
-	ClosetHinge = AddPivot(this, FVector(ClosetX - 0.5 * ClosetWidth, BackWallY + 3.0, 0.0), FRotator(0.0, ClosetShutYaw, 0.0));
-	AddLeaf(this, ClosetHinge, ClosetWidth, ClosetHeight, 6.0, WoodDark);
-
-	OfficeLamp = GlowLight(this, FVector(-640.0, 700.0, 250.0), OfficeLampIntensity, OfficeLampRadius, WarmLightColor);
+	// The threshold carries a little of the white light out onto the street.
+	const FLinearColor Cold = bDressed ? FLinearColor(.72f, .88f, 1.f) : ClosetLightColor;
+	ClosetLights.Add(GlowLight(this, FVector(ClosetX, Office.Y1 + (bDressed ? 26 : 75), bDressed ? 149 : 150),
+		bDressed ? LFTuning::OfficeWhiteIntensity : ClosetLightIntensity,
+		bDressed ? LFTuning::OfficeWhiteRange : ClosetLightRadius, Cold));
+	ClosetLights.Add(GlowLight(this, FVector(DoorX, Office.Y0 + 70, 200),
+		bDressed ? LFTuning::OfficeThresholdIntensity : OfficeDoorLightIntensity,
+		bDressed ? LFTuning::OfficeThresholdRange : OfficeDoorLightRadius, Cold));
 
 	// Ines stands behind the counter. Anyone beside her stands toward the closet end, clear of the board.
 	const int32 Ines = PersonIndex(ELFTownsperson::Ines);
-	PersonFeet[Ines] = FVector(-640.0, 850.0, 0.0);
+	PersonFeet[Ines] = FVector(-640.0, bDressed ? 830.0 : 850.0, 0.0);
 	PersonStand[Ines] = FVector(-640.0, 665.0, 0.0);
-	PersonBeside[Ines] = FVector(130.0, 0.0, 0.0);
+	PersonBeside[Ines] = FVector(130.0, bDressed ? -8.0 : 0.0, 0.0);
 
 	// The board is looked at across the counter, from the customers' side: the point sits on the
 	// counter in line with it, so it is in reach of someone who cannot get any nearer.
@@ -1575,7 +1604,8 @@ void ALFTown::BuildLaundromat()
 		// A paddle that is always there, so a turning drum can be seen to turn even when empty.
 		AddOnPivot(this, Axle, ELFShape::Box, FVector(11.0, 0.0, 5.6), FVector(18.0, 4.0, 1.2), FLinearColor(0.30f, 0.32f, 0.35f), false);
 		// What is going round behind the glass.
-		DrumItems.Add(AddOnPivot(this, Axle, ELFShape::Box, FVector(-6.0, 9.0, 5.8), FVector(17.0, 12.0, 1.6), ColorForMachineItem(Index), false));
+		UStaticMeshComponent* Belt = Index == LFIndex(ELFMan::Marrow) ? Telegraph.FitBelt(Axle) : nullptr;
+		DrumItems.Add(Belt ? Belt : AddOnPivot(this, Axle, ELFShape::Box, FVector(-6.0, 9.0, 5.8), FVector(17.0, 12.0, 1.6), ColorForMachineItem(Index), false));
 
 		MachineLabels.Add(WorldLabel(this, FString(), FVector(MachineFrontX - 1.2, MachineY, 20.0), 180.0, 9.0f, FColor(45, 50, 55)));
 
@@ -1608,8 +1638,23 @@ void ALFTown::BuildLaundromat()
 // People
 // =========================================================================================
 
+void ALFTown::FrameInspection(const FLFInteractPoint* Point)
+{
+	if (!Telegraph.IsBuilt()) return;
+	const bool bReading = Point && Point->Kind == ELFInteractKind::Readable;
+	Telegraph.InspectSupplies(bReading && Point->Id == int32(ELFReadable::ClosetDoor));
+	// The narration repeats the label. Keep its large world lettering outside the close shot.
+	const int32 Index = LFIndex(ELFMan::Marrow);
+	if (MachineLabels.IsValidIndex(Index) && MachineLabels[Index])
+	{
+		MachineLabels[Index]->SetVisibility(!bReading || Point->Id != int32(ELFReadable::MachineMarrow));
+	}
+}
+
 const FLFFamilyPose* ALFTown::Performer(ELFFamilyRole Role) const
 {
+	if (Role == ELFFamilyRole::Wick) return ManFigures[LFIndex(ELFMan::Marrow)].Performance.Get();
+	if (Role == ELFFamilyRole::Ines) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Ines)].Performance.Get();
 	if (Role == ELFFamilyRole::Teague) return ManFigures[LFIndex(ELFMan::Teague)].Performance.Get();
 	if (Role == ELFFamilyRole::Nat) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Nat)].Performance.Get();
 	if (Role == ELFFamilyRole::Bray) return TownFigures[LFTownPrivate::PersonIndex(ELFTownsperson::Bray)].Performance.Get();
@@ -1696,6 +1741,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	ShowAll(WinchChainOut, Record.bWinchTripped);
 	Ferry.Refresh(Record.bLampOut, Record.bWinchTripped);
 	Ferry.DressBar(Record);
+	Telegraph.Refresh(Record);
 
 	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
 	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);
@@ -1902,6 +1948,10 @@ void ALFTown::SetInLaundromat(bool bInside, const FLFNightRecord& Record)
 FTransform ALFTown::GetArrivalTransform() const
 {
 	// A closer arrival for art checks. The ordinary night and all its records are unchanged.
+	if (FParse::Param(FCommandLine::Get(), TEXT("LFOffice")))
+	{
+		return FTransform(FRotator(0, 90, 0), FVector(-600, 42, 120));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("LFLanding")))
 	{
 		return FTransform(LFDeck::GangwayBottom() + FVector(-400, 0, 120));

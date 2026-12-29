@@ -6,6 +6,7 @@
 #include "World/LFFigure.h"
 #include "World/LFFerrySet.h"
 #include "World/LFFerryAudio.h"
+#include "World/LFTelegraphSet.h"
 #include "LFTown.generated.h"
 
 struct FLFNightRecord;
@@ -93,6 +94,8 @@ public:
 	void PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
 	void PlayDeckContact(ELFProp Prop);
 	const FLFFerrySet& GetFerry() const { return Ferry; }
+	const FLFTelegraphSet& GetOffice() const { return Telegraph; }
+	void FrameInspection(const FLFInteractPoint* Point);
 	const FLFFamilyPose* Performer(ELFFamilyRole Role) const;
 	UStaticMeshComponent* CargoAt(int32 ShapeIndex) const { return Cargo.FindRef(ShapeIndex).Get(); }
 
@@ -130,6 +133,8 @@ private:
 	TMap<int32, TWeakObjectPtr<UStaticMeshComponent>> Cargo;
 	UPROPERTY()
 	FLFFerryAudio FerryAudio;
+	UPROPERTY()
+	FLFTelegraphSet Telegraph;
 
 	/** Drives the ferry outside and turns the washing machines inside. */
 	virtual void Tick(float DeltaSeconds) override;
@@ -268,4 +273,5 @@ private:
 	bool bInLaundromat = false;
 	bool bFightStaging = false;
 	float BarTime = 0.0f;
+	float OfficeTime = 0.0f;
 };

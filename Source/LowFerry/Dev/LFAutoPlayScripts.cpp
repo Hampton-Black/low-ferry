@@ -4665,35 +4665,334 @@ namespace LFAutoPlayScriptsPrivate
 		});
 	}
 
+	void CheckCastMesh(ULFAutoPlaySubsystem& Auto, const TCHAR* Name)
+	{
+		// Inspect Unreal's built render buffers. UV seams can split vertices on import.
+		constexpr int32 Budget[] = {76000, 32000, 13500};
+		const FString Path = FString::Printf(TEXT("/Game/Family/SK_%s.SK_%s"), Name, Name);
+		const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *Path);
+		const FSkeletalMeshRenderData* Data = Mesh ? Mesh->GetResourceForRendering() : nullptr;
+		if (!Auto.Check(Data && Data->LODRenderData.Num() == 3, Path + TEXT(" needs three LODs"))) return;
+		int32 Previous = MAX_int32;
+		for (int32 LOD = 0; LOD < 3; ++LOD)
+		{
+			const FSkeletalMeshLODRenderData& Detail = Data->LODRenderData[LOD];
+			const FString Label = FString::Printf(TEXT("%s_lod%d"), Name, LOD);
+			const int32 Triangles = Detail.GetTotalFaces();
+			Auto.Note(Label + TEXT("_triangles"), Triangles);
+			Auto.Check(Triangles > 0 && Triangles < Previous && Triangles <= Budget[LOD], Label + TEXT(" triangle budget"));
+			Previous = Triangles;
+			if (!Auto.Check(Detail.RenderSections.Num() == 1, Label + TEXT(" expected a single section"))) continue;
+			const int32 Influences = Detail.RenderSections[0].MaxBoneInfluences;
+			Auto.Check(Influences > 0 && Influences <= 4, Label + TEXT(" skin influence count"));
+			UE_LOG(LogLowFerry, Display, TEXT("Family LOD %s triangles %d vertices %u influences %d"),
+				*Label, Triangles, Detail.GetNumVertices(), Influences);
+		}
+	}
+
+	/** Fixed lenses for the four visits. Entry, use, trade and exit use the player's own controls. */
+	void BuildWire(FSteps& Out)
+	{
+		auto View = [&Out](const FString& Name, FVector From, FVector To, float Fov)
+		{
+			Out.Add(Do(Name, [=](ULFAutoPlaySubsystem& Auto) { Auto.ShotFrom(Name, From, To, Fov); }));
+		};
+		auto Place = [&Out](FVector At, double Yaw = 90.)
+		{
+			Out.Add(Do(TEXT("take a mark"), [=](ULFAutoPlaySubsystem& Auto) { Auto.GetPlayer()->PlaceAt(At, Yaw); }));
+		};
+		auto Inspect = [&](const FString& Visit)
+		{
+			Place(FVector(-608, 322, 0));
+			Out.Add(Wait(TEXT("let the clerk settle"), .72));
+			Out.Add(Do(TEXT("check ink, closet and company ") + Visit, [](ULFAutoPlaySubsystem& Auto)
+			{
+				const ALFTown* Office = Town(Auto);
+				const FLFNightRecord& N = Rec(Auto);
+				const bool bHere = N.IsHere(ELFMan::Marrow);
+				Auto.Check(Office->GetOffice().Matches(N), TEXT("ink, clean sheet or white room differs from the night"));
+				Auto.Check(ManIsInTown(Auto, ELFMan::Marrow) == bHere, TEXT("Wick's conversation differs from his fate"));
+				if (N.DoorsOpen()) Auto.Check(Office->GetOffice().Motion().Press == 0, TEXT("a message was keyed after dark"));
+				for (ELFFamilyRole Role : {ELFFamilyRole::Ines, ELFFamilyRole::Wick})
+				{
+					const FLFFamilyPose* Pose = Office->Performer(Role);
+					const bool bClerk = Role == ELFFamilyRole::Ines;
+					if (!Auto.Check(Pose && Pose->IsPresent() == (bClerk || bHere), TEXT("wrong faces in the office"))) continue;
+					if (!Pose->IsPresent()) continue;
+					const FVector Right = Pose->Bone(TEXT("hand_r"));
+					const FVector Left = Pose->Bone(TEXT("hand_l"));
+					const FVector Head = Pose->Bone(TEXT("head"));
+					UE_LOG(LogLowFerry, Display, TEXT("Office role %d head %s hands %s / %s"), int32(Role), *Head.ToString(), *Left.ToString(), *Right.ToString());
+					Auto.Check(Head.Z > 132 && Head.Z < 175 && Left.Z > 108 && Left.Z < 122, TEXT("hand or face off its mark"));
+					if (bClerk && !N.DoorsOpen())
+					{
+						Auto.Check(FVector::Dist(Right, FVector(-614,792.5,124)) < 3, TEXT("clerk missed the key"));
+					}
+					else if (bClerk) Auto.Check(Right.Z < 104, TEXT("clerk still sending after the fight"));
+					else
+					{
+						Auto.Check(Pose->ShotOrigin(Left).Equals(Left), TEXT("Wick still has his gun in town"));
+						const bool bReturned = N.IsReturned(ELFMan::Marrow);
+						Auto.Check(bReturned ? Right.Z < 100 : FMath::Abs(Right.Z - 114.) < 2.,
+							TEXT("Wick's hands do not distinguish the two visits"));
+					}
+				}
+			}));
+			View(TEXT("counter_") + Visit, FVector(-574, 497, 164), FVector(-666, 887, 142), 89);
+			View(TEXT("wire_") + Visit, FVector(-900, 874, 163), FVector(-900, 1010, 160), 55);
+			if (Visit != TEXT("before"))
+			{
+				View(TEXT("rate_") + Visit, FVector(-569, 586, 151), FVector(-572, 815, 135), 58);
+			}
+		};
+		auto Portrait = [&Out](ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
+		{
+			Use(Out, Kind, Id);
+			Out.Add(CheckPortrait(Name));
+			Snap(Out, Shot);
+			Out.Add(ReadAll(Name));
+		};
+		Out.Add(FightCamera(false));
+		Arrive(Out);
+		Out.Add(Do(TEXT("installed office models"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckCastMesh(Auto, TEXT("Ines"));
+			CheckCastMesh(Auto, TEXT("Wick"));
+			Auto.Check(Town(Auto)->GetOffice().IsBuilt(), TEXT("office kit missing"));
+			// Looking over the starting crate at Wick used to put the lens inside a wall light.
+			for (double Side : {-1., 1.})
+			{
+				const FVector Lamp(LFDeck::FloorBounds().Max.X - 40., Side * 136., LFDeck::FloorZ + 183.);
+				FHitResult Hit;
+				Auto.GetGameWorld()->LineTraceSingleByChannel(Hit, Lamp - FVector(65, 0, 0), Lamp, ECC_Camera);
+				const UPrimitiveComponent* Guard = Hit.GetComponent();
+				Auto.Check(Guard && Hit.GetActor() == Town(Auto) && Guard->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Ignore
+					&& Guard->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Ignore, TEXT("wall light needs camera-only clearance"));
+			}
+			// The camera still retracts at the counter. The closet still blocks travel.
+			for (const FVector Axis : { FVector(-715, 600, 78), FVector(-380, 882, 84) })
+			{
+				FHitResult Hit;
+				Auto.GetGameWorld()->LineTraceSingleByChannel(Hit, Axis, Axis + FVector(0,190,0), ECC_Camera);
+				const UPrimitiveComponent* Wall = Hit.GetComponent();
+				Auto.Check(Wall && Hit.GetActor() == Town(Auto) && Wall->bHiddenInGame &&
+					Wall->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block, TEXT("expected invisible collision"));
+			}
+		}));
+		Place(FVector(-595, 82, 0));
+		View(TEXT("facade"), FVector(-1150,-242,178), FVector(-633,458,171), 66);
+		Snap(Out, TEXT("street"));
+		Out.Add(WalkRoute(TEXT("walk through the shop door"), [](ULFAutoPlaySubsystem&)
+		{
+			return TArray<FVector>{FVector(-600, 658, 0)};
+		}));
+		Snap(Out, TEXT("first_visit"));
+		Inspect(TEXT("before"));
+		Out.Add(Expect(TEXT("a stroke on the key"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Town(Auto)->GetOffice().Motion().Press > .79f;
+		}, 12.));
+		View(TEXT("key"), FVector(-580,680,165), FVector(-640,772,117), 53);
+		View(TEXT("work"), FVector(-797,657,158), FVector(-642,808,134), 47);
+		View(TEXT("staff_side"), FVector(-776,964,156), FVector(-657,761,120), 72);
+		TakeTheJob(Out, FString());
+		Look(Out, ELFReadable::WireBoard, TEXT("read_before"));
+		Out.Add(Do(TEXT("a wire alone is not a secret"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			Auto.Check(!Rec(Auto).bSecretKnown[LFIndex(ELFMan::Marrow)], TEXT("the board unlocked the call"));
+		}));
+		Portrait(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Ines), TEXT("Ines"), TEXT("the_clerk"));
+		Out.Add(Expect(TEXT("the clerk shared Wick's secret"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Rec(Auto).bSecretKnown[LFIndex(ELFMan::Marrow)];
+		}));
+		Out.Add(WalkRoute(TEXT("walk around the counter"), [](ULFAutoPlaySubsystem&)
+		{
+			return TArray<FVector>{FVector(-332, 636, 0), FVector(-344, 966, 0)};
+		}));
+		Place(FVector(-610, 113, 0));
+		View(TEXT("closed"), FVector(-384, 819, 140), FVector(-380, 1028, 137), 66);
+		Use(Out, ELFInteractKind::Readable, IdOf(ELFReadable::ClosetDoor));
+		Out.Add(Expect(TEXT("the tin and supplies"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Town(Auto)->GetOffice().Inspecting() && !GM(Auto)->IsInLaundromat() && !Rec(Auto).DoorsOpen();
+		}));
+		Snap(Out, TEXT("lamp_oil"));
+		Out.Add(ReadAll(TEXT("try the closet")));
+		Out.Add(Expect(TEXT("shut the cupboard"), [](ULFAutoPlaySubsystem& Auto) { return !Town(Auto)->GetOffice().Inspecting(); }));
+		// Follow a playable night all the way through the phone. No staged fates.
+		LearnSecret(Out, ELFMan::Teague);
+		LearnSecret(Out, ELFMan::Pike);
+		LearnSecret(Out, ELFMan::Reese);
+		StartTheFight(Out, FString());
+		Out.Add(TakeTheFight(false));
+		Out.Add(Expect(TEXT("watch Wick draw"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto& Man = Director(Auto)->GetSim().Man(ELFMan::Marrow);
+			return Man.State == ELFManState::Telegraphing && Man.Intent == ELFManIntent::Shoot;
+		}, 10.));
+		Out.Add(Wait(TEXT("reach toward his holster"), .28));
+		Out.Add(Do(TEXT("check the disarm target"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* Fight = Director(Auto);
+			const auto* Pose = Fight->Performer(ELFMan::Marrow);
+			if (!Auto.Check(Pose && Pose->IsPresent(), TEXT("no Wick on deck"))) return;
+			const FVector At = Fight->GetSim().Man(ELFMan::Marrow).Feet;
+			const double Miss = FVector::Dist(Pose->Bone(TEXT("middle_01_r")), LFDeck::DrawingHand(At));
+			Auto.Note(TEXT("hand_error_cm"), FMath::RoundToInt(Miss));
+			Auto.Check(Miss < LFDeck::HandRadius, TEXT("Wick's knuckle is outside the disarm target"));
+			Auto.ShotFrom(TEXT("brothers_gun"), At + FVector(140, 217, 121), At + FVector(0,0,82), 46);
+		}));
+		Out.Add(Expect(TEXT("Wick holds his fire"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto& Man = Director(Auto)->GetSim().Man(ELFMan::Marrow);
+			return Man.State == ELFManState::LeanedOut && Man.bFiredThisLean;
+		}, 4.));
+		Out.Add(Do(TEXT("the barrel stays downrange"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* Fight = Director(Auto);
+			const auto* Pose = Fight->Performer(ELFMan::Marrow);
+			if (!Pose) return;
+			const FVector At = Fight->GetSim().Man(ELFMan::Marrow).Feet;
+			const FVector Wrist = Pose->Bone(TEXT("hand_r"));
+			const FVector From = Pose->Bone(TEXT("upperarm_r"));
+			const FVector Muzzle = Pose->ShotOrigin(Wrist);
+			Auto.Check(FVector::Dist(Muzzle,Wrist) > 26 && FVector::Dist(Muzzle,Wrist) < 41,
+				TEXT("Wick's muzzle has left his hand"));
+			Auto.Check((Wrist - From).Dot((Auto.GetPlayer()->GetChestLocation() - From).GetSafeNormal()) > 38.,
+				TEXT("Wick never brings his gun to bear"));
+			Auto.ShotFrom(TEXT("held_fire"), At + FVector(152,194,148), At + FVector(7,0,125), 48, 2);
+		}));
+		Out.Add(BendKill(ELFMan::Marrow, TEXT("bent_line")));
+		Out.Add(ShootLamp(FString()));
+		Out.Add(CallMan(ELFMan::Teague));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Reese));
+		AfterTheFight(Out);
+		Out.Add(Do(TEXT("one empty place in town"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckFate(Auto, ELFMan::Marrow, ELFManFate::Dead);
+			CheckEqual(Auto, Rec(Auto).Population(), 8, TEXT("population"));
+			CheckNothingNamesTheForgotten(Auto);
+		}));
+		Inspect(TEXT("forgotten"));
+		Talk(Out, ELFTownsperson::Ines, TEXT("no_record"));
+		Look(Out, ELFReadable::WireBoard, TEXT("read_forgotten"));
+		Place(FVector(-610, 113, 0));
+		View(TEXT("after_dark"), FVector(-1150,-242,178), FVector(-633,458,171), 66);
+		View(TEXT("open"), FVector(-384,819,140), FVector(-380,1028,137), 66);
+		ThroughTheCloset(Out);
+		Out.Add(ReadAll(TEXT("first visit to the machines"), false));
+		auto Machine = [&Out](bool bTurning, const TCHAR* Shot)
+		{
+			Look(Out, ELFReadable::MachineMarrow, Shot);
+			Out.Add(Until(TEXT("inspect the belt and axle"), 4.,
+				[bTurning, bFirst = true, Start = FQuat::Identity](ULFAutoPlaySubsystem& Auto) mutable
+			{
+				TInlineComponentArray<UStaticMeshComponent*> Parts(Town(Auto));
+				for (const UStaticMeshComponent* Part : Parts)
+				{
+					if (!Part->GetStaticMesh() || Part->GetStaticMesh()->GetFName() != FName(TEXT("SM_OfficeBelt"))) continue;
+					if (bFirst)
+					{
+						bFirst = false;
+						Start = Part->GetComponentQuat();
+						return false;
+					}
+					Auto.Check(Part->IsVisible() == bTurning && !Part->GetComponentQuat().Equals(Start, .00001) == bTurning,
+						TEXT("the belt and drum disagree with Wick's fate"));
+					return true;
+				}
+				Auto.Fail(TEXT("gun belt missing from kit"));
+				return true;
+			}));
+		};
+		Machine(true, TEXT("belt"));
+		PickUpPhone(Out);
+		Say(Out, TEXT("Wick Marrow."));
+		Say(Out, TEXT("He held his fire."));
+		Say(Out, TEXT("What will it cost?"));
+		Say(Out, TEXT("I'll spend a round."));
+		Out.Add(WaitOfferUp());
+		Out.Add(Do(TEXT("his name can be bought back"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckOfferOnScreen(Auto, {ELFReturned::Marrow, ELFReturned::OtherLine, ELFReturned::Nobody});
+			Auto.Check(Rec(Auto).IsForgotten(ELFMan::Marrow) && Rec(Auto).LiveRounds() == 3, TEXT("the call changed his fate before paying"));
+		}));
+		Snap(Out, TEXT("price"));
+		ChooseByReturned(Out, ELFReturned::Marrow, TEXT("line"));
+		Out.Add(Expect(TEXT("one cartridge restores the wire"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& N = Rec(Auto);
+			return N.LiveRounds() == 2 && N.IsReturned(ELFMan::Marrow) && N.CasingMan[0] == INDEX_NONE && Town(Auto)->GetOffice().Matches(N);
+		}));
+		Machine(false, TEXT("empty"));
+		BackThroughTheDoor(Out);
+		Snap(Out, TEXT("step_out"));
+		Inspect(TEXT("returned"));
+		auto WickHead = [](ULFAutoPlaySubsystem& Auto)
+		{
+			TInlineComponentArray<UPoseableMeshComponent*> Bodies(Town(Auto));
+			for (const UPoseableMeshComponent* Body : Bodies)
+			{
+				if (Body->GetSkinnedAsset() && Body->GetSkinnedAsset()->GetFName() == TEXT("SK_Wick"))
+					return Body->GetSocketQuaternion(TEXT("head"));
+			}
+			Auto.Fail(TEXT("cannot check Wick's gaze"));
+			return FQuat::Identity;
+		};
+		const TSharedRef<FQuat> FacingStreet = MakeShared<FQuat>(FQuat::Identity);
+		Out.Add(Do(TEXT("walk into Wick's view"), [=](ULFAutoPlaySubsystem& Auto)
+		{
+			*FacingStreet = WickHead(Auto);
+			Auto.GetPlayer()->PlaceAt(FVector(-794, 599, 0), 90.);
+		}));
+		Out.Add(Wait(TEXT("he follows the caller"), .72));
+		Out.Add(Do(TEXT("watching"), [=](ULFAutoPlaySubsystem& Auto)
+		{
+			const double Degrees = FMath::RadiansToDegrees(FacingStreet->AngularDistance(WickHead(Auto)));
+			Auto.Note(TEXT("Wick_head_turn_degrees"), FMath::RoundToInt(Degrees));
+			Auto.Check(Degrees > 20, TEXT("returned Wick did not follow the player across the room"));
+			Auto.ShotFrom(TEXT("watching"), FVector(-753,623,157), FVector(-527,815,139), 41);
+		}));
+		Talk(Out, ELFTownsperson::Ines, TEXT("your_name"));
+		Portrait(ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"), TEXT("he_remembers"));
+		Look(Out, ELFReadable::WireBoard, TEXT("read_returned"));
+
+		// Go through the real last door. Now let him walk off the deck alive.
+		NightCardStepThrough(Out);
+		Out.Add(Do(TEXT("the cupboard and ink reset"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& N = Rec(Auto);
+			Auto.Check(!N.IsHere(ELFMan::Marrow) && Town(Auto)->GetOffice().Matches(N), TEXT("the office carried over"));
+		}));
+		TakeTheJob(Out, FString());
+		for (int32 I = 0; I < LFManCount; ++I) LearnSecret(Out, LFManAt(I));
+		StartTheFight(Out, FString());
+		Out.Add(TakeTheFight());
+		Out.Add(ShootLamp(FString()));
+		Out.Add(CallMan(ELFMan::Teague));
+		Out.Add(CallMan(ELFMan::Pike));
+		Out.Add(CallMan(ELFMan::Marrow, TEXT("call_wick")));
+		Out.Add(ShootWinch(FString()));
+		Out.Add(CallMan(ELFMan::Reese));
+		AfterTheFight(Out);
+		Out.Add(Do(TEXT("the gun was never needed"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckFate(Auto, ELFMan::Marrow, ELFManFate::BackedDown);
+			CheckEqual(Auto, Rec(Auto).MenDead(), 0, TEXT("men killed on the second night"));
+		}));
+		Inspect(TEXT("spared"));
+		Portrait(ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"), TEXT("the_rate"));
+		Talk(Out, ELFTownsperson::Ines, TEXT("same_rate"));
+	}
+
 	/** Short visual fixtures. Night scripts separately test earning each outcome through the fight and call. */
 	void BuildFamily(FSteps& Out)
 	{
 		Out.Add(Do(TEXT("check the installed family meshes"), [](ULFAutoPlaySubsystem& Auto)
 		{
-			// Inspect Unreal's built render buffers. UV seams can split vertices on import.
-			constexpr int32 Budget[] = {76000, 32000, 13500};
-			for (const TCHAR* Name : {TEXT("Bray"), TEXT("Nat"), TEXT("Teague")})
-			{
-				const FString Path = FString::Printf(TEXT("/Game/Family/SK_%s.SK_%s"), Name, Name);
-				const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *Path);
-				const FSkeletalMeshRenderData* Data = Mesh ? Mesh->GetResourceForRendering() : nullptr;
-				if (!Auto.Check(Data && Data->LODRenderData.Num() == 3, Path + TEXT(" needs three LODs"))) continue;
-				int32 Previous = MAX_int32;
-				for (int32 LOD = 0; LOD < 3; ++LOD)
-				{
-					const FSkeletalMeshLODRenderData& Detail = Data->LODRenderData[LOD];
-					const FString Label = FString::Printf(TEXT("%s_lod%d"), Name, LOD);
-					const int32 Triangles = Detail.GetTotalFaces();
-					Auto.Note(Label + TEXT("_triangles"), Triangles);
-					Auto.Check(Triangles > 0 && Triangles < Previous && Triangles <= Budget[LOD], Label + TEXT(" triangle budget"));
-					Previous = Triangles;
-					if (!Auto.Check(Detail.RenderSections.Num() == 1, Label + TEXT(" expected a single section"))) continue;
-					const int32 Influences = Detail.RenderSections[0].MaxBoneInfluences;
-					Auto.Check(Influences > 0 && Influences <= 4, Label + TEXT(" skin influence count"));
-					UE_LOG(LogLowFerry, Display, TEXT("Family LOD %s triangles %d vertices %u influences %d"),
-						*Label, Triangles, Detail.GetNumVertices(), Influences);
-				}
-			}
+			for (const TCHAR* Name : {TEXT("Bray"), TEXT("Nat"), TEXT("Teague")}) CheckCastMesh(Auto, Name);
 		}));
 		auto View = [&Out](const TCHAR* Name, FVector From, FVector To, float Fov)
 		{
@@ -5067,6 +5366,11 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 	if (ScriptName == TEXT("animation"))
 	{
 		LFAutoPlayScriptsPrivate::BuildAnimation(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("wire"))
+	{
+		LFAutoPlayScriptsPrivate::BuildWire(Out);
 		return true;
 	}
 	if (ScriptName == TEXT("family"))

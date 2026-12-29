@@ -289,6 +289,8 @@ FLFFigureLook LFFigureKit::LookFor(ELFMan Man)
 		Look.Skin = FLinearColor(0.74f, 0.57f, 0.44f);
 		break;
 	case ELFMan::Marrow:
+		Look.Family = ELFFamilyRole::Wick;
+		if (!FParse::Param(FCommandLine::Get(), TEXT("LFBlockout"))) Look.Height = 179.0;
 		Look.Coat = FLinearColor(0.62f, 0.45f, 0.15f);
 		Look.Legs = FLinearColor(0.18f, 0.14f, 0.09f);
 		Look.Hat = FLinearColor(0.30f, 0.22f, 0.10f);
@@ -335,6 +337,7 @@ FLFFigureLook LFFigureKit::LookFor(ELFTownsperson Who)
 		Look.Height = 162.0;
 		break;
 	case ELFTownsperson::Ines:
+		Look.Family = ELFFamilyRole::Ines;
 		Look.Coat = FLinearColor(0.10f, 0.25f, 0.17f);
 		Look.Legs = FLinearColor(0.09f, 0.12f, 0.10f);
 		Look.Skin = FLinearColor(0.64f, 0.47f, 0.36f);

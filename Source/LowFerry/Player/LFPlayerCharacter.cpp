@@ -181,13 +181,23 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 
 	namespace Local = LFPlayerCharacterPrivate;
 
+	// Fit the shoulder camera through the shop entrance. The normal collision test
+	// still runs when Haldane backs up to the files or the closet door.
+	const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
+	const ALFTown* Room = Game ? Game->GetTown() : nullptr;
+	const double Inside = Room ? Room->GetOffice().InteriorWeight(GetActorLocation()) : 0.;
+	CameraBoom->TargetArmLength = FMath::Lerp(Local::BoomLength, LFTuning::OfficeCameraLength, float(Inside));
+	CameraBoom->SocketOffset.Y = FMath::Lerp(Local::ShoulderOffset, double(LFTuning::OfficeCameraShoulder), Inside);
+
 	// With a wall at his back the boom is cut short and his own coat would fill the view.
 	// Two distances, so the figure does not flicker at the edge.
 	bool bClose = false;
 	if (!bFirstPerson)
 	{
 		const double Reach = FVector::Dist(ThirdPersonCamera->GetComponentLocation(), GetActorLocation());
-		bClose = bCameraClose ? Reach < Local::CameraClearBeyond : Reach < Local::CameraCloseWithin;
+		const double Limit = bCameraClose ? FMath::Lerp(Local::CameraClearBeyond, LFTuning::OfficeCameraClear, Inside)
+			: FMath::Lerp(Local::CameraCloseWithin, LFTuning::OfficeCameraHide, Inside);
+		bClose = Reach < Limit;
 	}
 	if (bClose != bCameraClose)
 	{
@@ -198,7 +208,7 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 
 double ALFPlayerCharacter::GetShoulderOffset() const
 {
-	return LFPlayerCharacterPrivate::ShoulderOffset;
+	return CameraBoom->SocketOffset.Y;
 }
 
 void ALFPlayerCharacter::BuildFigure()
@@ -374,13 +384,44 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 	const bool bWasFramed = SubjectFov > 0;
 	SubjectFov = SubjectTime = 0;
 	const ALFGameMode* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
-	const ALFTown* Room = Game ? Game->GetTown() : nullptr;
+	ALFTown* Room = Game ? Game->GetTown() : nullptr;
+	const bool bOffice = Room && Room->GetOffice().IsBuilt();
+	const bool bCloset = bOffice && Point && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::ClosetDoor);
+	if (bOffice) Room->FrameInspection(Point);
 	if (Point && Room && Room->GetFerry().IsBuilt())
 	{
 		const bool bBray = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Bray);
 		const bool bNat = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Nat);
 		const bool bTeague = Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Teague);
-		if (bBray || bNat || bTeague)
+		const bool bInes = bOffice && Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Ines);
+		const bool bWick = bOffice && Point->Kind == ELFInteractKind::Man && Point->Id == LFIndex(ELFMan::Marrow);
+		if (bInes || bWick)
+		{
+			const FVector Feet(Point->Location.X, Point->Location.Y, 0);
+			SubjectFrom = Feet + FVector(bInes ? 27 : -35, -173, bInes ? 153 : 159);
+			SubjectAt = Feet + FVector(0, -10, bInes ? 133 : 140);
+			SubjectFov = 52;
+		}
+		else if (bCloset)
+		{
+			SubjectAt = Point->Location + FVector(0, 128, -2);
+			SubjectFrom = Point->Location + FVector(4, -41, 25);
+			SubjectFov = 54;
+		}
+		else if (bOffice && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::WireBoard))
+		{
+			// Leave room under the signature for the inspection caption.
+			SubjectAt = Point->Location + FVector(0, 250, 21);
+			SubjectFrom = SubjectAt + FVector(0, -161, 4);
+			SubjectFov = 49;
+		}
+		else if (bOffice && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::MachineMarrow))
+		{
+			SubjectAt = Point->Location + FVector(-4, 0, -50);
+			SubjectFrom = SubjectAt + FVector(-103, 8, 8);
+			SubjectFov = 61;
+		}
+		else if (bBray || bNat || bTeague)
 		{
 			const FVector Feet(Point->Location.X, Point->Location.Y, LFDeck::FloorZ);
 			const FVector TowardGuest = (Point->StandFeet - Feet).GetSafeNormal2D();

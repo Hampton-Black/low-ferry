@@ -9,7 +9,7 @@ The setting, the names and every line are original. The design is in [docs/specs
 ## What you need
 
 - A Mac with Unreal Engine 5.9 installed from the Epic launcher (the scripts look in `/Users/Shared/Epic Games/UE_5.9`; set `UE_ROOT` if yours is elsewhere) and Xcode.
-- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry and its sounds live in `Content/Ferry`. Bray, Nat, Teague and both photographs live in `Content/Family`. Missing character art falls back to grey figures. Missing ferry meshes restore the original deck.
+- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry, telegraph office and their sounds live in `Content/Ferry`. Bray, Nat, Teague, Ines, Wick and both photographs live in `Content/Family`. Missing character art falls back to grey figures. Missing ferry meshes restore the original deck.
 
 ## Build and play
 
@@ -22,6 +22,8 @@ Opens the game in a window. If the game has not been compiled yet, or the source
 For a quick look at the new ferry use `Scripts/play.sh -LFLanding -Seed=2`. Walk up the gangway and through the saloon doors at dusk. To jump to the fight, use `Scripts/play.sh -LFDeck -Seed=2`. Append `-LFBlockout` for the original deck and lighting or `-nosound` for a quiet run. The [deck playtest](docs/specs/2026-12-28-07-ferry-deck.md) covers shot reactions, performance, comparisons and the [Blender sources](SourceArt/Ferry/README.md).
 
 For [the family playtest](docs/specs/2026-12-28-08-the-family-at-the-bar.md), start at the landing. Walk to the low EXPRESS crate in the middle of the deck. Face its long side and press **X** to vault. Step inside and use **E** at the framed photograph, the open log, Nat and Bray. Come back after the fight and see what changed before you answer the phone.
+
+For [the telegraph office](docs/specs/2026-12-28-09-the-wire.md), run `Scripts/play.sh -LFOffice -Seed=2`. This starts you across the street with the job still open. Listen for Ines at the key. Use **E** at the board on the right and try the supplies closet around the left end of the counter. Take Bray's job, then come back and ask Ines about the wire.
 
 For a short character playtest, start `Scripts/play.sh -LFDeck` in third person. Let him draw and settle behind the crate. Hold Q to rise, fire at the lamp, then aim at a listening man on the next breath and press F. Watch the muzzle lift on a shot and drop when he speaks. V switches cameras. The hero and gun are hidden in first person.
 
@@ -136,6 +138,7 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `ferry` | Checks both gates, the lamp and the winch from arrival through victory. Saves twenty views. Add `-LFBlockout` for the old set or `-LFProfile` for frame times. |
 | `bell -Seed=2` | Waits for Pike at his last cover. Checks one reflection, broken glass, a disarm, four rounds left and no deaths. |
 | `traversal -Seed=2` | Walks through the door, switches speeds, crouches, jumps, crosses cargo with and without the gun, tests collision on return and rises in both views. |
+| `wire -Seed=2` | Plays two nights. Checks the board, the key, the cupboard, Wick's held shot, the cartridge trade and the way he turns at the counter. Saves matching views before and after each choice. |
 | `family -Seed=2` | Checks the seated boy, hands on the bar, both photographs, the ledger, the glass and Teague's drawing hand. Stages the three outcomes. For a continuous playthrough use `night-kill`. |
 | `haldane` | Checks the rig and footsteps, one visible gun, both cameras, chamber counts, two warning shots, four surrenders and reholstering. Includes side views with the HUD hidden. |
 | `animation` | Checks both source clips, plays five gestures in profile and saves sixteen frames. Use `-LFAnim=A` for the original. |
@@ -158,8 +161,8 @@ A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` i
 
 ## Known limits
 
-- Haldane, Bray, Nat, Teague and the ferry have an art pass. The rest of the cast, most of the street and the laundromat are grey-box placeholders. Performances use body motion and head turns. There is no lip sync. Vaulting is limited to eligible deck cargo.
-- The gangway, deck and saloon have environmental sound. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
+- Haldane, Bray, Nat, Teague, Ines, Wick, the ferry and the telegraph office have an art pass. The remaining cast, most of the street and most of the laundromat use greybox placeholders. Performances use body motion and head turns. There is no lip sync. Vaulting is limited to eligible deck cargo.
+- The gangway, deck and saloon have environmental sound. The telegraph key clicks while Ines is sending. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
 - The input tests stop in the fight. Typing on the phone is proven only by playing.
 

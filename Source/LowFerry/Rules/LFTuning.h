@@ -121,16 +121,42 @@ namespace LFTuning
 	inline constexpr float BarPendantInnerAngle = 32.0f;
 	inline constexpr float BarPendantOuterAngle = 72.0f;
 	inline constexpr float BarPendantShadowScale = 0.5f;
-	inline constexpr double BarDetailReach = 1050.0;
-	inline constexpr float BarDetailSeconds = 4.0f;
-	inline constexpr double BarPortraitReach = 275.0;
-	inline constexpr double BarPortraitRearMargin = 20.0;
+	inline constexpr double FaceDetailReach = 1050.0;
+	inline constexpr float FaceDetailSeconds = 4.0f;
+	inline constexpr double PortraitReach = 275.0;
+	inline constexpr double PortraitRearMargin = 20.0;
+	inline constexpr double CounterPoseReach = 1250.0;
+	inline constexpr float DistantPoseInterval = .12f;
+
+	// Ines works a short phrase, waits, then straightens the paper. Real seconds.
+	inline constexpr float TelegraphPeriod = 8.6f;
+	inline constexpr float TelegraphThrow = 7.3f;
+	inline constexpr float TelegraphContact = .69f;
+	inline constexpr float TelegraphGain = .32f;
+	inline constexpr double TelegraphReach = 590.0;
+	inline constexpr float OfficePendantIntensity = 2400.f;
+	inline constexpr float OfficePendantRange = 475.f;
+	inline constexpr float OfficeThresholdIntensity = 5000.f;
+	inline constexpr float OfficeThresholdRange = 795.f;
+	inline constexpr float OfficeWhiteIntensity = 3850.f;
+	inline constexpr float OfficeWhiteRange = 481.f;
+	inline constexpr float OfficeFillIntensity = 720.f;
+	inline constexpr float OfficeBoardIntensity = 620.f;
+	inline constexpr float SupplyIntensity = 370.f;
+	inline constexpr float OfficeCameraLength = 128.f;
+	inline constexpr float OfficeCameraShoulder = 54.f;
+	inline constexpr double OfficeCameraHide = 108.;
+	inline constexpr double OfficeCameraClear = 133.;
 
 	// Shot presentation. The simulated result remains fixed on the firing tick.
 	inline constexpr float StraightTravelSeconds = 0.14f;
 	inline constexpr float TrickTravelSeconds = 0.34f;
 	inline constexpr float ShotAfterglowSeconds = 0.19f;
 	inline constexpr float RecoilSeconds = 0.25f;
+	// Wick raises the unfired gun, holds the sight line, then eases out of it.
+	// Both motions fit inside the existing lean on his own clock.
+	inline constexpr float WickRaiseSeconds = .27f;
+	inline constexpr float WickLowerSeconds = .19f;
 	inline constexpr float LowerToSpeakSeconds = 0.80f;
 	inline constexpr float TakeBlendSeconds = 0.12f;
 	inline constexpr float CapturedLowerSeconds = 0.43f;

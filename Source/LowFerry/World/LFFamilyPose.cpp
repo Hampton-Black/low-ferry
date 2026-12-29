@@ -11,6 +11,7 @@
 #include "Rules/LFFightSim.h"
 #include "Rules/LFNightRecord.h"
 #include "Rules/LFTuning.h"
+#include "World/LFTelegraphSet.h"
 
 namespace LFFamilyPosePrivate
 {
@@ -43,7 +44,16 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 {
 	using namespace LFFamilyPosePrivate;
 	Role = InRole;
-	const TCHAR* Name = Role == ELFFamilyRole::Bray ? TEXT("Bray") : Role == ELFFamilyRole::Nat ? TEXT("Nat") : TEXT("Teague");
+	const TCHAR* Name;
+	switch (Role)
+	{
+	case ELFFamilyRole::Bray: Name = TEXT("Bray"); break;
+	case ELFFamilyRole::Nat: Name = TEXT("Nat"); break;
+	case ELFFamilyRole::Teague: Name = TEXT("Teague"); break;
+	case ELFFamilyRole::Ines: Name = TEXT("Ines"); break;
+	case ELFFamilyRole::Wick: Name = TEXT("Wick"); break;
+	default: return false;
+	}
 	const FString Path = FString::Printf(TEXT("/Game/Family/SK_%s.SK_%s"), Name, Name);
 	USkeletalMesh* Skin = LoadObject<USkeletalMesh>(nullptr, *Path, nullptr, LOAD_NoWarn);
 	if (!Skin) return false;
@@ -77,7 +87,7 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 		if (Parent[I] == Arms[1].End || Fingers.Contains(Parent[I])) Fingers.Add(I);
 	}
 	Scale = Height / 187.0;
-	Time = Role == ELFFamilyRole::Nat ? 4.9 : Role == ELFFamilyRole::Teague ? 2.7 : .43;
+	Time = Role == ELFFamilyRole::Nat ? 4.9 : Role == ELFFamilyRole::Teague ? 2.7 : Role == ELFFamilyRole::Wick ? 1.5 : .43;
 	Body = NewObject<UPoseableMeshComponent>(Root->GetOwner());
 	Attach(Body, Root);
 	Body->SetRelativeScale3D(FVector(Scale));
@@ -96,7 +106,7 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 			Metal(Revolver, TEXT("Trigger"), LFRevolver::Trigger);
 		}
 	}
-	UE_LOG(LogLowFerry, Display, TEXT("%s: %d bones, %d LODs, %.0f cm on %s"), Name, Rig.GetNum(), Skin->GetLODNum(), Height, bFighter ? TEXT("deck") : TEXT("bar"));
+	UE_LOG(LogLowFerry, Display, TEXT("%s: %d bones, %d LODs, %.0f cm on %s"), Name, Rig.GetNum(), Skin->GetLODNum(), Height, bFighter ? TEXT("deck") : TEXT("counter"));
 	return true;
 }
 
@@ -170,11 +180,11 @@ FVector FLFFamilyPose::Arm(int32 Side, const FVector& To, const FVector& Pole, c
 	return Wrist;
 }
 
-void FLFFamilyPose::PlantHand(int32 Side, const FVector& Wrist, const FVector& Along)
+void FLFFamilyPose::PlantHand(int32 Side, const FVector& Wrist, const FVector& Along, double ElbowOut)
 {
 	const double Sign = Side ? 1. : -1.;
 	const FQuat Palm = FRotationMatrix::MakeFromXY(Along * -Sign, FVector::DownVector * Sign).ToQuat();
-	Arm(Side, Wrist / Scale, FVector(-.84, Sign * .71, -1.34), Palm);
+	Arm(Side, Wrist / Scale, FVector(-.84, Sign * ElbowOut, -1.34), Palm);
 	// Relax the whole open hand, including the thumb. The idle clip curls the last two fingers.
 	for (int32 I = Arms[Side].End + 1; I < Local.Num(); ++I)
 	{
@@ -225,29 +235,37 @@ void FLFFamilyPose::Sit()
 	}
 }
 
+bool FLFFamilyPose::BeginCounter(float Seconds, const FVector& Guest, bool bSpeaking, bool& bNear)
+{
+	// Ask for the face maps on approach, even if the man has yet to appear.
+	// The request expires on its own after the player leaves.
+	const double Now = FApp::GetCurrentTime();
+	if (Now >= NextDetailRequest && Guest.SizeSquared2D() < FMath::Square(LFTuning::FaceDetailReach))
+	{
+		Body->PrestreamTextures(LFTuning::FaceDetailSeconds, false);
+		NextDetailRequest = Now + LFTuning::FaceDetailSeconds * 0.5;
+	}
+	if (!IsPresent()) return false;
+	BeginPose(Seconds);
+	Rebuild();
+	bNear = Guest.SizeSquared2D() < FMath::Square(LFTuning::PortraitReach)
+		&& Guest.X > -LFTuning::PortraitRearMargin;
+	// Have the existing nearest mesh ready before the camera jumps to the face.
+	// SetForcedLOD is one based, with zero returning control to screen size.
+	const int32 Detail = bNear || bSpeaking ? 1 : 0;
+	if (Body->GetForcedLOD() != Detail) Body->SetForcedLOD(Detail);
+	Lean = FMath::FInterpTo(Lean, bSpeaking ? 1.f : 0.f, Seconds, 7.f);
+	return true;
+}
+
 void FLFFamilyPose::AtBar(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, UStaticMeshComponent* Cloth)
 {
 	if (!Body) return;
 	const FTransform& Facing = Body->GetAttachParent()->GetComponentTransform();
 	const FVector Guest = Facing.InverseTransformPosition(Player);
-	// Ask for the face maps on approach, even when Teague has yet to appear.
-	// The request expires on its own after the player leaves the bar.
-	const double Now = FApp::GetCurrentTime();
-	if (Now >= NextDetailRequest && Guest.SizeSquared2D() < FMath::Square(LFTuning::BarDetailReach))
-	{
-		Body->PrestreamTextures(LFTuning::BarDetailSeconds, false);
-		NextDetailRequest = Now + LFTuning::BarDetailSeconds * 0.5;
-	}
-	if (!IsPresent()) return;
-	BeginPose(Seconds);
-	Rebuild();
+	bool bNear;
+	if (!BeginCounter(Seconds, Guest, bSpeaking, bNear)) return;
 	const FRotator Eyes = (Guest - Pose[Head].GetLocation() * Scale).Rotation();
-	const bool bNear = Guest.SizeSquared2D() < FMath::Square(LFTuning::BarPortraitReach)
-		&& Guest.X > -LFTuning::BarPortraitRearMargin;
-	// Have the existing nearest mesh ready before the camera jumps to the face.
-	// SetForcedLOD is one based, with zero returning control to screen size.
-	const int32 Detail = bNear || bSpeaking ? 1 : 0;
-	if (Body->GetForcedLOD() != Detail) Body->SetForcedLOD(Detail);
 	const bool bHere = Night.IsHere(ELFMan::Teague);
 	const bool bReturned = Night.IsReturned(ELFMan::Teague);
 	const bool bGone = Night.IsForgotten(ELFMan::Teague);
@@ -256,7 +274,6 @@ void FLFFamilyPose::AtBar(float Seconds, const FVector& Player, const FLFNightRe
 	const double Breath = FMath::Sin(Time * 1.46);
 	const double Glance = FMath::SmoothStep(.27, .77, FMath::Sin(Time * .75));
 	// Pause at a word rather than sliding the rag away from a planted hand.
-	Lean = FMath::FInterpTo(Lean, bSpeaking ? 1.f : 0.f, Seconds, 7.f);
 	if (Role == ELFFamilyRole::Bray)
 	{
 		Work += Seconds * (1 - Lean);
@@ -312,6 +329,55 @@ void FLFFamilyPose::AtBar(float Seconds, const FVector& Player, const FLFNightRe
 	Finish();
 }
 
+void FLFFamilyPose::AtOffice(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFDeskMotion& Desk)
+{
+	if (!Body) return;
+	const FVector Guest = Body->GetAttachParent()->GetComponentTransform().InverseTransformPosition(Player);
+	bool bNear;
+	if (!BeginCounter(Seconds, Guest, bSpeaking, bNear)) return;
+
+	const bool bReturned = Night.IsReturned(ELFMan::Marrow);
+	const bool bAtCounter = Night.IsHere(ELFMan::Marrow);
+	const FRotator Eyes = (Guest - Pose[Head].GetLocation() * Scale).Rotation();
+	const double Glance = FMath::SmoothStep(.41, .93, FMath::Sin(Time * .88));
+	double Yaw, Pitch;
+	if (Role == ELFFamilyRole::Ines)
+	{
+		// Press with the right hand while the left draws the loose pages square.
+		const double Align = Desk.Square, Press = Desk.Press;
+		Turn(Back, FRotator(-8 + 6 * Lean, 3.5 - Align * 8, -2 + Align * 2));
+		// Lift first, clear the edge, then let her wrist fall beside her waistcoat.
+		Withdraw = FMath::FInterpConstantTo(Withdraw, bSpeaking || Night.DoorsOpen() ? 1.f : 0.f, Seconds, 2.05f);
+		const double Pull = FMath::SmoothStep(0., .65, double(Withdraw));
+		const double Drop = FMath::SmoothStep(.43, 1., double(Withdraw));
+		const double Lift = 124.04 - 1.27 * Press + 5.25 * FMath::Sin(PI * Pull) - 33.7 * Drop;
+		const FVector Along = FMath::Lerp(FVector(1, -.25, .084), FVector(.16, -.02, -1), Drop);
+		PlantHand(1, FVector(37.55 - 27.6 * Pull, 26.25 - 3.1 * Drop, Lift), Along, 1.35);
+		PlantHand(0, FVector(44.8 + 2.3 * Align, -25 + 2.85 * Align, 117.04), FVector(1, .12 - Align * .09, .04), 1.02);
+		const bool bMeet = bNear && Guest.X > 0 && (bSpeaking || Glance > .6);
+		Yaw = bMeet ? Eyes.Yaw : bAtCounter && !bReturned ? 36 + 9 * Glance : 11 - 32 * Align;
+		Pitch = bMeet ? Eyes.Pitch + 6 : bAtCounter && !bReturned ? 5 : -24 + 6 * Glance;
+		Yaw = FMath::Lerp(Yaw, 6., double(Lean));
+		Pitch = FMath::Lerp(Pitch, 3.5, double(Lean));
+	}
+	else
+	{
+		// The same boots in the same place. Before a return he's asking her the rate.
+		// Afterwards he leaves the pen alone and follows the caller along the counter.
+		const bool bWatch = bReturned && Guest.X > -12 && Guest.SizeSquared2D() < FMath::Square(600.);
+		const double Twist = (1 - Lean) * (bReturned ? (bWatch ? FMath::Clamp(Eyes.Yaw * .31, -18., 18.) : -3.) : -23.);
+		Turn(Back, FRotator(bReturned ? -3 : -10, Twist, bReturned ? 1. : -3.));
+		PlantHand(0, FVector(40, -24, 114.03), FVector(1, .17, .06));
+		if (!bReturned) PlantHand(1, FVector(35, 24, 114.1), FVector(1, -.32, .07));
+		Yaw = bReturned ? (bWatch ? Eyes.Yaw - Twist : -12 + Glance * 18) : -44. + 22 * Glance;
+		Pitch = bReturned ? (bWatch ? Eyes.Pitch + 1.5 : -3.) : 2. - Glance * 16;
+		Yaw = FMath::Lerp(Yaw, -9., double(Lean));
+		Pitch = FMath::Lerp(Pitch, bReturned ? -2. : 6., double(Lean));
+	}
+	LookAt(Yaw, Pitch + Lean * FMath::Sin(Time * 4.35) * 1.47, Seconds);
+	Finish();
+}
+
 void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& Player, bool bDrawing)
 {
 	using namespace LFFamilyPosePrivate;
@@ -326,7 +392,10 @@ void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& P
 	};
 	SitLow = Ease(SitLow, Man.IsCrouched(), 6.7f);
 	Stride = Ease(Stride, Man.bMoving, 7.2f);
-	Lean = Ease(Lean, bDrawing, 8.5f);
+	const bool bWickAiming = Role == ELFFamilyRole::Wick && bAiming;
+	Lean = bWickAiming
+		? 1.f - FMath::SmoothStep(0.f, LFTuning::WickRaiseSeconds, LFTuning::LeanSeconds - Man.TimeLeft)
+		: Ease(Lean, bDrawing, 8.5f);
 	Collapse = Ease(Collapse, bDown, bDown ? 2.86f : 30.f);
 	BeginPose(bDown ? 0 : Seconds);
 	if (Man.bMoving)
@@ -371,11 +440,16 @@ void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& P
 				// The previous frame's barrel is where the director starts the shot.
 				// Follow his own clock so the kick slows down in Stillness.
 				const float Since = LFTuning::LeanSeconds - Man.TimeLeft - LFTuning::LeanFireAt;
-				const float T = Man.bFiredThisLean ? FMath::Clamp(Since / LFTuning::RecoilSeconds, 0.f, 1.f) : 0.f;
+				// The sim also consumes the beat when Wick holds his fire.
+				const bool bFired = Man.bFiredThisLean && !bWickAiming;
+				const float T = bFired ? FMath::Clamp(Since / LFTuning::RecoilSeconds, 0.f, 1.f) : 0.f;
 				const float Kick = FMath::SmoothStep(0.f, .19f, T) * (1.f - FMath::SmoothStep(.19f, 1.f, T));
 				const FRotator Aim = (Target / Scale - Shoulder).Rotation();
 				const FRotator Lift = Aim + FRotator(16 * Kick, 1.5 * Kick, -4 * Kick);
-				Gun = FTransform(Lift, Shoulder + Aim.Vector() * (61 - 5 * Kick) + FVector(0, -5, 2.8 + 6 * Kick));
+				const FTransform Sighted(Lift, Shoulder + Aim.Vector() * (61 - 5 * Kick) + FVector(0, -5, 2.8 + 6 * Kick));
+				// Let the barrel drop back toward his chest before he ducks.
+				if (bWickAiming) Gun.BlendWith(Sighted, FMath::SmoothStep(0.f, LFTuning::WickLowerSeconds, Man.TimeLeft));
+				else Gun = Sighted;
 			}
 			if (Lean > 0)
 			{
