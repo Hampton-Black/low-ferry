@@ -53,6 +53,8 @@ struct FLFKaCandidate
 	double Angle = 180.0;
 	/** Its clue is known, it has not been used and nothing stands in the way. */
 	bool bOpen = false;
+	/** A kill only: the aim is on the man himself, not merely near him, with nothing before him. */
+	bool bOnHim = false;
 
 	bool IsSame(const FLFKaCandidate& Other) const { return Shot == Other.Shot && Id == Other.Id; }
 };
@@ -69,7 +71,9 @@ struct FLFKaGun
 namespace LFKa
 {
 	double Cone(ELFKaShot Shot);
-	/** The best lock: a prepared shot over a disarm over a kill, less the angle. Shot is None when nothing is in reach. */
+	/** The best lock: a prepared shot over a disarm over a kill, less the angle.
+	 * But a man squarely under the aim is what gets shot: no prepared shot goes past him, and only aiming
+	 * right at the gun in his hand spares him. Shot is None when nothing is in reach. */
 	FLFKaCandidate Choose(TConstArrayView<FLFKaCandidate> Candidates, const FLFKaCandidate& Held);
 }
 

@@ -53,6 +53,8 @@ namespace LFShowdownTuning
 	inline constexpr double TrickCone = 3.5;
 	inline constexpr double DisarmCone = 2.0;
 	inline constexpr double LethalCone = 4.0;
+	/** With the aim on a man's body, his gun is only meant this close to it. */
+	inline constexpr double DisarmOnHimCone = 0.7;
 	/** What a shot at the edge of its cone loses against one dead centre. */
 	inline constexpr double LockAnglePenalty = 1.5;
 	/** A lock already held is kept against one that is only a little better. */

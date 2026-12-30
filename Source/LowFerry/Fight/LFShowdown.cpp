@@ -452,6 +452,16 @@ bool ALFShowdown::IsClear(const FVector& Eye, const FVector& At, ELFProp On) con
 	return (On != ELFProp::None && Hit.Prop == On) || FVector::Dist(Hit.Point, At) < LFShowdownPrivate::BehindGlassSlack;
 }
 
+int32 ALFShowdown::ManBefore(const FVector& Eye, const FVector& At) const
+{
+	FLFShotScene Scene = Deck;
+	for (const FLFGunman& Man : Men) Scene.Add(Man.Shape());
+	const int32 Skip[] = { LampShape };
+	FLFSceneHit Hit;
+	if (!Scene.Trace(Eye, At, Hit, MakeArrayView(Skip, LampShape == INDEX_NONE ? 0 : 1))) return INDEX_NONE;
+	return LFIsManIndex(Hit.Man) ? Hit.Man : INDEX_NONE;
+}
+
 void ALFShowdown::TickLock()
 {
 	if (bFlying) return;
@@ -465,6 +475,7 @@ void ALFShowdown::TickLock()
 	FVector Eye, Way;
 	AimRay(Eye, Way);
 	TArray<FLFKaCandidate> Seen;
+	const int32 Under = ManBefore(Eye, Eye + Way * LFShowdownPrivate::ScrapReach);
 
 	for (int32 I = 0; I < Anchors.Num(); ++I)
 	{
@@ -474,7 +485,8 @@ void ALFShowdown::TickLock()
 		Anchor.bInView = false;
 		for (const FVector& Face : Anchor.Faces)
 		{
-			if (!bKnown || !IsClear(Eye, Face, Anchor.Hops[0])) continue;
+			// A man standing in the way hides it too: the round never goes through anybody to reach it.
+			if (!bKnown || !IsClear(Eye, Face, Anchor.Hops[0]) || ManBefore(Eye, Face) != INDEX_NONE) continue;
 			Anchor.Glint = Face;
 			Anchor.bInView = true;
 			break;
@@ -504,6 +516,11 @@ void ALFShowdown::TickLock()
 			if (!IsClear(Eye, At)) continue;
 			Life.bOpen = true;
 			Life.Angle = FMath::Min(Life.Angle, AngleTo(At));
+		}
+		if (Man.Index == Under)
+		{
+			Life.bOpen = Life.bOnHim = true;
+			Life.Angle = 0.0;
 		}
 		Seen.Add(Life);
 	}

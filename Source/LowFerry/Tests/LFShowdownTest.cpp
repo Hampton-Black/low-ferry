@@ -103,6 +103,13 @@ bool FLFShowdownKaLockTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a prepared shot comes first"), LFKa::Choose(All, Nothing).Shot == ELFKaShot::Trick);
 	TestTrue(TEXT("then the gun hand"), LFKa::Choose(MakeArrayView(All, 2), Nothing).Shot == ELFKaShot::Disarm);
 
+	// A man squarely under the aim is what gets shot.
+	FLFKaCandidate On[] = { See(ELFKaShot::Lethal, 1, 0.0), See(ELFKaShot::Disarm, 1, T::DisarmOnHimCone + 0.2), See(ELFKaShot::Trick, 2, 0.1) };
+	On[0].bOnHim = true;
+	TestTrue(TEXT("a man under the aim beats a glint"), LFKa::Choose(On, On[2]).Shot == ELFKaShot::Lethal);
+	On[1].Angle = 0.1;
+	TestTrue(TEXT("aiming right at his gun still spares him"), LFKa::Choose(On, Nothing).Shot == ELFKaShot::Disarm);
+
 	const FLFKaCandidate Wide[] = { See(ELFKaShot::Trick, 2, T::TrickCone + 0.1) };
 	TestTrue(TEXT("outside the cone"), LFKa::Choose(Wide, Nothing).Shot == ELFKaShot::None);
 	const FLFKaCandidate Shut[] = { See(ELFKaShot::Trick, 2, 0.0, false), See(ELFKaShot::Lethal, 1, 0.5) };

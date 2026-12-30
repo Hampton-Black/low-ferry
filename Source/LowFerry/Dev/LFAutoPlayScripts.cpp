@@ -5984,9 +5984,7 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(Do(TEXT("focus again"), [Slowed](ULFAutoPlaySubsystem& Auto)
 		{
 			Auto.Check(Slowed(Auto) > 0.95f, TEXT("the world did not come back to speed"));
-			// From his first cover Wick stands behind the chain's glint, and a prepared shot beats a man.
-			// An unknown secret closes the glint, so the aim can hold him wherever he is.
-			Rec(Auto).bSecretKnown[LFIndex(ELFMan::Reese)] = false;
+			// From his first cover Wick stands in line with the chain's glint. Under the aim, he beats it.
 			Duel(Auto)->SetFocusHeld(true);
 		}));
 		Out.Add(AimDuel(TEXT("find Wick"), 4.0, AtWick, ELFKaShot::Lethal));

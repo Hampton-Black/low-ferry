@@ -150,6 +150,8 @@ private:
 	void AimRay(FVector& Origin, FVector& Direction) const;
 	double AngleTo(const FVector& At) const;
 	bool IsClear(const FVector& Eye, const FVector& At, ELFProp On = ELFProp::None) const;
+	/** The first man on the way from Eye to At with nothing of the deck before him, or -1. */
+	int32 ManBefore(const FVector& Eye, const FVector& At) const;
 	TArray<FVector> RouteOf(const ULFKaAnchorComponent& Anchor) const;
 	bool Project(const FVector& At, FVector2D& Out) const;
 	void Cue(const TCHAR* Key, float Gain, float Pitch = 1.0f) const;

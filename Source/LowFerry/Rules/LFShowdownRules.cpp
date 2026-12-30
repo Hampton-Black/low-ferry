@@ -67,10 +67,14 @@ FLFKaCandidate LFKa::Choose(TConstArrayView<FLFKaCandidate> Candidates, const FL
 {
 	FLFKaCandidate Best;
 	double BestScore = -1.0;
+	bool bOnSomeone = false;
+	for (const FLFKaCandidate& Each : Candidates) bOnSomeone |= Each.bOpen && Each.bOnHim;
 	for (const FLFKaCandidate& Each : Candidates)
 	{
 		const double Reach = Cone(Each.Shot);
 		if (!Each.bOpen || Reach <= 0.0 || Each.Angle > Reach) continue;
+		if (bOnSomeone && Each.Shot == ELFKaShot::Trick) continue;
+		if (bOnSomeone && Each.Shot == ELFKaShot::Disarm && Each.Angle > LFShowdownTuning::DisarmOnHimCone) continue;
 		const double Score = static_cast<double>(Each.Shot) - LFShowdownTuning::LockAnglePenalty * Each.Angle / Reach
 			+ (Each.IsSame(Held) ? LFShowdownTuning::LockHold : 0.0);
 		if (Score > BestScore)
