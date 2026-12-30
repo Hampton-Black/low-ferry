@@ -130,10 +130,37 @@ namespace LFTuning
 	inline constexpr float BarPendantShadowScale = 0.5f;
 	inline constexpr double FaceDetailReach = 1050.0;
 	inline constexpr float FaceDetailSeconds = 4.0f;
+	// Close-up acting. The small eye surfaces reuse the streamed face.
+	inline constexpr double GazeReach = 418.0;
+	inline constexpr double HeroGazeFromBehind = -.48; // cosine, fade out of use behind the ear
+	inline constexpr double GazeRelease = 475.0;
+	inline constexpr double WickNotice = 382.0;
+	inline constexpr float WickHoldSeconds = 1.28f;
+	inline constexpr float LidShutSeconds = .072f;
+	inline constexpr float LidHoldSeconds = .040f;
+	inline constexpr float LidOpenSeconds = .132f;
+	inline constexpr float GazeResponseSeconds = .039f;
+	inline constexpr float BrowLift = .21f; // cm at full concentration
+	inline constexpr float BrowGather = .105f;
+	inline constexpr float EyeTravelAcross = .56f;
+	inline constexpr float EyeTravelUp = .18f;
+	inline constexpr float EyeTravelDown = .40f;
+	inline constexpr double LidTravel = 1.32; // cm, matching the Blender eyelid weights
 	inline constexpr double PortraitReach = 275.0;
 	inline constexpr double PortraitRearMargin = 20.0;
 	inline constexpr double CounterPoseReach = 1250.0;
 	inline constexpr float DistantPoseInterval = .12f;
+
+	// Framing for the two optional performance rehearsals. The ordinary game
+	// keeps its wider lenses, so a speaker's hands stay in the picture.
+	inline constexpr float RehearsalWindowFov = 45.f;
+	inline constexpr float RehearsalOfficeFov = 48.f;
+	inline constexpr float RehearsalClerkFov = 25.f;
+	inline constexpr float RehearsalHesterFov = 27.f;
+	inline constexpr float RehearsalOdellFov = 29.f;
+	inline constexpr float RehearsalWickFov = 15.5f;
+	inline constexpr float RehearsalPortraitRise = 12.f;
+	inline constexpr float RehearsalHatRoom = 4.85f;
 
 	// Optional first-night view at the landing. Angles in degrees, distances in centimetres.
 	inline constexpr double HeroPortraitReach = 110.;

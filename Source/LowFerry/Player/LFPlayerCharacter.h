@@ -48,6 +48,9 @@ public:
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	/** Compose a conversation without steering the player's look or moving the pawn. */
 	void FrameSubject(const FLFInteractPoint* Point);
+	void FrameRehearsal(bool bWindow);
+	bool IsViewingRehearsal() const { return bRehearsalView; }
+	bool IsInRehearsalShot() const { return bRehearsalView || bRehearsalLine; }
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 	void Traverse();
@@ -163,6 +166,7 @@ private:
 	bool bWindowSeat = false;
 	void LeaveHeroPortrait();
 	bool bHeroPortrait = false;
+	bool bRehearsalView = false, bRehearsalLine = false;
 	int32 PortraitSettleFrames = 0;
 	double PortraitYaw = 0.;
 	float PortraitFov = 0.f;

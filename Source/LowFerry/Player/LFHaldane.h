@@ -4,6 +4,7 @@
 #include "UObject/Object.h"
 #include "Player/LFArmMotion.h"
 #include "Player/LFBodyClip.h"
+#include "Player/LFEyes.h"
 #include "LFHaldane.generated.h"
 
 class ALFPlayerCharacter;
@@ -67,6 +68,8 @@ private:
 
 	// Idle, eight walks, eight runs, the right-hand grip and two pivots.
 	FLFBodyClip Motion[20];
+	FLFEyes EyeRig;
+	FLFAttention Attention;
 	// Low idle + eight walks, three sprints, two changes of height, two jumps,
 	// falling, two landings and two vaults. The original walk / draw works independently.
 	FLFBodyClip Traverse[21];

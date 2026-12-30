@@ -264,6 +264,12 @@ void ALFGameMode::Tick(float DeltaSeconds)
 			for (int32 Index = 0; Index < LFManCount; ++Index) Record.LearnSecret(LFManAt(Index));
 			StartFight();
 		}
+		else if (Record.Night == 1 && Player && Town && Town->GetPikeHouse().IsBuilt() && Town->GetOffice().IsBuilt()
+			&& FParse::Param(FCommandLine::Get(), TEXT("LFPerformances")))
+		{
+			bRehearsal = true;
+			Rehearse(0);
+		}
 		else if (Record.Night == 1 && FParse::Param(FCommandLine::Get(), TEXT("LFCast")))
 		{
 			// Start one rehearsal on the walk home. Everyone is here and the phone is quiet.
@@ -954,6 +960,67 @@ void ALFGameMode::StepThroughLastDoor()
 	{
 		Then();
 	}
+}
+
+void ALFGameMode::Rehearse(int32 Choice)
+{
+	if (!bRehearsal || Record.Night != 1 || bInLaundromat || Choice < 0 || Choice > 3) return;
+	ALFPlayerCharacter* Player = GetLFPlayer();
+	const ALFPlayerController* Controller = GetLFController();
+	if (!Player || !Controller || Controller->IsScreenTaken()) return;
+	if (Record.Phase != ELFPhase::Arrive && Record.Phase != ELFPhase::WalkHome) return;
+	if (Choice == 3)
+	{
+		const ELFMan Before = bWindow ? ELFMan::Pike : ELFMan::Marrow;
+		Choice = Record.IsForgotten(Before) ? 2 : Record.IsReturned(Before) ? 1 : 0;
+		bWindow = !bWindow;
+	}
+	const ELFMan Focus = bWindow ? ELFMan::Pike : ELFMan::Marrow;
+	// Reset the visit even when repeating a take. Only the record decides
+	// who is standing there, which print is in the frame and what they say.
+	Record.StartNight(1);
+	RefreshWorld();
+	Record.TakeJob();
+	for (int32 I = 0; I < LFManCount; ++I) Record.LearnSecret(LFManAt(I));
+	Record.BeginFight();
+	for (int32 I = 0; I < LFManCount; ++I)
+	{
+		if (LFManAt(I) == Focus && Choice > 0)
+		{
+			FLFShotRecord Shot;
+			Shot.Chamber = Record.FireRound();
+			Shot.End = ELFShotEnd::Killed;
+			Shot.Man = I;
+			Record.RecordShot(Shot);
+		}
+		else Record.BackDown(LFManAt(I));
+	}
+	Record.EndFightIfOver();
+	Record.PickUpPhone();
+	Record.bOfferMade = true;
+	if (Choice == 1) Record.Trade(LFReturnedFor(Focus));
+	else Record.KeepRounds();
+	RefreshWorld();
+	Player->FrameRehearsal(bWindow);
+	if (ULFSessionSubsystem* Session = GetSession()) Session->LogEvent(TEXT("performance_rehearsal"));
+}
+
+bool ALFGameMode::SpeakAtRehearsal()
+{
+	ALFPlayerCharacter* Player = GetLFPlayer();
+	if (!bRehearsal || !Town || !Player || !Player->IsViewingRehearsal() || Record.Phase != ELFPhase::WalkHome) return false;
+
+	// Step to the same place as an ordinary visitor. When the visitor is
+	// missing, the woman still at work has her own line about the evening.
+	const ELFMan Visitor = bWindow ? ELFMan::Pike : ELFMan::Marrow;
+	const ELFTownsperson Local = bWindow ? ELFTownsperson::Hester : ELFTownsperson::Ines;
+	const FLFInteractPoint* Point = Record.IsHere(Visitor)
+		? Town->FindPoint(ELFInteractKind::Man, LFIndex(Visitor))
+		: Town->FindPoint(ELFInteractKind::Townsperson, int32(Local));
+	if (!Point || !Point->bEnabled) return false;
+	Player->PlaceAt(Point->StandFeet, (Point->Location - Point->StandFeet).Rotation().Yaw);
+	Interact(*Point);
+	return true;
 }
 
 void ALFGameMode::RefreshWorld()

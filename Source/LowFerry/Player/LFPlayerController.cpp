@@ -521,7 +521,11 @@ bool ALFPlayerController::IsCardOpen() const
 
 void ALFPlayerController::OnChoiceKey(int32 Index)
 {
-	PickCardChoice(Index);
+	if (IsCardOpen()) PickCardChoice(Index);
+	else if (!IsScreenTaken() && GetWorld())
+	{
+		if (auto* Mode = GetWorld()->GetAuthGameMode<ALFGameMode>()) Mode->Rehearse(Index);
+	}
 }
 
 void ALFPlayerController::OnSpaceKey()
@@ -872,7 +876,16 @@ bool ALFPlayerController::IsScreenTaken() const
 
 void ALFPlayerController::UpdatePrompt()
 {
-	if (const auto* Player = Cast<ALFPlayerCharacter>(GetPawn()); Player && Player->IsViewingHero())
+	const auto* Player = Cast<ALFPlayerCharacter>(GetPawn());
+	HudModel->bRehearsalView = Player && Player->IsInRehearsalShot();
+	if (Player && Player->IsViewingRehearsal())
+	{
+		Focus = nullptr;
+		if (const auto* Mode = GetWorld()->GetAuthGameMode<ALFGameMode>())
+			HudModel->Prompt = LFStory::RehearsalPrompt(Mode->GetRecord(), Mode->AtRehearsalWindow());
+		return;
+	}
+	if (Player && Player->IsViewingHero())
 	{
 		Focus = nullptr;
 		HudModel->Prompt = LFStory::PortraitPrompt();

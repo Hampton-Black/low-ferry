@@ -23,6 +23,8 @@ For a quick look at the new ferry use `Scripts/play.sh -LFLanding -Seed=2`. Walk
 
 For a close look at [Haldane](SourceArt/Haldane/README.md), run `Scripts/play.sh -LFPortrait -LFLanding -Seed=2`. Move the mouse sideways to orbit and up or down to zoom. Press **E** to return to the shoulder camera and start the first night with all five rounds. The updated face is also in regular play.
 
+For [the performance rehearsal](docs/specs/2026-12-30-13-the-look-back.md), run `Scripts/play.sh -LFPerformances -LFPike -Seed=2`. **1** spares the visitor, **2** brings him back and **3** leaves the town with no memory of him. **4** switches between the Pike window and the telegraph office. Press the same number to replay. Use **E** for a close-up with the current speaker, or walk away to explore. The [face rigs](SourceArt/Performance/README.md) also run during an ordinary night.
+
 For [the nine faces](docs/specs/2026-12-29-12-the-nine-faces.md), run `Scripts/play.sh -LFCast -LFLanding -Seed=2`. This starts the first night on the walk home with all four men spared. Use **E** in the saloon, at the well, in the office and at the Pike house to see all nine dialogue close-ups. Leave off `-LFCast` for the regular story.
 
 For [the family playtest](docs/specs/2026-12-28-08-the-family-at-the-bar.md), start at the landing. Walk to the low EXPRESS crate in the middle of the deck. Face its long side and press **X** to vault. Step inside and use **E** at the framed photograph, the open log, Nat and Bray. Come back after the fight and see what changed before you answer the phone.
@@ -173,7 +175,7 @@ A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` i
 
 ## Known limits
 
-- Haldane and all nine named townspeople have an art pass, as do the ferry, the telegraph office, the well and the Pike house. The other line, much of the street and most of the laundromat still use placeholders. Performances use body motion and head turns. There is no lip sync. Vaulting is limited to eligible deck cargo.
+- Haldane and all nine named townspeople have an art pass, as do the ferry, the telegraph office, the well and the Pike house. The other line, much of the street and most of the laundromat still use placeholders. Characters move their eyes, blink and raise their brows alongside head turns and body gestures. Dialogue is written. Mouth animation and lip sync are still to come. Vaulting is limited to eligible deck cargo.
 - The gangway, deck and saloon have environmental sound. The key clicks while Ines is sending. The well has creaks, drips and running water. The lamp, cap and chair have quiet sounds at the window. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
 - The input tests stop in the fight. Typing on the phone is proven only by playing.

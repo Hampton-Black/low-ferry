@@ -189,6 +189,7 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 		if (PortraitSettleFrames > 0) --PortraitSettleFrames;
 		if (bMoveKeyDown || bFirstPerson || bDuck || bPressedJump || IsVaulting()) LeaveHeroPortrait();
 	}
+	if (bRehearsalView && (bMoveKeyDown || bDuck || bPressedJump || IsVaulting())) FrameSubject(nullptr);
 	if (SubjectFov > 0) SubjectTime += Dt;
 	if (IsVaulting()) StepVault(Dt);
 	UpdateStance(Dt);
@@ -401,8 +402,23 @@ void ALFPlayerCharacter::SetGunDrawn(bool bDrawn)
 	}
 }
 
+void ALFPlayerCharacter::FrameRehearsal(bool bWindow)
+{
+	PlaceAt(bWindow ? FVector(-722,-207,0) : FVector(-618,586,0), bWindow ? -90. : 90.);
+	FrameSubject(nullptr);
+	SubjectFrom = bWindow ? FVector(-752,-258,154) : FVector(-473,560,153);
+	SubjectAt = bWindow ? FVector(-738,-552,133) : FVector(-575,816,136);
+	SubjectFov = bWindow ? LFTuning::RehearsalWindowFov : LFTuning::RehearsalOfficeFov;
+	bRehearsalView = true;
+	ApplyFigureSeen();
+	const auto* PC = Cast<APlayerController>(GetController());
+	if (PC && PC->PlayerCameraManager) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+}
+
 void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 {
+	bRehearsalLine = bRehearsalView && Point;
+	bRehearsalView = false;
 	const bool bWasFramed = SubjectFov > 0;
 	SubjectFov = SubjectTime = 0;
 	bWindowSeat = false;
@@ -502,6 +518,20 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 			SubjectAt = Point->Location + FVector(-2, 0, -3);
 			SubjectFrom = SubjectAt + FVector(-17, 0, 59);
 			SubjectFov = 46;
+		}
+		if (bRehearsalLine && (bWick || bInes || bOdell || bHester))
+		{
+			SubjectAt.Z += LFTuning::RehearsalPortraitRise;
+			// Give the brims room. Stay on the dark side of the frame so the
+			// open supplies closet does not flare behind the caller's face.
+			if (bOdell || bWick) SubjectAt.Z += LFTuning::RehearsalHatRoom;
+			if (bWick)
+			{
+				SubjectFrom = FVector(Point->Location.X - 6, Point->Location.Y - 294, 160);
+				SubjectFov = LFTuning::RehearsalWickFov;
+			}
+			else if (bOdell) SubjectFov = LFTuning::RehearsalOdellFov;
+			else SubjectFov = bInes ? LFTuning::RehearsalClerkFov : LFTuning::RehearsalHesterFov;
 		}
 	}
 	// Discard history across a cut, but keep it throughout the gentle push in.
@@ -765,6 +795,7 @@ void ALFPlayerCharacter::OnLook(const FInputActionValue& Value)
 		return;
 	}
 
+	if (bRehearsalView) return;
 	const FVector2D Axis = Value.Get<FVector2D>();
 	if (bHeroPortrait)
 	{
@@ -781,6 +812,7 @@ void ALFPlayerCharacter::OnLook(const FInputActionValue& Value)
 
 void ALFPlayerCharacter::OnToggleCamera()
 {
+	if (bRehearsalView) FrameSubject(nullptr);
 	SetFirstPerson(!bFirstPerson);
 
 	// Remembered for the nights after this one. Only this key writes it: a script that
@@ -794,6 +826,12 @@ void ALFPlayerCharacter::OnToggleCamera()
 
 void ALFPlayerCharacter::OnInteract()
 {
+	if (bRehearsalView && !LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		auto* Game = GetWorld()->GetAuthGameMode<ALFGameMode>();
+		if (!Game || !Game->SpeakAtRehearsal()) FrameSubject(nullptr);
+		return;
+	}
 	if (bHeroPortrait && !LFPlayerCharacterPrivate::IsScreenTaken(*this))
 	{
 		LeaveHeroPortrait();

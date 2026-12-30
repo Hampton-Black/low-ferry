@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Player/LFBodyClip.h"
+#include "Player/LFEyes.h"
 
 class UPoseableMeshComponent;
 class USceneComponent;
@@ -11,8 +12,6 @@ struct FLFNightRecord;
 struct FLFDeskMotion;
 struct FLFWellMotion;
 struct FLFPikeMotion;
-
-enum class ELFFamilyRole : uint8 { None, Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal, Hester, Odell };
 
 /**
  * A visual performance on the figure's existing root. The town and fight retain all
@@ -28,6 +27,7 @@ public:
 	void AtWell(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFWellMotion* Draw);
 	void AtWindow(float Seconds, const FVector& Player, const FLFNightRecord& Night, bool bSpeaking, const FLFPikeMotion& Motion);
 	const UStaticMeshComponent* WorkCap() const { return Cap; }
+	void LeaveFrame();
 	void Disarm(float Travel);
 	bool FollowDisarm(float Seconds, const FLFManSim& Man, FVector& VisualFeet);
 	const UStaticMeshComponent* LooseGun() const { return GunFall.IsSet() ? Revolver : nullptr; }
@@ -54,6 +54,10 @@ private:
 
 	ELFFamilyRole Role = ELFFamilyRole::None;
 	UPoseableMeshComponent* Body = nullptr;
+	FLFEyes EyeRig;
+	FLFAttention Attention;
+	FLFExpression Expression;
+	bool bGazeActive = false;
 	UStaticMeshComponent* Revolver = nullptr;
 	UStaticMeshComponent* Cap = nullptr;
 	FTransform CapOnHead;

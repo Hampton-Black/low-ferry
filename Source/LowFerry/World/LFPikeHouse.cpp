@@ -47,14 +47,23 @@ FLFPikeMotion FLFPikeMotion::Sample(float Work, float Visit, bool bHome, bool bR
 
 	const auto Ramp = [Visit](float A, float B) { return FMath::SmoothStep(A, B, Visit); };
 	// He lifts the peak clear before moving it forward. The return diverges at his fingers.
-	M.Touch = Ramp(.32f,1.28f) - (bReturned ? Ramp(2.1f,3.1f) : Ramp(3.45f,4.32f));
-	M.Reach = Ramp(1.16f,2.64f) - (bReturned ? Ramp(3.2f,4.6f) : 0.f);
+	M.Seek = Ramp(.08f,.22f) - (bReturned ? Ramp(1.67f,1.89f) : Ramp(.73f,.97f));
+	M.Meet = Ramp(.27f,.86f) - (bReturned ? Ramp(2.02f,2.71f) : Ramp(1.1f,1.68f));
+	M.Touch = Ramp(.32f,1.28f) - (bReturned ? Ramp(2.52f,3.43f) : Ramp(3.45f,4.32f));
+	M.Reach = Ramp(.77f,2.54f) - (bReturned ? Ramp(4.13f,5.52f) : 0.f);
 	if (bReturned)
 	{
-		M.Sit = Ramp(3.05f,4.48f);
+		// He has decided before his fingers come away from the peak.
+		// Let her wait for a moment after he has already dropped his hand.
+		M.Road = Ramp(1.87f,2.07f);
+		M.LookUp = Ramp(.37f,.89f) - Ramp(3.02f,4.16f);
+		M.Wait = Ramp(1.7f,2.49f) - Ramp(4.12f,5.35f);
+		M.Sit = Ramp(3.53f,5.15f);
 	}
 	else
 	{
+		M.CheckHand = Ramp(.79f,.93f) - Ramp(1.65f,2.13f);
+		M.LookUp = Ramp(2.54f,2.94f) - Ramp(3.78f,4.56f);
 		M.Lift = Ramp(1.27f,1.94f);
 		M.Pass = Ramp(1.77f,3.22f);
 		M.Release = Ramp(3.48f,4.51f);
@@ -191,7 +200,7 @@ void FLFPikeHouse::Tick(float Seconds, const FVector& Player, const FVector& Fac
 		Visit = FMath::Min(Visit + Seconds, LFTuning::PikeVisitDuration);
 	}
 	// On homecoming the cap occupies both hands. Resume the sewing only after a refused offer.
-	if (!bHome || (bReturned && Visit > 4.6f)) Work += Seconds;
+	if (!bHome || (bReturned && Visit > 5.52f)) Work += Seconds;
 	const FLFPikeMotion Before = Action;
 	Action = FLFPikeMotion::Sample(Work, Visit, bHome, bReturned);
 	// Take the contacts from the same motion as the hands, even on a long frame.

@@ -1,5 +1,6 @@
 #include "Player/LFHaldane.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -100,6 +101,7 @@ bool ULFHaldane::Build(ALFPlayerCharacter& Player)
 	NoCollision(*Body);
 	Body->SetSkinnedAssetAndUpdate(Skin);
 	Body->RegisterComponent();
+	EyeRig.Build(Body, TEXT("Haldane"));
 
 	auto Add = [&Player](UStaticMesh* Asset, USceneComponent* Base, FVector At)
 	{
@@ -139,6 +141,7 @@ void ULFHaldane::SelectTake(bool bTakeB)
 void ULFHaldane::Show(bool bSeen)
 {
 	Body->SetOwnerNoSee(!bSeen);
+	if (!bSeen) EyeRig.Hide();
 	Frame->SetOwnerNoSee(!bSeen);
 	Cylinder->SetOwnerNoSee(!bSeen);
 	Hammer->SetOwnerNoSee(!bSeen);
@@ -158,6 +161,7 @@ void ULFHaldane::Draw(bool bOut)
 
 void ULFHaldane::Restart()
 {
+	Attention = {};
 	DrawAlpha = Raise = Travel = Run = Step = Tremor = Turn = FeetLag = PivotAngle = 0;
 	Sprint = Bank = Low = AirMix = AirSeconds = 0;
 	bWasAirborne = bLongJump = bWasVault = false;
@@ -594,6 +598,26 @@ void ULFHaldane::Advance(float Seconds)
 	Raise = FMath::Clamp(Raise + (bAim ? Seconds : -Seconds) / LFTuning::RaiseSeconds, 0.f, 1.f);
 	Move(Seconds);
 	Perform(Game->GetRecord());
+	if (IsSeen())
+	{
+		const bool bPortrait = Owner->IsViewingHero();
+		Attention.Advance(Seconds, ELFFamilyRole::Haldane, bPortrait, false);
+		const float Study = FLFAttention::Beat(Attention.Approach(), .62f, .74f, 1.51f, 1.68f);
+		FLFExpression Look;
+		Look.Side = bPortrait ? -.36f * Study : FMath::Clamp(FeetLag * .018f, -.31f, .31f);
+		Look.Down = bPortrait ? .095f * Study : .21f * FMath::Sin(DrawAlpha * PI);
+		Look.Narrow = .045f + .125f * Raise;
+		Look.Blink = FMath::Max(FLFAttention::Blink(Attention.Approach() - 1.52f),
+			.78f * FLFAttention::Blink(SinceShot - .022f));
+		Look.Still = bStill ? 1.f : Study;
+		Look.Lift = -.08f * Raise;
+		Look.Asymmetry = .124f * Study;
+		const auto* Camera = Controller ? Controller->PlayerCameraManager.Get() : nullptr;
+		if (bPortrait || !Camera || EyeRig.FacesCamera(Camera->GetCameraLocation()))
+			EyeRig.Show(Attention.Look(Look));
+		else EyeRig.Hide();
+	}
+	else EyeRig.Hide();
 	if (bProfile)
 	{
 		Cost += FPlatformTime::Seconds() - Start;

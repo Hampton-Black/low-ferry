@@ -19,6 +19,8 @@ struct FLFPikeMotion
 {
 	float Mend = 0, Tend = 0, Straighten = 0;
 	float Reach = 0, Touch = 0, Lift = 0, Pass = 0, Release = 0, Settle = 0, Sit = 0;
+	// A shared visit clock keeps anticipation, eye contact and the two hands together.
+	float Seek = 0, Meet = 0, CheckHand = 0, LookUp = 0, Road = 0, Wait = 0;
 	static FLFPikeMotion Sample(float Work, float Visit, bool bHome, bool bReturned);
 	FTransform InHands() const;
 };

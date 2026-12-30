@@ -69,6 +69,10 @@ public:
 	/** Back through the door: fade, and the player is behind the telegraph counter. */
 	void LeaveLaundromat();
 	bool IsInLaundromat() const { return bInLaundromat; }
+	/** Only the opt-in performance rehearsal may restage the walk home. */
+	void Rehearse(int32 Choice);
+	bool SpeakAtRehearsal();
+	bool AtRehearsalWindow() const { return bWindow; }
 
 	/** Called by the operator call whenever the record changed (a line was said, a trade made, the phone put down). */
 	void OnCallChanged();
@@ -103,6 +107,7 @@ private:
 	/** The phone as it stood when the call last reported a change, to notice the receiver going down. */
 	ELFPhoneState LastPhone = ELFPhoneState::Silent;
 	bool bSaidArrival = false;
+	bool bRehearsal = false, bWindow = true;
 	/** The barred-gangway line has been shown for this walk up to the bar. Cleared when the player steps back from it. */
 	bool bSaidGangwayBarred = false;
 	/** Real seconds the phone has gone on ringing unanswered since the screen last said so. */

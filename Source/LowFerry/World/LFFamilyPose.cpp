@@ -130,6 +130,7 @@ bool FLFFamilyPose::Build(USceneComponent* Root, ELFFamilyRole InRole, double He
 	Body->RegisterComponent();
 	// The town or fight director writes the new pose before the mesh consumes it.
 	Body->AddTickPrerequisiteActor(Root->GetOwner());
+	EyeRig.Build(Body, Name);
 	if (Role == ELFFamilyRole::Odell)
 	{
 		if (UStaticMesh* Cloth = FLFPikeHouse::CapMesh())
@@ -177,6 +178,15 @@ bool FLFFamilyPose::IsPresent() const
 	return Body && Body->IsVisible() && Body->GetAttachParent()->IsVisible();
 }
 
+void FLFFamilyPose::LeaveFrame()
+{
+	EyeRig.Hide();
+	bGazeActive = false;
+	Attention = {};
+	bFirst = true;
+	Lean = 0;
+}
+
 void FLFFamilyPose::BeginPose(float Seconds)
 {
 	Time += Seconds;
@@ -201,9 +211,17 @@ void FLFFamilyPose::Turn(int32 Index, FRotator Angles)
 
 void FLFFamilyPose::LookAt(double Yaw, double Pitch, float Seconds)
 {
+	const double GoalYaw = FMath::Clamp(Yaw, -53., 53.);
+	const double GoalPitch = FMath::Clamp(Pitch, -32., 33.);
+	if (bGazeActive)
+	{
+		// The eyes acquire the target before the neck finishes its slower turn.
+		EyeRig.Show(Attention.Look(Expression, bFirst ? 0.f : float(GoalYaw - LookYaw),
+			bFirst ? 0.f : float(GoalPitch - LookPitch)));
+	}
 	const double Ease = bFirst ? 1.0 : 1.0 - FMath::Exp(-6.4 * Seconds);
-	LookYaw += (FMath::Clamp(Yaw, -53., 53.) - LookYaw) * Ease;
-	LookPitch += (FMath::Clamp(Pitch, -32., 33.) - LookPitch) * Ease;
+	LookYaw += (GoalYaw - LookYaw) * Ease;
+	LookPitch += (GoalPitch - LookPitch) * Ease;
 	Turn(Neck, FRotator(LookPitch * .37, LookYaw * .41, 0));
 	Turn(Head, FRotator(LookPitch * .63, LookYaw * .59, 1.8 * FMath::Sin(Time * .82)));
 }
@@ -319,7 +337,14 @@ bool FLFFamilyPose::BeginCounter(float Seconds, const FVector& Guest, bool bSpea
 		&& Guest.X > -LFTuning::PortraitRearMargin;
 	// Have the existing nearest mesh ready before the camera jumps to the face.
 	// SetForcedLOD is one based, with zero returning control to screen size.
-	const int32 Detail = bNear || bSpeaking ? 1 : 0;
+	const double Range = bGazeActive ? LFTuning::GazeRelease : LFTuning::GazeReach;
+	bGazeActive = bSpeaking || (Guest.X > -LFTuning::PortraitRearMargin && Guest.SizeSquared2D() < FMath::Square(Range));
+	if (!bGazeActive) EyeRig.Hide();
+	const bool bNotice = Role == ELFFamilyRole::Wick
+		? Guest.X > -12. && Guest.SizeSquared2D() < FMath::Square(LFTuning::WickNotice) : bNear;
+	Attention.Advance(Seconds, Role, bNotice || bSpeaking, bSpeaking);
+	Expression = {};
+	const int32 Detail = bNear || bSpeaking || bGazeActive ? 1 : 0;
 	if (Body->GetForcedLOD() != Detail) Body->SetForcedLOD(Detail);
 	Lean = FMath::FInterpTo(Lean, bSpeaking ? 1.f : 0.f, Seconds, 7.f);
 	return true;
@@ -359,6 +384,14 @@ void FLFFamilyPose::AtBar(float Seconds, const FVector& Player, const FLFNightRe
 			Pitch = -22 + 18 * Glance;
 		}
 		else Pitch += 8;
+		// Bray checks where the cloth will stop, then sizes the caller up.
+		const float Rag = float((1.-Lean) * (1.-Glance));
+		Expression.Side = float(-.23 * Pass) * Rag;
+		Expression.Down = .26f * Rag;
+		Expression.Narrow = .102f * Lean;
+		Expression.Lift = .041f * Lean;
+		Expression.Asymmetry = .119f * FLFAttention::Beat(Attention.Speaking(), .22f, .51f, 1.29f, 1.88f);
+		Expression.Blink = FLFAttention::Blink(Attention.Speaking() - 1.83f);
 		Yaw = FMath::Lerp(Yaw, 6.5, double(Lean));
 		Pitch = FMath::Lerp(Pitch, 3.5, double(Lean));
 	}
@@ -369,7 +402,12 @@ void FLFFamilyPose::AtBar(float Seconds, const FVector& Player, const FLFNightRe
 		const FRotator SeatedEyes = (Guest - Pose[Head].GetLocation() * Scale).Rotation();
 		Yaw = SeatedEyes.Yaw;
 		Pitch = SeatedEyes.Pitch + 6;
-		Yaw = FMath::Lerp(Yaw, -7., double(Lean));
+		const float Father = bHere ? FLFAttention::Beat(Attention.Speaking(), .74f, .85f, 1.37f, 1.48f) : 0.f;
+		Expression.Side = .52f * Father;
+		Expression.Down = (bGone ? .23f : -.105f) * (1.f - Lean) - .1f * Father;
+		Expression.Narrow = .03f * Father;
+		Expression.Lift = .15f * FLFAttention::Beat(Attention.Speaking(), .07f, .4f, 1.04f, 1.61f);
+		Yaw = FMath::Lerp(Yaw, -7.-12.*Father, double(Lean));
 		Pitch = FMath::Lerp(Pitch, 8., double(Lean));
 		if (!bSpeaking && !bNear)
 		{
@@ -390,7 +428,14 @@ void FLFFamilyPose::AtBar(float Seconds, const FVector& Player, const FLFNightRe
 			Pitch = bReturned ? -4 - Glance * 12 : -8;
 		}
 		else Pitch += bReturned ? 2 : 10;
-		Yaw = FMath::Lerp(Yaw, bReturned ? 0. : -10., double(Lean));
+		const float Door = FLFAttention::Beat(Attention.Speaking(), .49f, .6f, 1.34f, 1.49f);
+		Expression.Side = bReturned ? -.48f * Door : .12f * Door;
+		Expression.Down = bReturned ? 0.f : .26f * (1.f-Lean);
+		Expression.Narrow = bReturned ? .135f : .026f;
+		Expression.Still = bReturned ? Door : 0.f;
+		Expression.Lift = bReturned ? -.084f : .047f * Lean;
+		Expression.Asymmetry = bReturned ? .062f * Door : 0;
+		Yaw = FMath::Lerp(Yaw, bReturned ? 11.*Door : -10., double(Lean));
 	}
 	LookAt(Yaw, Pitch + Lean * FMath::Sin(Time * 5.3) * 2.1, Seconds);
 	Finish();
@@ -421,9 +466,16 @@ void FLFFamilyPose::AtOffice(float Seconds, const FVector& Player, const FLFNigh
 		const FVector Along = FMath::Lerp(FVector(1, -.25, .084), FVector(.16, -.02, -1), Drop);
 		PlantHand(1, FVector(37.55 - 27.6 * Pull, 26.25 - 3.1 * Drop, Lift), Along, 1.35);
 		PlantHand(0, FVector(44.8 + 2.3 * Align, -25 + 2.85 * Align, 117.04), FVector(1, .12 - Align * .09, .04), 1.02);
-		const bool bMeet = bNear && Guest.X > 0 && (bSpeaking || Glance > .6);
+		const bool bMeet = bNear && Guest.X > 0 && (bSpeaking || ((bReturned || !Night.DoorsOpen()) && Glance > .6));
 		Yaw = bMeet ? Eyes.Yaw : bAtCounter && !bReturned ? 36 + 9 * Glance : 11 - 32 * Align;
 		Pitch = bMeet ? Eyes.Pitch + 6 : bAtCounter && !bReturned ? 5 : -24 + 6 * Glance;
+		// An empty counter supplies no cue. Her eyes follow only the key and pages.
+		const float Page = (1.f-Lean) * Desk.Square;
+		Expression.Side = bAtCounter && !bReturned ? -.29f * (1.f-Lean) : .42f * Page - .18f * (1.f-Lean);
+		Expression.Down = (bAtCounter && !bReturned ? .01f : .29f) * (1.f-Lean);
+		Expression.Narrow = .09f * Page;
+		Expression.Lift = .122f * FLFAttention::Beat(Attention.Speaking(), .18f, .57f, 1.32f, 1.92f);
+		Expression.Asymmetry = .043f * Lean;
 		Yaw = FMath::Lerp(Yaw, 6., double(Lean));
 		Pitch = FMath::Lerp(Pitch, 3.5, double(Lean));
 	}
@@ -431,15 +483,32 @@ void FLFFamilyPose::AtOffice(float Seconds, const FVector& Player, const FLFNigh
 	{
 		// The same boots in the same place. Before a return he's asking her the rate.
 		// Afterwards he leaves the pen alone and follows the caller along the counter.
-		const bool bWatch = bReturned && Guest.X > -12 && Guest.SizeSquared2D() < FMath::Square(600.);
-		const double Twist = (1 - Lean) * (bReturned ? (bWatch ? FMath::Clamp(Eyes.Yaw * .31, -18., 18.) : -3.) : -23.);
-		Turn(Back, FRotator(bReturned ? -3 : -10, Twist, bReturned ? 1. : -3.));
+		const FLFWireBeat Wire = FLFWireBeat::Sample(Attention, bReturned);
+		Expression = Wire.Eyes;
+		const double Follow = Wire.Turn * (1. - Lean);
+		const double Twist = bReturned
+			? FMath::Lerp(-3., FMath::Clamp(Eyes.Yaw * .31, -18., 18.), double(Wire.Turn)) * (1. - Lean)
+			: (-19. - 5. * Wire.Release + 4. * Wire.Study) * (1. - Lean);
+		const double Lower = (1. - Lean) * Wire.Release;
+		Turn(Back, FRotator(bReturned ? -3. : -8. - 4. * Lower, Twist, bReturned ? 1. : -1. - 2. * Lower));
 		PlantHand(0, FVector(40, -24, 114.03), FVector(1, .17, .06));
 		if (!bReturned) PlantHand(1, FVector(35, 24, 114.1), FVector(1, -.32, .07));
-		Yaw = bReturned ? (bWatch ? Eyes.Yaw - Twist : -12 + Glance * 18) : -44. + 22 * Glance;
-		Pitch = bReturned ? (bWatch ? Eyes.Pitch + 1.5 : -3.) : 2. - Glance * 16;
-		Yaw = FMath::Lerp(Yaw, -9., double(Lean));
-		Pitch = FMath::Lerp(Pitch, bReturned ? -2. : 6., double(Lean));
+		if (bReturned)
+		{
+			const float Lead = FLFAttention::Beat(Attention.Approach(), .005f, .09f, .22f, .51f);
+			Expression.Side -= Lead * FMath::Clamp(float(Eyes.Yaw - LookYaw) * .046f, -.56f, .56f);
+			Yaw = FMath::Lerp(-12. + Glance * 18., Eyes.Yaw - Twist, Follow);
+			Pitch = FMath::Lerp(-3., Eyes.Pitch + 1.5, Follow);
+			Yaw = FMath::Lerp(Yaw, -9. - 3. * Wire.Hand, double(Lean));
+			Pitch = FMath::Lerp(Pitch, -2. - 6. * Wire.Hand, double(Lean));
+		}
+		else
+		{
+			Yaw = FMath::Lerp(-44. + 15. * Glance, -35., double(Wire.Study));
+			Pitch = FMath::Lerp(3. - 13. * Glance, -17., double(Wire.Study));
+			Yaw = FMath::Lerp(Yaw, -9. - 16. * Expression.Side, double(Lean));
+			Pitch = FMath::Lerp(Pitch, 6. - 15. * Expression.Down, double(Lean));
+		}
 	}
 	LookAt(Yaw, Pitch + Lean * FMath::Sin(Time * 4.35) * 1.47, Seconds);
 	Finish();
@@ -468,6 +537,11 @@ void FLFFamilyPose::AtWell(float Seconds, const FVector& Player, const FLFNightR
 		const bool bListen = bNear && Guest.X > 0 && Beat < .72;
 		Yaw = bListen ? Eyes.Yaw + 6. : (Night.IsHere(ELFMan::Reese) ? -47. : -29.) + 28. * Beat;
 		Pitch = bListen ? Eyes.Pitch + 11 : Night.IsHere(ELFMan::Reese) ? 12. : -11. + Beat * 18.;
+		Expression.Side = float(.33 * Explain);
+		Expression.Down = float(.24 * Explain);
+		Expression.Narrow = .11f + .065f * Lean;
+		Expression.Lift = .17f * float(Explain);
+		Expression.Blink = FLFAttention::Blink(Attention.Speaking() - .93f);
 		Yaw = FMath::Lerp(Yaw, 15., double(Lean));
 		Pitch = FMath::Lerp(Pitch, 12., double(Lean));
 	}
@@ -486,6 +560,11 @@ void FLFFamilyPose::AtWell(float Seconds, const FVector& Player, const FLFNightR
 		const double Road = bNear && Guest.X > -8 ? FMath::Clamp(Eyes.Yaw + 16., 22., 58.) : 55.;
 		Yaw = FMath::Lerp(-28. + 11. * Beat, Road, Watch) - Twist;
 		Pitch = FMath::Lerp(-17. + 7. * Beat + 4. * Reach, 9., Watch);
+		const float Avert = FLFAttention::Beat(Attention.Speaking(), .78f, .91f, 2.03f, 2.46f);
+		Expression.Side = float(-.44 * Watch * (1.-Lean)) + (bReturned ? -.33f * Avert : 0.f);
+		Expression.Down = float(.21 * (1.-Watch) * (1.-Lean)) + (bReturned ? .35f * Avert : 0.f);
+		Expression.Narrow = .096f * float(Reach);
+		Expression.Lift = bReturned ? -.093f * Avert : .083f * Lean;
 		Yaw = FMath::Lerp(Yaw, bReturned ? -8. : 15., double(Lean));
 		Pitch = FMath::Lerp(Pitch, bReturned ? -13. : 5., double(Lean));
 	}
@@ -585,6 +664,20 @@ void FLFFamilyPose::OnDeck(float Seconds, const FLFManSim& Man, const FVector& P
 	const double Swing = FMath::Clamp(FRotator::NormalizeAxis(Mark.Rotation().Yaw - 90.), 15., 115.);
 	Turn(Back, FRotator(-6 * SitLow + 5 * Lean, Swing * .62 * Lean - 8 * bAiming, -13 * Lean));
 	Turn(Chest, FRotator(0, Swing * .21 * Lean, -5 * Lean));
+	const double Range = bGazeActive ? LFTuning::GazeRelease : LFTuning::GazeReach;
+	bGazeActive = Target.SizeSquared2D() < FMath::Square(Range);
+	if (Body->GetForcedLOD() != int32(bGazeActive)) Body->SetForcedLOD(bGazeActive ? 1 : 0);
+	if (bGazeActive)
+	{
+		Attention.Advance(Seconds, Role, true, false);
+		Expression.Side = bLeaving ? .28f : -.15f * Lean;
+		Expression.Down = .18f * Lean - .1f * SitLow;
+		Expression.Narrow = bAiming ? .17f : .05f;
+		Expression.Blink = bDown ? FMath::SmoothStep(0.f, .47f, Collapse) : 0.f;
+		Expression.Still = bAiming || bDown ? 1.f : 0.f;
+		Expression.Lift = bAiming ? -.088f : 0.f;
+	}
+	else EyeRig.Hide();
 	LookAt(-Swing * Lean * .62, 9 * SitLow - 8 * Stride, Seconds);
 	const float Fall = FMath::SmoothStep(0.f, 1.f, Collapse);
 	if (Fall > 0)
@@ -731,19 +824,38 @@ void FLFFamilyPose::AtWindow(float Seconds, const FVector& Player, const FLFNigh
 		const FVector Needle = FMath::Lerp(FMath::Lerp(Sew, Wheel, Wick), Cloth+FVector(-6,15,5), double(M.Settle));
 		PlantHand(1, Needle, FVector(1, .38*Wick-.31, -.16-.19*Mend),1.22, 22*Wick-43*M.Settle);
 		PlantHand(0, Hold, FVector(1.-.45*Pass,-.08-1.12*Pass+.43*M.Settle,-.1+.31*Pass),1.03, 121*Pass + 46*M.Settle);
-		CurlFingers(0, .15+.38*Reach);
+		CurlFingers(0, .15+.38*Reach-.49*M.Wait);
 		CurlFingers(12, .44+.29*Mend+.24*Wick);
-		const double Watch = FMath::Lerp(8 + Wick * 33 - Pass * 46, 2., Listen);
-		const double Pitch = FMath::Lerp(-26. + Pass*28. + 3.2*Beat, 15. + Beat, Listen);
+		const double Watch = FMath::Lerp(8 + Wick * 33 - Pass * 46 - M.LookUp * 21, 2., Listen);
+		const double Pitch = FMath::Lerp(-26. + Pass*18. + M.LookUp*36. - M.Wait*6. + 2.1*Beat, 15. + Beat, Listen);
+		Expression.Side = float((.33*M.LookUp+.21*Pass-.31*Wick)*(1.-Listen));
+		Expression.Down = float((.24-.38*M.LookUp-.15*Wick)*(1.-Listen));
+		Expression.Still = float(FMath::Max(M.LookUp, M.Wait) * (1.-Listen));
+		Expression.Narrow = .047f + .094f * M.Wait;
+		Expression.Lift = .168f * M.LookUp - .066f * M.Wait;
+		Expression.Asymmetry = .062f * M.Wait + .083f * Lean;
+		Expression.Blink = FLFAttention::Blink(Attention.Speaking() - 1.58f);
 		LookAt(Watch - Yaw, Pitch, Seconds);
 	}
 	else
 	{
 		SitByWindow(M.Sit);
 		const double Alert = bReturned ? 1. : 0.;
-		Turn(Chest, FRotator(1+4*M.Touch, 6*M.Touch, 1.8*Beat));
-		const double Road = bReturned ? 21 + 18 * Beat : -11 + 8 * Beat;
-		LookAt(FMath::Lerp(Road,9., Listen), FMath::Lerp(4.-5*M.Touch+12*M.Sit,5.+13*Alert, Listen), Seconds);
+		Turn(Chest, FRotator(1+4*M.Touch, 6*M.Touch+7*M.Meet-5*M.Road, 1.8*Beat));
+		const double Road = bReturned ? -22. * M.Road + 6. * Beat : -9. + 6. * Beat;
+		const double Mother = FMath::Lerp(Road, 41., double(M.Meet))
+			+ (bReturned ? 0. : 43. * M.LookUp);
+		const double Glance = bReturned ? FLFAttention::Beat(Attention.Speaking(), .84f, .97f, 2.24f, 2.39f) : 0.;
+		const double Receive = bReturned ? 0. : M.LookUp;
+		Expression.Side = float((-.52*M.Seek - .3*M.CheckHand + .28*M.Road - .29*Receive) * (1.-Listen) + .43*Glance);
+		Expression.Down = float((-.04*M.Seek + .39*M.CheckHand - .063*M.Road + .14*Receive) * (1.-Listen));
+		Expression.Still = float(FMath::Max3(M.Seek,M.Touch,FMath::Max(M.CheckHand,M.LookUp)) * (1.-Listen));
+		Expression.Narrow = float(.078*Alert + .096*Glance);
+		Expression.Lift = float(.118*M.Seek - .083*M.Road + .109*Receive);
+		Expression.Asymmetry = float(.09*Glance);
+		Expression.Blink = FLFAttention::Blink(Attention.Speaking() - (bReturned ? 2.48f : .72f));
+		LookAt(FMath::Lerp(Mother,9. - 15.*Glance, Listen),
+			FMath::Lerp(4.-5*M.Touch-15*M.CheckHand+12*M.Sit-8.*Receive,5.+13*Alert, Listen), Seconds);
 		FTransform Held = WornCap();
 		const FTransform Offer = M.InHands().GetRelativeTransform(Feet);
 		// A hand first finds the peak. Only the spared man actually lifts the cap.

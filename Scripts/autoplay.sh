@@ -1,7 +1,8 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike, cast, portrait
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike, cast, portrait, performances
+#   performances compares the two homecomings using the real number keys.
 #   portrait orbits Haldane at the landing and checks the return to normal play.
 #   cast visits all nine speakers after a bloodless fight and checks their dialogue textures.
 #   pike follows Hester and Odell, the portrait, the cap and the second washer. Use -Seed=2.
@@ -42,7 +43,9 @@ trap 'stop_started; echo "AUTOPLAY FAILED: interrupted"; exit 1' INT TERM
 
 SCRIPT="${1:?usage: Scripts/autoplay.sh <script>}"
 shift
-if [ "$SCRIPT" = "portrait" ]; then
+if [ "$SCRIPT" = "performances" ]; then
+	set -- -LFPerformances -LFPike -AutoPlayRealInput "$@"
+elif [ "$SCRIPT" = "portrait" ]; then
 	set -- -LFPortrait -LFLanding -AutoPlayRealInput "$@"
 elif [ "$SCRIPT" = "cast" ]; then
 	set -- -LFCast -LFLanding "$@"

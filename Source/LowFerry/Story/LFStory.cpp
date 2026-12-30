@@ -878,6 +878,15 @@ namespace LFStoryPrivate
 
 namespace LFStory
 {
+	FString RehearsalPrompt(const FLFNightRecord& Night, bool bWindow)
+	{
+		const ELFMan Man = bWindow ? ELFMan::Pike : ELFMan::Marrow;
+		const TCHAR* Cue = Night.IsForgotten(Man) ? TEXT("1 Spared    2 Returned    [3 Forgotten]")
+			: Night.IsReturned(Man) ? TEXT("1 Spared    [2 Returned]    3 Forgotten")
+			: TEXT("[1 Spared]    2 Returned    3 Forgotten");
+		return FString::Printf(TEXT("Talk    ·    %s    ·    4 %s    ·    Move to explore"), Cue, bWindow ? TEXT("Office") : TEXT("Window"));
+	}
+
 	// --- Names ---------------------------------------------------------------
 
 	const TCHAR* ManName(ELFMan Man)

@@ -20,7 +20,9 @@
 #include "InputCoreTypes.h"
 #include "InputKeyEventArgs.h"
 #include "LowFerry.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
@@ -4094,6 +4096,13 @@ namespace LFAutoPlayScriptsPrivate
 		const bool bVisible = !Player->IsFirstPerson();
 		Auto.Check(Player->HasHaldane(), TEXT("Haldane is missing"));
 		Auto.Check(Player->IsHeroVisible() == bVisible, TEXT("wrong hero visibility for this camera"));
+		if (!bVisible)
+		{
+			TInlineComponentArray<UPoseableMeshComponent*> Rig(Player);
+			for (const auto* Part : Rig)
+				if (Part->GetSkinnedAsset() && Part->GetSkinnedAsset()->GetFName() == TEXT("SK_Gaze_Haldane"))
+					Auto.Check(Part->bHiddenInGame && !Part->IsComponentTickEnabled(), TEXT("eyes left in first person"));
+		}
 		Auto.Check(Player->IsWeaponInHand() == bInHand, bInHand ? TEXT("gun not drawn") : TEXT("gun not holstered"));
 		TInlineComponentArray<UStaticMeshComponent*> Parts(Player);
 		int32 VisibleGuns = 0, Live = 0, Spent = 0;
@@ -4671,6 +4680,64 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(Wait(TEXT("bell comes to rest"), LFTuning::FerryBellSeconds));
 	}
 
+	/** Check the rendered child against the moving head, independently of its controller. */
+	const UPoseableMeshComponent* FindGaze(AActor* Owner, const FString& Name)
+	{
+		const FName Match(*(TEXT("SK_Gaze_") + Name));
+		TInlineComponentArray<UPoseableMeshComponent*> Parts(Owner);
+		for (const auto* Part : Parts)
+			if (Part->GetSkinnedAsset() && Part->GetSkinnedAsset()->GetFName() == Match) return Part;
+		return nullptr;
+	}
+
+	bool CheckGaze(ULFAutoPlaySubsystem& Auto, const FString& Name, const UPoseableMeshComponent* Body, bool bFirst)
+	{
+		const auto* Eyes = FindGaze(Body->GetOwner(), Name);
+		if (FParse::Param(FCommandLine::Get(), TEXT("LFNoGaze")))
+			return Auto.Check(!Eyes, Name + TEXT(" fallback loaded a second mesh"));
+		if (!Auto.Check(Eyes && Eyes->IsVisible() && !Eyes->bHiddenInGame && Eyes->IsComponentTickEnabled()
+			&& Eyes->GetAttachParent() == Body && Eyes->GetAttachSocketName() == TEXT("head"),
+			Name + TEXT(" missing the fitted eyes"))) return false;
+		const auto& Rig = Body->GetSkinnedAsset()->GetRefSkeleton();
+		FTransform Bind = FTransform::Identity;
+		for (int32 I = Rig.FindBoneIndex(TEXT("head")); I != INDEX_NONE; I = Rig.GetParentIndex(I))
+			Bind *= Rig.GetRefBonePose()[I];
+		// Compare actual points on the eyes in world space. Reconstructing a
+		// socket with a second inverse amplifies scale roundoff at the feet.
+		const FTransform Expected = Bind.Inverse() * Body->GetSocketTransform(TEXT("head"));
+		const auto Bounds = Eyes->GetSkinnedAsset()->GetBounds();
+		for (const double Sign : {-1., 1.})
+		{
+			const FVector Point = Bounds.Origin + FVector::XAxisVector * (Bounds.BoxExtent.X * Sign);
+			const double Error = FVector::Dist(Expected.TransformPosition(Point), Eyes->GetComponentTransform().TransformPosition(Point));
+			if (!Auto.Check(Error < .001, Name + TEXT(" gaze slipped off the head"))) return false;
+		}
+		if (!bFirst) return true;
+
+		if (!FParse::Param(FCommandLine::Get(), TEXT("LFNoBrow")))
+		{
+			const auto* Face = Body->GetMaterial(0);
+			Auto.Check(Face && Face->GetMaterial()->GetName() == TEXT("M_Act_") + Name, Name + TEXT(" brow missing"));
+		}
+		Auto.Check(!Eyes->IsCollisionEnabled() && !Eyes->GetGenerateOverlapEvents(), Name + TEXT(" eyes block gameplay"));
+		const USkeletalMesh* Mesh = Cast<USkeletalMesh>(Eyes->GetSkinnedAsset());
+		const auto* Data = Mesh ? Mesh->GetResourceForRendering() : nullptr;
+		if (!Auto.Check(Data && Data->LODRenderData.Num() == 1, Name + TEXT(" ocular mesh missing"))) return false;
+		const auto& Detail = Data->LODRenderData[0];
+		const int32 Count = Detail.GetTotalFaces();
+		Auto.Note(Name + TEXT("_gaze_triangles"), Count);
+		Auto.Check(Count > 0 && Count <= 2300 && Detail.RenderSections.Num() == 1
+			&& Detail.RenderSections[0].MaxBoneInfluences <= 4, Name + TEXT(" ocular budget"));
+		TArray<UTexture*> Used;
+		if (const auto* Mat = Eyes->GetMaterial(0)) Mat->GetUsedTextures(Used);
+		Auto.Check(Used.Num() == 1 && Used[0]->GetName() == TEXT("T_") + Name + TEXT("_Face"),
+			Name + TEXT(" eyes must share the face map"));
+		for (const TCHAR* Joint : {TEXT("eye_R"), TEXT("eye_L"), TEXT("up_L"), TEXT("up_R"), TEXT("down_L"), TEXT("down_R")})
+			Auto.Check(Eyes->GetBoneIndex(Joint) != INDEX_NONE, Name + TEXT(" missing ") + Joint);
+		return true;
+	}
+
+
 	/** A still screenshot can look fine even when every moving frame has lost its history. */
 	FLFAutoStep CheckPortrait(const FString& Name)
 	{
@@ -4688,6 +4755,7 @@ namespace LFAutoPlayScriptsPrivate
 				const auto& Current = Body->GetComponentSpaceTransforms();
 				const auto& Previous = Body->GetPreviousComponentTransformsArray();
 				if (!Auto.Check(Current.IsValidIndex(Index) && Previous.IsValidIndex(Index), Name + TEXT(" needs two head poses"))) return true;
+				if (!CheckGaze(Auto, Name, Body, Frames == 0)) return true;
 				if (Frames == 0)
 				{
 					Auto.Check(bHero ? Auto.GetPlayer()->IsViewingHero() : PC(Auto)->IsSpeechOpen(), Name + TEXT(" close-up is closed"));
@@ -4819,6 +4887,14 @@ namespace LFAutoPlayScriptsPrivate
 		}));
 		Out.Add(Do(TEXT("nothing spent or learned"), [](ULFAutoPlaySubsystem& Auto) { CheckFreshNight(Auto, 1); }));
 		Snap(Out, TEXT("arrival"));
+		Out.Add(Expect(TEXT("no eye draw or brow material behind his shoulder"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const auto* Eyes = FindGaze(Auto.GetPlayer(), TEXT("Haldane"));
+			if (!Eyes) return FParse::Param(FCommandLine::Get(), TEXT("LFNoGaze"));
+			const auto* Body = Cast<UPoseableMeshComponent>(Eyes->GetAttachParent());
+			return Eyes->bHiddenInGame && !Eyes->IsComponentTickEnabled() && Body && Body->GetMaterial(0)
+				&& Body->GetMaterial(0)->GetMaterial()->GetName() == TEXT("M_Gunslinger");
+		}));
 	}
 
 	void Portrait(FSteps& Out, ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
@@ -4859,6 +4935,143 @@ namespace LFAutoPlayScriptsPrivate
 		Visit(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Hester), TEXT("Hester"));
 		Visit(ELFInteractKind::Man, IdOf(ELFMan::Pike), TEXT("Odell"));
 	}
+
+	/** Switch outcomes with the actual rehearsal bindings and follow the trade into dialogue. */
+	void BuildPerformances(FSteps& Out)
+	{
+		using AS = ULFAutoPlaySubsystem;
+		auto CheckTake = [&](bool bWindow, int32 State)
+		{
+			Out.Add(Expect(TEXT("the number key restaged the visit"), [=](AS& A)
+			{
+				const auto& N = Rec(A);
+				const ELFMan Person = bWindow ? ELFMan::Pike : ELFMan::Marrow;
+				return A.GetPlayer()->IsViewingRehearsal() && GM(A)->AtRehearsalWindow() == bWindow
+					&& N.Phase == ELFPhase::WalkHome && N.IsHere(Person) == (State != 2)
+					&& N.IsReturned(Person) == (State == 1) && N.IsForgotten(Person) == (State == 2)
+					&& N.LiveRounds() == LFStartingRounds - (State == 1 ? 2 : State == 2 ? 1 : 0)
+					&& PC(A)->Hud().Prompt == LFStory::RehearsalPrompt(N, bWindow);
+			}));
+			Out.Add(Wait(TEXT("allow the mesh tick"), .22));
+			Out.Add(Do(TEXT("no stray eyes, no stray speaker"), [=](AS& A)
+			{
+				const auto* Here = FindGaze(Town(A), bWindow ? TEXT("Odell") : TEXT("Wick"));
+				const auto* Other = FindGaze(Town(A), bWindow ? TEXT("Wick") : TEXT("Odell"));
+				const auto* Hero = FindGaze(A.GetPlayer(), TEXT("Haldane"));
+				auto Visible = [](const auto* P) { return P && P->IsVisible() && !P->bHiddenInGame; };
+				A.Check(Here && Other && Hero && !Visible(Other) && !Visible(Hero)
+					&& Visible(Here) == (State != 2), TEXT("unexpected gaze in the rehearsal"));
+				A.Check(ManIsInTown(A, bWindow ? ELFMan::Pike : ELFMan::Marrow) == (State != 2), TEXT("visitor prompt disagrees"));
+			}));
+		};
+		auto Listen = [&](const TCHAR* Name, const TCHAR* Shot, bool bLeaveOpen = false)
+		{
+			Tap(Out, EKeys::E, TEXT("E"));
+			Out.Add(Expect(TEXT("cut to the actual speaker"), [Name](AS& A)
+			{
+				const float Lens = PC(A)->PlayerCameraManager->GetFOVAngle();
+				return !A.GetPlayer()->IsViewingRehearsal() && PC(A)->Hud().bRehearsalView && PC(A)->IsSpeechOpen()
+					&& PC(A)->Hud().Speaker.StartsWith(Name) && Lens < 31.f;
+			}));
+			Out.Add(CheckPortrait(Name));
+			Snap(Out, Shot);
+			if (!bLeaveOpen) Out.Add(ReadAll(Name));
+		};
+		CheckTake(true, 0);
+		Out.Add(Expect(TEXT("the cap reaches the waiting hand"), [](AS& A)
+		{
+			const auto& M = Town(A)->GetPikeHouse().Motion();
+			return M.Pass > .96f && M.LookUp > .96f && M.Release < .2f;
+		}, 6.));
+		Snap(Out, TEXT("handoff"));
+		Listen(TEXT("Odell"), TEXT("give"));
+		Tap(Out, EKeys::Two, TEXT("2"));
+		CheckTake(true, 1);
+		Out.Add(Expect(TEXT("the hand lingers"), [](AS& A)
+		{
+			const auto& M = Town(A)->GetPikeHouse().Motion();
+			return M.Touch == 0 && M.Wait > .97f && M.Road == 1;
+		}, 6.));
+		Snap(Out, TEXT("empty_palm"));
+		Out.Add(Expect(TEXT("into his seat"), [](AS& A)
+		{
+			return Town(A)->GetPikeHouse().Motion().Sit == 1.f;
+		}, 4.));
+		Listen(TEXT("Odell"), TEXT("keep"));
+		Tap(Out, EKeys::Three, TEXT("3"));
+		CheckTake(true, 2);
+		Snap(Out, TEXT("alone"));
+		Listen(TEXT("Hester"), TEXT("lamp"));
+		Tap(Out, EKeys::Four, TEXT("4"));
+		CheckTake(false, 2);
+		Snap(Out, TEXT("key"));
+		Listen(TEXT("Ines"), TEXT("clerk"));
+		Tap(Out, EKeys::One, TEXT("1"));
+		CheckTake(false, 0);
+		Out.Add(Wait(TEXT("ask the rate"), 1.43));
+		Snap(Out, TEXT("form"));
+		Listen(TEXT("Wick"), TEXT("ask"));
+		Tap(Out, EKeys::Two, TEXT("2"));
+		CheckTake(false, 1);
+		Out.Add(Wait(TEXT("turn first"), .74));
+		Snap(Out, TEXT("watch"));
+		Listen(TEXT("Wick"), TEXT("listen"), true);
+		Out.Add(Until(TEXT("follow the gun glance in the rendered joints"), 5.,
+			[bDown = false, bUp = false](AS& A) mutable
+		{
+			const auto* Eyes = FindGaze(Town(A), TEXT("Wick"));
+			if (!A.Check(Eyes && PC(A)->IsSpeechOpen(), TEXT("lost Wick"))) return true;
+			const auto& Bones = Eyes->GetComponentSpaceTransforms();
+			const int32 R = Eyes->GetBoneIndex(TEXT("eye_R")), L = Eyes->GetBoneIndex(TEXT("eye_L"));
+			if (!A.Check(Bones.IsValidIndex(R) && Bones.IsValidIndex(L), TEXT("missing mobile eyes"))) return true;
+			const FVector Right = Bones[R].GetLocation(), Left = Bones[L].GetLocation();
+			if (Right.Z < -.007 && Right.X > .006 && Left.Z < -.007 && Left.X > .006)
+			{
+				A.Note(TEXT("Wick_glance_microns"), FMath::RoundToInt(-Right.Z * 10000));
+				bDown = true;
+			}
+			else if (bDown && FMath::Abs(Right.Z) < .004 && FMath::Abs(Left.X) < .004) bUp = true;
+			return bUp;
+		}));
+		if (!FParse::Param(FCommandLine::Get(), TEXT("LFNoBrow")))
+		{
+			Out.Add(Until(TEXT("both sides of the crease follow the brow"), 3., [](AS& A)
+			{
+				const auto* Lids = FindGaze(Town(A), TEXT("Wick"));
+				auto* Face = Lids ? Cast<UPoseableMeshComponent>(Lids->GetAttachParent()) : nullptr;
+				auto* Base = Face ? Cast<UMaterialInstanceDynamic>(Face->GetMaterial(0)) : nullptr;
+				auto* Edge = Lids ? Cast<UMaterialInstanceDynamic>(Lids->GetMaterial(0)) : nullptr;
+				if (!A.Check(Base && Edge, TEXT("missing active materials on Wick"))) return true;
+				auto Value = [](UMaterialInstanceDynamic* Instance, FName Key)
+				{
+					const auto V = Instance->K2_GetVectorParameterValue(Key);
+					return FVector(V.R, V.G, V.B);
+				};
+				for (FName Key : {FName(TEXT("RaiseR")), FName(TEXT("RaiseL")), FName(TEXT("LastR")), FName(TEXT("LastL"))})
+					if (!A.Check(Value(Edge, Key).Equals(Value(Base, Key), .00001), TEXT("the brow split from the lid"))) return true;
+				const double Distance = FVector::Dist(Value(Base, TEXT("RaiseR")), Value(Base, TEXT("RaiseL")));
+				if (Distance < .13) return false;
+				A.Note(TEXT("Wick_brow_difference_microns"), FMath::RoundToInt(Distance * 10000));
+				return true;
+			}));
+		}
+		Snap(Out, TEXT("question"));
+		Out.Add(ReadAll(TEXT("Wick")));
+		Tap(Out, EKeys::Four, TEXT("4"));
+		CheckTake(true, 1);
+		Tap(Out, EKeys::Two, TEXT("2"));
+		CheckTake(true, 1);
+		Out.Add(Do(TEXT("same key restarts the visit"), [](AS& A)
+		{
+			A.Check(Town(A)->GetPikeHouse().TimeAtWindow() < 1.f, TEXT("visit kept the old clock"));
+		}));
+		Tap(Out, EKeys::W, TEXT("W"));
+		Out.Add(Expect(TEXT("walking releases the camera"), [](AS& A)
+		{
+			return !A.GetPlayer()->IsViewingRehearsal() && !PC(A)->Hud().bRehearsalView && !PC(A)->IsSpeechOpen();
+		}));
+	}
+
 
 	void InspectLoad(FSteps& Out, ELFReadable Which, FName MeshName, bool bTurning, const TCHAR* Shot, bool bEmpty = false)
 	{
@@ -5997,6 +6210,11 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 	if (ScriptName == TEXT("animation"))
 	{
 		LFAutoPlayScriptsPrivate::BuildAnimation(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("performances"))
+	{
+		LFAutoPlayScriptsPrivate::BuildPerformances(Out);
 		return true;
 	}
 	if (ScriptName == TEXT("cast"))

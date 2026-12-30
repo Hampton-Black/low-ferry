@@ -181,6 +181,7 @@ void FLFFigure::SetVisible(bool bVisible)
 	if (Root && Root->GetVisibleFlag() != bVisible)
 	{
 		Root->SetVisibility(bVisible, true);
+		if (!bVisible && Performance) Performance->LeaveFrame();
 		if (Blocker)
 		{
 			// Nobody is stopped by a man who is not there.

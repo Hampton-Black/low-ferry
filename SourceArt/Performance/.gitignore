@@ -1,0 +1,5 @@
+# Editing sources stay in the local kit. The game uses Content/Performance.
+/art/
+*.blend*
+*.npz
+__pycache__/

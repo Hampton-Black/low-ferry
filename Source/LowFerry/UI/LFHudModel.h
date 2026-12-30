@@ -50,6 +50,7 @@ struct FLFHudModel
 	// --- Prompt, bottom centre: "E   Talk to Captain Bray" -------------------
 	/** Empty for none. */
 	FString Prompt;
+	bool bRehearsalView = false;
 
 	// --- Banner: one line that fades in near the top and out again -----------
 	FString Banner;
