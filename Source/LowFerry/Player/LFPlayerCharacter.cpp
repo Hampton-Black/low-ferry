@@ -163,6 +163,17 @@ void ALFPlayerCharacter::BeginPlay()
 	{
 		bFirstPerson = Session->PrefersFirstPerson();
 		SelectAnimation(Session->bAnimationB);
+		// Overlay the opening only. A deck or cast rehearsal must keep its own camera.
+		bHeroPortrait = Haldane && Session->GetNight() == 1 && !bFirstPerson
+			&& FParse::Param(FCommandLine::Get(), TEXT("LFPortrait"))
+			&& !FParse::Param(FCommandLine::Get(), TEXT("LFDeck"))
+			&& !FParse::Param(FCommandLine::Get(), TEXT("LFCast"));
+		if (bHeroPortrait)
+		{
+			PortraitSettleFrames = LFTuning::HeroPortraitSettleFrames;
+			PortraitFov = LFTuning::HeroPortraitStart;
+			PrestreamTextures(LFTuning::FaceDetailSeconds, true);
+		}
 	}
 	SetFirstPerson(bFirstPerson);
 	// Holstered everywhere but the deck: the fight draws it.
@@ -173,6 +184,11 @@ void ALFPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const float Dt = FMath::Min(0.1f, GetWorld()->DeltaRealTimeSeconds);
+	if (bHeroPortrait)
+	{
+		if (PortraitSettleFrames > 0) --PortraitSettleFrames;
+		if (bMoveKeyDown || bFirstPerson || bDuck || bPressedJump || IsVaulting()) LeaveHeroPortrait();
+	}
 	if (SubjectFov > 0) SubjectTime += Dt;
 	if (IsVaulting()) StepVault(Dt);
 	UpdateStance(Dt);
@@ -523,9 +539,27 @@ void ALFPlayerCharacter::UpdateBellLens(float Seconds, const ALFGameMode* Game)
 	BellLens = FMath::FInterpConstantTo(BellLens, bOpen ? 1.f : 0.f, Seconds, 1.f / LFTuning::BellEaseSeconds);
 }
 
+void ALFPlayerCharacter::LeaveHeroPortrait()
+{
+	bHeroPortrait = false;
+	const auto* PC = Cast<APlayerController>(GetController());
+	if (PC && PC->PlayerCameraManager) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+}
+
 void ALFPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	if (bHeroPortrait)
+	{
+		// Anchor the camera to the ground so head movement does not shake the street.
+		const FVector At = GetFeetLocation() + GetActorForwardVector() * LFTuning::HeroPortraitForward
+			+ FVector::UpVector * LFTuning::HeroPortraitHeight;
+		const FVector Radial = FRotator(0., PortraitYaw, 0.).RotateVector(GetActorForwardVector());
+		OutResult.Location = At + Radial * LFTuning::HeroPortraitReach - FVector::UpVector * LFTuning::HeroPortraitDrop;
+		OutResult.Rotation = (At - OutResult.Location).Rotation();
+		OutResult.FOV = PortraitFov;
+		return;
+	}
 	// Only the projection changes. GetAim, the control rotation and the gun never move with it.
 	OutResult.FOV += LFTuning::BellExtraFov * FMath::SmoothStep(0.f, 1.f, BellLens);
 	if (SubjectFov > 0)
@@ -732,6 +766,15 @@ void ALFPlayerCharacter::OnLook(const FInputActionValue& Value)
 	}
 
 	const FVector2D Axis = Value.Get<FVector2D>();
+	if (bHeroPortrait)
+	{
+		if (PortraitSettleFrames > 0) return;
+		PortraitYaw = FMath::Clamp(PortraitYaw + Axis.X * LFTuning::HeroPortraitTurn,
+			-LFTuning::HeroPortraitYaw, LFTuning::HeroPortraitYaw);
+		PortraitFov = FMath::Clamp(float(PortraitFov + Axis.Y * LFTuning::HeroPortraitZoom),
+			LFTuning::HeroPortraitTight, LFTuning::HeroPortraitWide);
+		return;
+	}
 	AddControllerYawInput(Axis.X * LookSensitivity);
 	AddControllerPitchInput(Axis.Y * LookSensitivity);
 }
@@ -751,6 +794,11 @@ void ALFPlayerCharacter::OnToggleCamera()
 
 void ALFPlayerCharacter::OnInteract()
 {
+	if (bHeroPortrait && !LFPlayerCharacterPrivate::IsScreenTaken(*this))
+	{
+		LeaveHeroPortrait();
+		return;
+	}
 	if (IsVaulting()) return;
 	if (ALFPlayerController* PlayerController = Cast<ALFPlayerController>(GetController()))
 	{

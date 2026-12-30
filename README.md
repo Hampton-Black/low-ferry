@@ -21,6 +21,10 @@ Opens the game in a window. If the game has not been compiled yet, or the source
 
 For a quick look at the new ferry use `Scripts/play.sh -LFLanding -Seed=2`. Walk up the gangway and through the saloon doors at dusk. To jump to the fight, use `Scripts/play.sh -LFDeck -Seed=2`. Append `-LFBlockout` for the original deck and lighting or `-nosound` for a quiet run. The [deck playtest](docs/specs/2026-12-28-07-ferry-deck.md) covers shot reactions, performance, comparisons and the [Blender sources](SourceArt/Ferry/README.md).
 
+For a close look at [Haldane](SourceArt/Haldane/README.md), run `Scripts/play.sh -LFPortrait -LFLanding -Seed=2`. Move the mouse sideways to orbit and up or down to zoom. Press **E** to return to the shoulder camera and start the first night with all five rounds. The updated face is also in regular play.
+
+For [the nine faces](docs/specs/2026-12-29-12-the-nine-faces.md), run `Scripts/play.sh -LFCast -LFLanding -Seed=2`. This starts the first night on the walk home with all four men spared. Use **E** in the saloon, at the well, in the office and at the Pike house to see all nine dialogue close-ups. Leave off `-LFCast` for the regular story.
+
 For [the family playtest](docs/specs/2026-12-28-08-the-family-at-the-bar.md), start at the landing. Walk to the low EXPRESS crate in the middle of the deck. Face its long side and press **X** to vault. Step inside and use **E** at the framed photograph, the open log, Nat and Bray. Come back after the fight and see what changed before you answer the phone.
 
 For [the telegraph office](docs/specs/2026-12-28-09-the-wire.md), run `Scripts/play.sh -LFOffice -Seed=2`. This starts you across the street with the job still open. Listen for Ines at the key. Use **E** at the board on the right and try the supplies closet around the left end of the counter. Take Bray's job, then come back and ask Ines about the wire.
@@ -145,6 +149,8 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 | `pike -Seed=2` | Checks the lamp, portrait, cap, two homecomings, second drum and last round. Add `-LFPike` for the road start or `-LFOtherLine` for the other trade. |
 | `well -Seed=2` | Plays two nights. Checks both speakers, the disarm target, water, lock, fourth drum and the trade. Use `-LFWell` for the short approach. |
 | `wire -Seed=2` | Plays two nights. Checks the board, the key, the cupboard, Wick's held shot, the cartridge trade and the way he turns at the counter. Saves matching views before and after each choice. |
+| `portrait -Seed=2` | Checks Haldane’s three meshes and 2K face, orbits to both sides with real mouse input and starts the night with E. |
+| `cast -Seed=2` | Visits all nine speakers in the same rehearsal. Saves their dialogue views and checks the active maps, 2K face mips and moving head poses. |
 | `family -Seed=2` | Checks the seated boy, hands on the bar, both photographs, the ledger, the glass and Teague's drawing hand. Stages the three outcomes. For a continuous playthrough use `night-kill`. |
 | `haldane` | Checks the rig and footsteps, one visible gun, both cameras, chamber counts, two warning shots, four surrenders and reholstering. Includes side views with the HUD hidden. |
 | `animation` | Checks both source clips, plays five gestures in profile and saves sixteen frames. Use `-LFAnim=A` for the original. |

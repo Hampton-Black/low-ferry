@@ -42,6 +42,17 @@ def verify(obj, rig):
     assert max(influences) <= 4 and min(influences) >= 1
     assert np.max(np.abs(np.asarray(weights) - 1.0)) < 1.0e-5
     assert all(rig.data.bones.get(g.name) for g in obj.vertex_groups)
+    # Read back the edited positions and weights from the saved scene at every LOD.
+    with np.load(art / "closeups.npz", allow_pickle=False) as edits:
+        assert [g.name for g in obj.vertex_groups] == edits["bones"].tolist()
+        ids = edits[obj.name + "_index"]
+        assert np.allclose(xyz[ids], edits[obj.name + "_to"], rtol=0, atol=0.0001)
+        expected = edits[obj.name + "_weights"]
+        actual = np.zeros_like(expected)
+        for row, i in enumerate(ids):
+            for g in mesh.vertices[int(i)].groups:
+                actual[row, g.group] = round(g.weight * 255)
+        assert np.array_equal(actual, expected)
     print(obj.name, len(xyz), "vertices", len(tri), "triangles", max(influences), "influences", flush=True)
 
 
@@ -53,6 +64,10 @@ for actor in actors:
     images = [i for i in bpy.data.images if i.source == "FILE"]
     assert len(images) == 3
     assert all(i.packed_file and tuple(i.size) == (2048, 2048) for i in images)
+    # Unreal builds a streamable 2K texture from this separate projection.
+    face = bpy.data.images.load(str(art / f"T_{actor}_Face.png"), check_existing=False)
+    assert face.size[0] == face.size[1] and face.size[0] >= 1024
+    bpy.data.images.remove(face)
     models = [o for o in scene.objects if o.type == "MESH"]
     assert len(models) == 3
     for obj in models:

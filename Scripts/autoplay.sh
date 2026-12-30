@@ -1,7 +1,9 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike
+#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike, cast, portrait
+#   portrait orbits Haldane at the landing and checks the return to normal play.
+#   cast visits all nine speakers after a bloodless fight and checks their dialogue textures.
 #   pike follows Hester and Odell, the portrait, the cap and the second washer. Use -Seed=2.
 #   well checks the well, Tobiah and Jubal, the fight and the fourth drum. Use -Seed=2.
 #   wire checks the office, Wick at the counter and on deck, the closet and the call. Use -Seed=2.
@@ -40,7 +42,11 @@ trap 'stop_started; echo "AUTOPLAY FAILED: interrupted"; exit 1' INT TERM
 
 SCRIPT="${1:?usage: Scripts/autoplay.sh <script>}"
 shift
-if [ "$SCRIPT" = "bell" ]; then
+if [ "$SCRIPT" = "portrait" ]; then
+	set -- -LFPortrait -LFLanding -AutoPlayRealInput "$@"
+elif [ "$SCRIPT" = "cast" ]; then
+	set -- -LFCast -LFLanding "$@"
+elif [ "$SCRIPT" = "bell" ]; then
 	set -- -LFDeck "$@"
 elif [ "$SCRIPT" = "deck" ]; then
 	set -- -LFDeck -AutoPlayRealInput "$@"

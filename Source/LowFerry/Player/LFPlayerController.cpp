@@ -872,6 +872,12 @@ bool ALFPlayerController::IsScreenTaken() const
 
 void ALFPlayerController::UpdatePrompt()
 {
+	if (const auto* Player = Cast<ALFPlayerCharacter>(GetPawn()); Player && Player->IsViewingHero())
+	{
+		Focus = nullptr;
+		HudModel->Prompt = LFStory::PortraitPrompt();
+		return;
+	}
 	Focus = GetFocus();
 	if (Focus)
 	{

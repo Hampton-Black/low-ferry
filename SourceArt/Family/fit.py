@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import bpy
@@ -13,6 +14,8 @@ work = Path(__file__).resolve().parent
 group = os.environ.get("LF_CAST", "bar")
 actors = json.loads((work / "cast.json").read_text())[group]
 art = work / "art"
+sys.path.insert(0, str(work))
+import bindpose
 
 
 def bray_roughness(mat):
@@ -173,6 +176,24 @@ def col(t):
 
 def blend(A, B, w):
     return A + (B - A) * col(w)
+
+
+def apply_closeup(label, positions, weights, bones):
+    """Restore the painted jaw weights and the two approved sculpts on this reduction."""
+    with np.load(art / "closeups.npz", allow_pickle=False) as edits:
+        ids = edits[label + "_index"]
+        source = edits[label + "_from"]
+        target = edits[label + "_to"]
+        paint = edits[label + "_weights"]
+        # A different simplification or bind pose invalidates vertex indices.
+        if list(bones) != edits["bones"].tolist() or ids.max() >= len(positions) or not np.allclose(
+            positions[ids], source, rtol=0, atol=0.0001
+        ):
+            raise ValueError(f"{label} has changed. Refit the close-up edits to the new mesh.")
+        assert np.all(paint.sum(axis=1) == 255) and np.all((paint > 0).sum(axis=1) <= 4)
+        moved = np.any(source != target, axis=1)
+        positions[ids[moved]] = target[moved]
+        weights[ids] = paint
 
 
 def fmesh(m, a, name):
@@ -411,6 +432,7 @@ def fmesh(m, a, name):
     # UE skinning uses conventional linear blends. Quantize to an exact 255-unit sum.
     quant = np.rint(out * 255).astype(np.int32)
     quant[np.arange(len(pts)), quant.argmax(axis=1)] += 255 - quant.sum(axis=1)
+    apply_closeup(m.name, new, quant, nb)
     assert np.all(quant >= 0) and np.all(quant.sum(axis=1) == 255)
     if name == "Hester":
         hem = (z > 30) & (z < 73)
@@ -449,7 +471,10 @@ if __name__ == "__main__":
         s, a, meshes = open_scene(name)
         for i, m in enumerate(meshes):
             result.append(fmesh(m, a, name))
-            export(m, a, art / (m.name + ".fbx"))
+            path = art / (m.name + ".fbx")
+            export(m, a, path)
+            with np.load(art / "closeups.npz", allow_pickle=False) as edits:
+                bindpose.finish(path, edits["bind_Nat" if name == "Nat" else "bind_adult"])
         for o in meshes[1:]:
             o.users_collection[0].hide_viewport = True
             o.users_collection[0].hide_render = True

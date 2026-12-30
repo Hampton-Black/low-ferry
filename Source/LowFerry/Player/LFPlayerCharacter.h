@@ -87,6 +87,7 @@ public:
 	bool HasHaldane() const { return Haldane != nullptr; }
 	int32 FootContact() const;
 	bool IsHeroVisible() const;
+	bool IsViewingHero() const { return bHeroPortrait; }
 	bool IsAnimationB() const;
 	bool CanCompareAnimations() const;
 	bool UsesQuickDrawClip() const;
@@ -160,6 +161,11 @@ private:
 	bool bRanWithShift = false;
 	bool bFirstPerson = false;
 	bool bWindowSeat = false;
+	void LeaveHeroPortrait();
+	bool bHeroPortrait = false;
+	int32 PortraitSettleFrames = 0;
+	double PortraitYaw = 0.;
+	float PortraitFov = 0.f;
 	void UpdateBellLens(float Seconds, const ALFGameMode* Game);
 	float BellLens = 0, BellHold = 0;
 	float SubjectFov = 0, SubjectTime = 0;

@@ -1,0 +1,5 @@
+# Packed art and intermediate exports live in the local source kit.
+/art/
+*.blend*
+*.npz
+__pycache__/

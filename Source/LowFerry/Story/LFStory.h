@@ -98,6 +98,7 @@ namespace LFStory
 	const TCHAR* ManFirstName(ELFMan Man);
 	/** "Captain Bray", "Nat", "Hester Pike", "Ines Calder", "Tobiah". */
 	const TCHAR* TownspersonName(ELFTownsperson Who);
+	inline const TCHAR* PortraitPrompt() { return TEXT("Enter Low Ferry     ·     Mouse to orbit and zoom"); }
 	inline const TCHAR* PlayerName() { return TEXT("Haldane"); }
 
 	/** Who tells you this man's secret: Nat, Hester, Ines, Tobiah. */

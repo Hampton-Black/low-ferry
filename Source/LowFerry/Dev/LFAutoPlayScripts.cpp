@@ -20,6 +20,7 @@
 #include "InputCoreTypes.h"
 #include "InputKeyEventArgs.h"
 #include "LowFerry.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
@@ -4676,7 +4677,9 @@ namespace LFAutoPlayScriptsPrivate
 		return Until(TEXT("follow the moving face of ") + Name, 4.0,
 			[Name, Last = FTransform::Identity, Frames = 0, Moving = 0](ULFAutoPlaySubsystem& Auto) mutable
 		{
-			TInlineComponentArray<UPoseableMeshComponent*> Bodies(Town(Auto));
+			const bool bHero = Name == TEXT("Haldane");
+			AActor* Owner = bHero ? static_cast<AActor*>(Auto.GetPlayer()) : Town(Auto);
+			TInlineComponentArray<UPoseableMeshComponent*> Bodies(Owner);
 			const FName MeshName(*(TEXT("SK_") + Name));
 			for (const UPoseableMeshComponent* Body : Bodies)
 			{
@@ -4687,14 +4690,26 @@ namespace LFAutoPlayScriptsPrivate
 				if (!Auto.Check(Current.IsValidIndex(Index) && Previous.IsValidIndex(Index), Name + TEXT(" needs two head poses"))) return true;
 				if (Frames == 0)
 				{
-					Auto.Check(PC(Auto)->IsSpeechOpen(), Name + TEXT(" conversation is closed"));
+					Auto.Check(bHero ? Auto.GetPlayer()->IsViewingHero() : PC(Auto)->IsSpeechOpen(), Name + TEXT(" close-up is closed"));
 					Auto.Note(Name + TEXT("_portrait_lod"), Body->GetPredictedLODLevel());
-					Auto.Check(Body->GetPredictedLODLevel() == 0, Name + TEXT(" entered dialogue on a distant mesh"));
-					for (const TCHAR* Map : {TEXT("Color"), TEXT("Normal"), TEXT("Masks")})
+					Auto.Check(Body->GetPredictedLODLevel() == 0, Name + TEXT(" entered a close-up on a distant mesh"));
+					TArray<UTexture*> Used;
+					if (const UMaterialInterface* Material = Body->GetMaterial(0)) Material->GetUsedTextures(Used);
+					const FString Root = bHero ? TEXT("/Game/Gunslinger/") : TEXT("/Game/Family/");
+					const FString Prefix = TEXT("T_") + Name + TEXT("_");
+					for (const FString& Label : {bHero ? FString(TEXT("T_Gunslinger_BaseColor")) : Prefix + TEXT("Color"),
+						bHero ? FString(TEXT("T_Gunslinger_Normal_DX")) : Prefix + TEXT("Normal"),
+						bHero ? FString(TEXT("T_Gunslinger_Masks")) : Prefix + TEXT("Masks"), Prefix + TEXT("Face")})
 					{
-						const FString Label = FString::Printf(TEXT("T_%s_%s"), *Name, Map);
-						UTexture2D* Texture = FindObject<UTexture2D>(nullptr, *(TEXT("/Game/Family/") + Label + TEXT(".") + Label));
-						Auto.Check(Texture && Texture->IsFullyStreamedIn(), Label + TEXT(" was still loading at the cut"));
+						UTexture2D* Texture = FindObject<UTexture2D>(nullptr, *(Root + Label + TEXT(".") + Label));
+						if (!Auto.Check(Texture && Used.Contains(Texture), Label + TEXT(" missing from the speaker material"))) continue;
+						Auto.Check(Texture->IsFullyStreamedIn(), Label + TEXT(" was still loading at the cut"));
+						if (Label.EndsWith(TEXT("_Face")))
+						{
+							Auto.Check(Texture->GetSizeX() == 2048 && Texture->GetSizeY() == 2048, Label + TEXT(" expected a 2K face"));
+							Auto.Check(Texture->GetNumMips() == 12 && Texture->GetNumResidentMips() == 12, Label + TEXT(" missing face mips"));
+							Auto.Note(Name + TEXT("_face_bytes"), Texture->CalcTextureMemorySizeEnum(TMC_AllMips));
+						}
 					}
 				}
 				else if (!Current[Index].Equals(Last, 0.00001))
@@ -4716,8 +4731,11 @@ namespace LFAutoPlayScriptsPrivate
 	void CheckCastMesh(ULFAutoPlaySubsystem& Auto, const TCHAR* Name)
 	{
 		// Inspect Unreal's built render buffers. UV seams can split vertices on import.
-		constexpr int32 Budget[] = {76000, 32000, 13500};
-		const FString Path = FString::Printf(TEXT("/Game/Family/SK_%s.SK_%s"), Name, Name);
+		constexpr int32 TownBudget[] = {76000, 32000, 13500};
+		constexpr int32 HeroBudget[] = {95444, 44028, 20096};
+		const bool bHero = FCString::Strcmp(Name, TEXT("Haldane")) == 0;
+		const int32* Budget = bHero ? HeroBudget : TownBudget;
+		const FString Path = FString::Printf(TEXT("/Game/%s/SK_%s.SK_%s"), bHero ? TEXT("Gunslinger") : TEXT("Family"), Name, Name);
 		const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *Path);
 		const FSkeletalMeshRenderData* Data = Mesh ? Mesh->GetResourceForRendering() : nullptr;
 		if (!Auto.Check(Data && Data->LODRenderData.Num() == 3, Path + TEXT(" needs three LODs"))) return;
@@ -4733,9 +4751,74 @@ namespace LFAutoPlayScriptsPrivate
 			if (!Auto.Check(Detail.RenderSections.Num() == 1, Label + TEXT(" expected a single section"))) continue;
 			const int32 Influences = Detail.RenderSections[0].MaxBoneInfluences;
 			Auto.Check(Influences > 0 && Influences <= 4, Label + TEXT(" skin influence count"));
-			UE_LOG(LogLowFerry, Display, TEXT("Family LOD %s triangles %d vertices %u influences %d"),
+			UE_LOG(LogLowFerry, Display, TEXT("Cast LOD %s triangles %d vertices %u influences %d"),
 				*Label, Triangles, Detail.GetNumVertices(), Influences);
 		}
+	}
+
+	/** Orbit the actual pawn, then leave the inspection through the gameplay binding. */
+	void BuildPortrait(FSteps& Out)
+	{
+		Out.Add(Wait(TEXT("settle at the landing"), 3.0));
+		Out.Add(Do(TEXT("check the opening portrait"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			CheckFreshNight(Auto, 1);
+			CheckHaldane(Auto, false);
+			const APlayerCameraManager* Eye = PC(Auto)->PlayerCameraManager;
+			const FVector EyeStart = Eye->GetCameraLocation() - Auto.GetPlayer()->GetActorLocation();
+			Auto.Note(TEXT("start_yaw"), FMath::RoundToInt(EyeStart.Rotation().Yaw));
+			Auto.Note(TEXT("start_fov"), FMath::RoundToInt(Eye->GetFOVAngle()));
+			Auto.Check(FMath::Abs(EyeStart.Y) < .1 && FMath::IsNearlyEqual(Eye->GetFOVAngle(), LFTuning::HeroPortraitStart),
+				TEXT("window focus moved the opening portrait"));
+			CheckCastMesh(Auto, TEXT("Haldane"));
+			Auto.Check(Auto.GetPlayer()->IsViewingHero() && PC(Auto)->Hud().Prompt == LFStory::PortraitPrompt(),
+				TEXT("hero view or controls missing"));
+		}));
+		Out.Add(CheckPortrait(TEXT("Haldane")));
+		Snap(Out, TEXT("front"));
+		Out.Add(Do(TEXT("turn and zoom"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			SendMouse(Auto, EKeys::MouseX, 300.f);
+			SendMouse(Auto, EKeys::MouseY, 100.f);
+		}));
+		Out.Add(Wait(TEXT("settle the mouse"), .25));
+		Out.Add(Expect(TEXT("the lens moves independently of the player"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			const APlayerCameraManager* Eye = PC(Auto)->PlayerCameraManager;
+			const FVector Offset = Eye->GetCameraLocation() - Player->GetActorLocation();
+			Auto.Note(TEXT("turn_yaw"), FMath::RoundToInt(Offset.Rotation().Yaw));
+			Auto.Note(TEXT("turn_fov"), FMath::RoundToInt(Eye->GetFOVAngle()));
+			return Offset.Y > 75. && Eye->GetFOVAngle() < LFTuning::HeroPortraitStart - 3.f
+				&& FMath::Abs(Player->GetActorRotation().Yaw) < .1 && FMath::Abs(PC(Auto)->GetControlRotation().Yaw) < .1;
+		}));
+		Snap(Out, TEXT("profile"));
+		Out.Add(Do(TEXT("cross to the far shoulder"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			SendMouse(Auto, EKeys::MouseX, -700.f);
+			SendMouse(Auto, EKeys::MouseY, 160.f);
+		}));
+		Out.Add(Wait(TEXT("settle at the near limit"), .25));
+		Out.Add(Do(TEXT("note the close view"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const APlayerCameraManager* Eye = PC(Auto)->PlayerCameraManager;
+			const FVector Delta = Eye->GetCameraLocation() - Auto.GetPlayer()->GetActorLocation();
+			Auto.Note(TEXT("reverse_yaw"), FMath::RoundToInt(Delta.Rotation().Yaw));
+			Auto.Note(TEXT("reverse_fov"), FMath::RoundToInt(Eye->GetFOVAngle()));
+			Auto.Check(Delta.Y < -90. && FMath::IsNearlyEqual(Eye->GetFOVAngle(), LFTuning::HeroPortraitTight),
+				TEXT("opposite profile or zoom limit missing"));
+		}));
+		Snap(Out, TEXT("reverse"));
+		Tap(Out, EKeys::E, TEXT("E"));
+		Out.Add(Expect(TEXT("the normal arrival resumes behind Haldane"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const ALFPlayerCharacter* Player = Auto.GetPlayer();
+			return !Player->IsViewingHero() && Player->IsHeroVisible() && PC(Auto)->IsBannerUp()
+				&& PC(Auto)->Hud().Banner == LFStory::ScreenLine(ELFScreenLine::Arrival)
+				&& PC(Auto)->PlayerCameraManager->GetCameraLocation().X < Player->GetActorLocation().X;
+		}));
+		Out.Add(Do(TEXT("nothing spent or learned"), [](ULFAutoPlaySubsystem& Auto) { CheckFreshNight(Auto, 1); }));
+		Snap(Out, TEXT("arrival"));
 	}
 
 	void Portrait(FSteps& Out, ELFInteractKind Kind, int32 Id, const TCHAR* Name, const TCHAR* Shot)
@@ -4744,6 +4827,37 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(CheckPortrait(Name));
 		Snap(Out, Shot);
 		Out.Add(ReadAll(Name));
+	}
+
+	/** Visit the nine speakers in an actual -LFCast session through the normal interact prompt. */
+	void BuildCast(FSteps& Out)
+	{
+		Out.Add(Expect(TEXT("cast rehearsal on the walk home"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FLFNightRecord& Night = Rec(Auto);
+			if (Night.Phase != ELFPhase::WalkHome) return false;
+			for (int32 Index = 0; Index < LFManCount; ++Index)
+			{
+				if (!Night.IsHere(LFManAt(Index))) return false;
+			}
+			return true;
+		}));
+		const auto Visit = [&Out](ELFInteractKind Kind, int32 Id, const TCHAR* Name)
+		{
+			Out.Add(GoTo(Kind, Id));
+			// Teleporting between locations skips the usual streaming lead time on approach.
+			Out.Add(Wait(FString(TEXT("approach ")) + Name, 2.5));
+			Portrait(Out, Kind, Id, Name, Name);
+		};
+		Visit(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Bray), TEXT("Bray"));
+		Visit(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Nat), TEXT("Nat"));
+		Visit(ELFInteractKind::Man, IdOf(ELFMan::Teague), TEXT("Teague"));
+		Visit(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Tobiah), TEXT("Tobiah"));
+		Visit(ELFInteractKind::Man, IdOf(ELFMan::Reese), TEXT("Jubal"));
+		Visit(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Ines), TEXT("Ines"));
+		Visit(ELFInteractKind::Man, IdOf(ELFMan::Marrow), TEXT("Wick"));
+		Visit(ELFInteractKind::Townsperson, IdOf(ELFTownsperson::Hester), TEXT("Hester"));
+		Visit(ELFInteractKind::Man, IdOf(ELFMan::Pike), TEXT("Odell"));
 	}
 
 	void InspectLoad(FSteps& Out, ELFReadable Which, FName MeshName, bool bTurning, const TCHAR* Shot, bool bEmpty = false)
@@ -5885,6 +5999,11 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 		LFAutoPlayScriptsPrivate::BuildAnimation(Out);
 		return true;
 	}
+	if (ScriptName == TEXT("cast"))
+	{
+		LFAutoPlayScriptsPrivate::BuildCast(Out);
+		return true;
+	}
 	if (ScriptName == TEXT("pike"))
 	{
 		LFAutoPlayScriptsPrivate::BuildPike(Out);
@@ -5908,6 +6027,11 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 	if (ScriptName == TEXT("traversal"))
 	{
 		LFAutoPlayScriptsPrivate::BuildTraversal(Out);
+		return true;
+	}
+	if (ScriptName == TEXT("portrait"))
+	{
+		LFAutoPlayScriptsPrivate::BuildPortrait(Out);
 		return true;
 	}
 	if (ScriptName == TEXT("haldane"))

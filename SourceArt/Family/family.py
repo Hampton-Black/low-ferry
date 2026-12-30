@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import unreal as u
@@ -12,6 +13,9 @@ project = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir())).res
 group = os.environ.get("LF_CAST", "bar")
 actors = json.loads((project / "SourceArt" / "Family" / "cast.json").read_text())[group]
 art = project / "SourceArt" / "Family" / "art"
+sys.path.insert(0, str(art.parent))
+import portraits
+
 dst = "/Game/Family"
 tools = u.AssetToolsHelpers.get_asset_tools()
 lib = u.EditorAssetLibrary
@@ -39,10 +43,13 @@ def texture(file, kind):
     tools.import_asset_tasks([t])
     tex = next(o for o in t.get_objects() if isinstance(o, u.Texture2D))
     assert tex.get_name() == Path(file).stem
-    mode = {"COLOR": "TC_DEFAULT", "NORMAL": "TC_NORMALMAP", "MASKS": "TC_MASKS"}[kind]
-    tex.set_editor_property("compression_settings", getattr(u.TextureCompressionSettings, mode))
-    tex.set_editor_property("srgb", kind == "COLOR")
-    tex.set_editor_property("flip_green_channel", kind == "NORMAL")
+    if kind == "FACE":
+        portraits.setup_texture(tex)
+    else:
+        mode = {"COLOR": "TC_DEFAULT", "NORMAL": "TC_NORMALMAP", "MASKS": "TC_MASKS"}[kind]
+        tex.set_editor_property("compression_settings", getattr(u.TextureCompressionSettings, mode))
+        tex.set_editor_property("srgb", kind == "COLOR")
+        tex.set_editor_property("flip_green_channel", kind == "NORMAL")
     save(tex)
     return tex
 
@@ -73,8 +80,10 @@ def material(name, photo=False):
     assert m
 
     def sample(file, kind, y):
-        node = mel.create_material_expression(m, u.MaterialExpressionTextureSample, -670, y)
+        node = mel.create_material_expression(m, u.MaterialExpressionTextureSample, -670 if photo else -970, y)
         node.set_editor_property("texture", texture("T_" + name + file, kind))
+        if kind == "FACE":
+            kind = "COLOR"
         node.set_editor_property("sampler_type", getattr(u.MaterialSamplerType, "SAMPLERTYPE_" + kind))
         return node
 
@@ -92,15 +101,11 @@ def material(name, photo=False):
         m.set_editor_property("two_sided", True)
     else:
         m.set_editor_property("used_with_skeletal_mesh", True)
-        prop(sample("_Color.jpg", "COLOR", -420), "", "BASE_COLOR")
-        prop(sample("_Normal.png", "NORMAL", 180), "", "NORMAL")
-        masks = sample("_Masks.jpg", "MASKS", -105)
-        prop(masks, "R", "AMBIENT_OCCLUSION")
-        if name == "Bray":
-            prop(bray_roughness(m, masks), "", "ROUGHNESS")
-        else:
-            prop(masks, "G", "ROUGHNESS")
-        prop(masks, "B", "METALLIC")
+        base = sample("_Color.jpg", "COLOR", -850)
+        normal = sample("_Normal.png", "NORMAL", 680)
+        masks = sample("_Masks.jpg", "MASKS", 20)
+        face = sample("_Face.png", "FACE", -510)
+        portraits.portrait(m, name, base, normal, masks, face, bray_roughness)
     mel.layout_material_expressions(m)
     save(m)
     return m

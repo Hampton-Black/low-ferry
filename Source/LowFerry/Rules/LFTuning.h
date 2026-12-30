@@ -135,6 +135,20 @@ namespace LFTuning
 	inline constexpr double CounterPoseReach = 1250.0;
 	inline constexpr float DistantPoseInterval = .12f;
 
+	// Optional first-night view at the landing. Angles in degrees, distances in centimetres.
+	inline constexpr double HeroPortraitReach = 110.;
+	inline constexpr double HeroPortraitForward = 8.;
+	inline constexpr double HeroPortraitHeight = 164.5;
+	inline constexpr double HeroPortraitDrop = 5.;
+	inline constexpr double HeroPortraitYaw = 79.;
+	// Ignore the mouse recentering events when the game first captures the pointer.
+	inline constexpr int32 HeroPortraitSettleFrames = 4;
+	inline constexpr double HeroPortraitTurn = 2.65;
+	inline constexpr double HeroPortraitZoom = .75;
+	inline constexpr float HeroPortraitWide = 52.f;
+	inline constexpr float HeroPortraitStart = 42.f;
+	inline constexpr float HeroPortraitTight = 30.f;
+
 	// Ines works a short phrase, waits, then straightens the paper. Real seconds.
 	inline constexpr float TelegraphPeriod = 8.6f;
 	inline constexpr float TelegraphThrow = 7.3f;

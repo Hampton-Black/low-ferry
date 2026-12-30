@@ -251,7 +251,7 @@ void ALFGameMode::Tick(float DeltaSeconds)
 	}
 
 	// The night's first line, once there is a screen to put it on.
-	if (!bSaidArrival && Controller && Controller->HasActorBegunPlay())
+	if (!bSaidArrival && Controller && Controller->HasActorBegunPlay() && (!Player || !Player->IsViewingHero()))
 	{
 		bSaidArrival = true;
 		RefreshWorld();
@@ -263,6 +263,20 @@ void ALFGameMode::Tick(float DeltaSeconds)
 			Record.TakeJob();
 			for (int32 Index = 0; Index < LFManCount; ++Index) Record.LearnSecret(LFManAt(Index));
 			StartFight();
+		}
+		else if (Record.Night == 1 && FParse::Param(FCommandLine::Get(), TEXT("LFCast")))
+		{
+			// Start one rehearsal on the walk home. Everyone is here and the phone is quiet.
+			if (ULFSessionSubsystem* Session = GetSession()) Session->LogEvent(TEXT("cast_rehearsal"));
+			Record.TakeJob();
+			for (int32 Index = 0; Index < LFManCount; ++Index) Record.LearnSecret(LFManAt(Index));
+			Record.BeginFight();
+			for (int32 Index = 0; Index < LFManCount; ++Index) Record.BackDown(LFManAt(Index));
+			Record.EndFightIfOver();
+			Record.PickUpPhone();
+			Record.bOfferMade = true;
+			Record.KeepRounds();
+			RefreshWorld();
 		}
 		else
 		{
