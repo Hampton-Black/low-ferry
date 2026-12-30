@@ -9,6 +9,7 @@
 #include "World/LFTelegraphSet.h"
 #include "World/LFWellSet.h"
 #include "World/LFPikeHouse.h"
+#include "World/LFStreetSet.h"
 #include "LFTown.generated.h"
 
 struct FLFNightRecord;
@@ -96,6 +97,7 @@ public:
 	void PlayDeckEvent(const FLFFightEvent& Event, const FLFFightTracer* Tracer);
 	void PlayDeckContact(ELFProp Prop);
 	const FLFFerrySet& GetFerry() const { return Ferry; }
+	const FLFStreetSet& GetStreet() const { return Street; }
 	const FLFPikeHouse& GetPikeHouse() const { return PikeHouse; }
 	const FLFWellSet& GetWell() const { return Waterworks; }
 	const FLFTelegraphSet& GetOffice() const { return Telegraph; }
@@ -143,6 +145,8 @@ private:
 	FLFWellSet Waterworks;
 	UPROPERTY()
 	FLFPikeHouse PikeHouse;
+	UPROPERTY()
+	FLFStreetSet Street;
 
 	/** Drives the ferry outside and turns the washing machines inside. */
 	virtual void Tick(float DeltaSeconds) override;

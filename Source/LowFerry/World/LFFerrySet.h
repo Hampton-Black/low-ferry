@@ -25,7 +25,7 @@ struct FLFFerrySet
 
 	void Build(AActor* Owner);
 	bool IsBuilt() const { return Sky != nullptr; }
-	void SetNight(bool bNight);
+	void SetSky(bool bNight, bool bIndoors);
 	void SetGates(bool bClosed);
 	void Refresh(bool bLampOut, bool bWinchTripped);
 	void DressBar(const FLFNightRecord& Record);
@@ -40,6 +40,7 @@ struct FLFFerrySet
 
 private:
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Sky;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Basin;
 	UPROPERTY() TObjectPtr<UMaterialInterface> Sunset;
 	UPROPERTY() TObjectPtr<UMaterialInterface> Night;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Glass;

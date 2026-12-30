@@ -315,6 +315,8 @@ namespace LFAutoPlayScriptsPrivate
 		Auto.Check(Painted.Contains(Wanted, ESearchCase::CaseSensitive),
 			FString::Printf(TEXT("the sign should read %s but reads '%s'"), *Wanted, *Painted.Replace(TEXT("\n"), TEXT(" / "))));
 		CheckEqual(Auto, Record.Population(), Population, TEXT("the population"));
+		const FLFStreetSet& Set = Town(Auto)->GetStreet();
+		if (Set.IsBuilt()) Auto.Check(Set.Matches(Record), TEXT("the painted sign, lock or supper window disagrees with the night"));
 	}
 
 	/** A night as it must be before anything has happened in it. */
@@ -2158,11 +2160,201 @@ namespace LFAutoPlayScriptsPrivate
 
 	// --- night-talk -----------------------------------------------------------------------------------
 
-	/** Learn everything, kill nobody, take the other line. The only run that walks the whole street on foot. */
-	void BuildNightTalk(FSteps& Out)
+	void InspectLoad(FSteps& Out, ELFReadable Which, FName MeshName, bool bTurning, const TCHAR* Shot, bool bEmpty = false)
+	{
+		Look(Out, Which, Shot);
+		Out.Add(Until(TEXT("inspect the load and axle"), 4.,
+			[MeshName, bTurning, bEmpty, Which, bFirst = true, Start = FQuat::Identity](ULFAutoPlaySubsystem& Auto) mutable
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Parts(Town(Auto));
+			for (const UStaticMeshComponent* Part : Parts)
+			{
+				if (!Part->GetStaticMesh() || Part->GetStaticMesh()->GetFName() != MeshName) continue;
+				// Odell wears a copy of the very same cap on the street.
+				const auto* Machine = Town(Auto)->FindPoint(ELFInteractKind::Readable, IdOf(Which));
+				if (!Machine || FVector::Dist(Part->GetComponentLocation(), Machine->Location) > 85.) continue;
+				if (bFirst)
+				{
+					bFirst = false;
+					Start = Part->GetComponentQuat();
+					return false;
+				}
+				Auto.Check(Part->IsVisible() == (bTurning && !bEmpty) && !Part->GetComponentQuat().Equals(Start, .00001) == bTurning,
+					TEXT("load and drum disagree with the night"));
+				return true;
+			}
+			Auto.Fail(TEXT("laundry item missing from kit"));
+			return true;
+		}));
+	}
+
+	// The street tour uses the real doors, night, and call. Fixed cameras sit between playable steps.
+	void StreetView(FSteps& Out, const FString& Name, FVector From, FVector At, float Lens)
+	{
+		Out.Add(Do(Name, [=](ULFAutoPlaySubsystem& Auto) { Auto.ShotFrom(Name, From, At, Lens); }));
+	}
+
+	void CheckStreet(FSteps& Out, const FString& Stage)
+	{
+		Out.Add(Do(Stage, [Stage](ULFAutoPlaySubsystem& Auto)
+		{
+			if (!NeedNight(Auto)) return;
+			const bool bControl = FParse::Param(FCommandLine::Get(), TEXT("LFBlockout"));
+			const FLFStreetSet& Set = Town(Auto)->GetStreet();
+			Auto.Check(Set.IsBuilt() != bControl, TEXT("requested street set did not load"));
+			Auto.Check(bControl || Set.Matches(Rec(Auto)), TEXT("street dressing out of sync"));
+			TInlineComponentArray<UStaticMeshComponent*> Parts(Town(Auto));
+			int32 Shown = 0;
+			bool bTerrain = false;
+			for (const UStaticMeshComponent* Part : Parts)
+			{
+				const UStaticMesh* Mesh = Part->GetStaticMesh();
+				if (!Mesh || !Part->IsVisible() || Part->bHiddenInGame) continue;
+				if (Mesh->GetFName() == TEXT("SM_Basin")) bTerrain = true;
+				if (!Mesh->GetPathName().StartsWith(TEXT("/Engine/BasicShapes/"))) continue;
+				++Shown;
+				if (!bControl && Shown <= 20)
+				{
+					UE_LOG(LogLowFerry, Display, TEXT("Visible prototype %s %s at %s"), *Mesh->GetName(),
+						*Part->GetName(), *Part->GetComponentLocation().ToCompactString());
+				}
+			}
+			Auto.Note(Stage, Shown);
+			Auto.Check(bTerrain == (!bControl && !GM(Auto)->IsInLaundromat()), TEXT("the basin crossed the laundry threshold"));
+			Auto.Check(bControl ? Shown > 0 : Shown == 0, FString::Printf(TEXT("%s found %d visible town primitives"), *Stage, Shown));
+		}));
+	}
+
+	// A quick return visit for art checks, with the same shortcut as the playable game.
+	void WalkAfterDark(FSteps& Out)
+	{
+		Out.Add(Expect(TEXT("after the call"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			return Rec(Auto).Phase == ELFPhase::WalkHome && Rec(Auto).DoorsOpen();
+		}));
+		Out.Add(Wait(TEXT("let the lamps settle"), 3.));
+		Snap(Out, TEXT("at_the_office"));
+		CheckStreet(Out, TEXT("arrival_shapes"));
+		StreetView(Out, TEXT("last_light"), {-5450,-140,360}, {-2800,120,120}, 90);
+		StreetView(Out, TEXT("evening_window"), {-3702,-365,155}, {-3720,-588,120}, 64);
+		StreetView(Out, TEXT("shutters"), {2139,-46,178}, {255,0,145}, 68);
+		ThroughTheCloset(Out);
+		Out.Add(ReadAll(TEXT("inside the white room"), false));
+		CheckStreet(Out, TEXT("laundry_shapes"));
+		// Walk around the folding table and along the four machines without
+		// using the interaction helper to jump between their stand points.
+		Out.Add(WalkRoute(TEXT("past the four drums"), [](ULFAutoPlaySubsystem&)
+		{
+			return TArray<FVector>{{214,29775,0}, {230,30225,0}};
+		}));
+		Snap(Out, TEXT("at_the_far_end"));
+		Out.Add(WalkRoute(TEXT("back to the phone"), [](ULFAutoPlaySubsystem&)
+		{
+			return TArray<FVector>{{209,29936,0}, {-301,30000,0}};
+		}));
+		Snap(Out, TEXT("phone_off_the_line"));
+		StreetView(Out, TEXT("coin_wash"), {-263,30279,184}, {300,29900,119}, 69);
+		BackThroughTheDoor(Out);
+		CheckStreet(Out, TEXT("return_shapes"));
+		Out.Add(Do(TEXT("no change to the town"), [](ULFAutoPlaySubsystem& Auto) { CheckSign(Auto, 9); }));
+		StreetView(Out, TEXT("last_door"), {-5090,-143,184}, {-4400,595,193}, 58);
+	}
+
+	// Art check. Stage each head count with the night rules, then visit the
+	// four occupied drums together. The ordinary street run plays the fight.
+	void LastWash(FSteps& Out)
+	{
+		Arrive(Out);
+		for (int32 Lost = 0; Lost <= LFManCount; ++Lost)
+		{
+			const int32 Population = LFTuning::StartingPopulation - Lost;
+			Out.Add(Do(TEXT("count the missing"), [Lost, Population](ULFAutoPlaySubsystem& Auto)
+			{
+				FLFNightRecord& Night = Rec(Auto);
+				Night = FLFNightRecord();
+				Auto.Check(Night.TakeJob() && Night.BeginFight(), TEXT("could not stage the fight"));
+				for (int32 I = 0; I < Lost; ++I)
+				{
+					FLFShotRecord Shot;
+					Shot.Chamber = Night.FireRound();
+					Shot.End = ELFShotEnd::Killed;
+					Shot.Man = I;
+					Night.RecordShot(Shot);
+				}
+				for (int32 I = Lost; I < LFManCount; ++I) Night.BackDown(LFManAt(I));
+				Auto.Check(Night.EndFightIfOver(), TEXT("could not stage the aftermath"));
+				Town(Auto)->Refresh(Night);
+				CheckSign(Auto, Population);
+				CheckNothingNamesTheForgotten(Auto);
+			}));
+			StreetView(Out, FString::Printf(TEXT("population_%d"), Population), {-4060,396,212}, {-3598,430,239}, 53);
+		}
+		CheckStreet(Out, TEXT("aftermath_shapes"));
+		ThroughTheCloset(Out);
+		Out.Add(ReadAll(TEXT("inside the white room"), false));
+		CheckStreet(Out, TEXT("laundry_shapes"));
+		StreetView(Out, TEXT("four_loads"), {32,30002,143}, {432,30000,110}, 85);
+		if (!FParse::Param(FCommandLine::Get(), TEXT("LFBlockout")))
+		{
+			InspectLoad(Out, ELFReadable::MachineTeague, TEXT("SM_StreetCoat"), true, TEXT("coat"));
+			InspectLoad(Out, ELFReadable::MachinePike, TEXT("SM_PikeCap"), true, TEXT("cap"));
+			InspectLoad(Out, ELFReadable::MachineMarrow, TEXT("SM_OfficeBelt"), true, TEXT("belt"));
+			InspectLoad(Out, ELFReadable::MachineReese, TEXT("SM_WellLoad"), true, TEXT("pail"));
+		}
+		BackThroughTheDoor(Out);
+		CheckStreet(Out, TEXT("return_shapes"));
+	}
+
+	void WalkShops(FSteps& Out)
+	{
+		CheckStreet(Out, TEXT("arrival_shapes"));
+		Out.Add(Wait(TEXT("let the arrival fade"), 2.0));
+		StreetView(Out, TEXT("last_landing"), {-5590,-110,322}, {-2860,91,145}, 82);
+		StreetView(Out, TEXT("tickets"), {-5090,-143,184}, {-4400,595,193}, 58);
+		StreetView(Out, TEXT("supper_house"), {-4500,210,191}, {-3600,-670,178}, 57);
+		StreetView(Out, TEXT("the_waterline"), {-4815,-235,160}, {-4195,-705,98}, 52);
+		StreetView(Out, TEXT("empty_window"), {-3702,-365,155}, {-3720,-588,120}, 64);
+		StreetView(Out, TEXT("wheelwright"), {-2410,265,186}, {-2017,-576,173}, 65);
+		StreetView(Out, TEXT("feed_and_grain"), {407,-283,184}, {770,602,173}, 63);
+		StreetView(Out, TEXT("dry_goods"), {966,283,185}, {1275,-570,176}, 64);
+		StreetView(Out, TEXT("back_from_the_ferry"), {2340,-43,206}, {-530,0,146}, 60);
+		auto Visit = [&](const FString& Name, double X, double Side)
+		{
+			Out.Add(Do(TEXT("stand in the road"), [=](ULFAutoPlaySubsystem& Auto)
+			{
+				Auto.GetPlayer()->PlaceAt(FVector(X,Side*110,0), Side*90);
+			}));
+			StreetView(Out, Name, {X,Side*410,154}, {X,Side*887,113}, 83);
+			Out.Add(WalkRoute(Name, [=](ULFAutoPlaySubsystem&)
+			{
+				return TArray<FVector>{{X,Side*320,0}, {X,Side*714,0}};
+			}));
+			Snap(Out, Name + TEXT("_shoulder"));
+			Out.Add(FightCamera(true));
+			Snap(Out, Name + TEXT("_eyes"));
+			Out.Add(WalkRoute(TEXT("step back into the street"), [=](ULFAutoPlaySubsystem&)
+			{
+				return TArray<FVector>{{X,Side*110,0}};
+			}));
+			Out.Add(FightCamera(false));
+		};
+		Visit(TEXT("wheel_bench"), -2050, -1);
+		Visit(TEXT("grain_scales"), 800, 1);
+		Visit(TEXT("cloth_counter"), 1275, -1);
+		Out.Add(Do(TEXT("back to the lakebed"), [](ULFAutoPlaySubsystem& Auto)
+		{
+			const FTransform Start = Town(Auto)->GetArrivalTransform();
+			const FVector At = Start.GetLocation();
+			Auto.GetPlayer()->PlaceAt(FVector(At.X, At.Y, 0), Start.Rotator().Yaw);
+		}));
+	}
+
+	/** Learn everything, kill nobody, take the other line. Walk the whole street on foot. */
+	void BuildNightTalk(FSteps& Out, bool bTour)
 	{
 		Arrive(Out);
 		Out.Add(Overview(TEXT("street_from_the_lakebed"), EOverview::Street));
+		if (bTour) WalkShops(Out);
 
 		// The walk in: up the street, up the gangway, across the deck, into the saloon.
 		{
@@ -2242,6 +2434,7 @@ namespace LFAutoPlayScriptsPrivate
 		// Short: the first warning should go out before the men first show themselves.
 		Out.Add(Wait(TEXT("the deck at night"), 0.5));
 		Out.Add(Overview(TEXT("deck_at_night"), EOverview::Deck));
+		if (bTour) CheckStreet(Out, TEXT("fight_shapes"));
 		// The lamp shot and the first call are made from behind his shoulder, the camera the game
 		// opens with. The rest of the fight is through his eyes, as in the other nights.
 		Out.Add(TakeTheFight(false));
@@ -2320,6 +2513,13 @@ namespace LFAutoPlayScriptsPrivate
 		Snap(Out, TEXT("laundromat"));
 		Out.Add(ReadAll(TEXT("anything said on the way in"), false));
 		Out.Add(Overview(TEXT("laundromat_room"), EOverview::Laundromat));
+		if (bTour)
+		{
+			CheckStreet(Out, TEXT("laundry_shapes"));
+			StreetView(Out, TEXT("payphone"), {-200,30028,145}, {-430,30000,143}, 58);
+			StreetView(Out, TEXT("last_wash"), {199,29891,152}, {-96,30287,100}, 80);
+			StreetView(Out, TEXT("four_machines"), {32,30002,143}, {432,30000,110}, 85);
+		}
 		Look(Out, ELFReadable::MachineTeague, TEXT("machine_nobody_died"));
 
 		PickUpPhone(Out);
@@ -2375,6 +2575,14 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(Do(TEXT("check the sign after"), [](ULFAutoPlaySubsystem& Auto) { CheckSign(Auto, 10); }));
 		Out.Add(GoTo(ELFInteractKind::Readable, IdOf(ELFReadable::LaidTable)));
 		Snap(Out, TEXT("someone_in_the_window"));
+		if (bTour)
+		{
+			CheckStreet(Out, TEXT("return_shapes"));
+			Look(Out, ELFReadable::LaidTable, TEXT("someone_home"));
+			StreetView(Out, TEXT("lamp_in_the_window"), {-3702,-365,155}, {-3720,-588,120}, 64);
+			StreetView(Out, TEXT("open_hut"), {-4785,-176,142}, {-4405,470,148}, 54);
+			StreetView(Out, TEXT("home_at_dusk"), {-4695,-31,174}, {-1600,58,147}, 68);
+		}
 
 		NightCardStepThrough(Out, [](ULFAutoPlaySubsystem& Auto)
 		{
@@ -2473,7 +2681,8 @@ namespace LFAutoPlayScriptsPrivate
 		ThroughTheCloset(Out);
 		Out.Add(ReadAll(TEXT("anything said on the way in"), false));
 		Out.Add(Overview(TEXT("laundromat_room"), EOverview::Laundromat));
-		Look(Out, ELFReadable::MachineTeague, TEXT("teagues_coat"));
+		if (FParse::Param(FCommandLine::Get(), TEXT("LFBlockout"))) Look(Out, ELFReadable::MachineTeague, TEXT("teagues_coat"));
+		else InspectLoad(Out, ELFReadable::MachineTeague, TEXT("SM_StreetCoat"), true, TEXT("teagues_coat"));
 
 		// The call: lie to her, try to talk her round, then pay.
 		PickUpPhone(Out);
@@ -2518,7 +2727,8 @@ namespace LFAutoPlayScriptsPrivate
 			return Controller != nullptr && Controller->Hud().CasingNames[0].IsEmpty();
 		}));
 		Snap(Out, TEXT("after_call"));
-		Look(Out, ELFReadable::MachineTeague, TEXT("teagues_machine_after"));
+		if (FParse::Param(FCommandLine::Get(), TEXT("LFBlockout"))) Look(Out, ELFReadable::MachineTeague, TEXT("teagues_machine_after"));
+		else InspectLoad(Out, ELFReadable::MachineTeague, TEXT("SM_StreetCoat"), false, TEXT("teagues_machine_after"));
 
 		// Walk home: he is at the bar, and he remembers.
 		BackThroughTheDoor(Out);
@@ -5073,33 +5283,6 @@ namespace LFAutoPlayScriptsPrivate
 	}
 
 
-	void InspectLoad(FSteps& Out, ELFReadable Which, FName MeshName, bool bTurning, const TCHAR* Shot, bool bEmpty = false)
-	{
-		Look(Out, Which, Shot);
-		Out.Add(Until(TEXT("inspect the load and axle"), 4.,
-			[MeshName, bTurning, bEmpty, Which, bFirst = true, Start = FQuat::Identity](ULFAutoPlaySubsystem& Auto) mutable
-		{
-			TInlineComponentArray<UStaticMeshComponent*> Parts(Town(Auto));
-			for (const UStaticMeshComponent* Part : Parts)
-			{
-				if (!Part->GetStaticMesh() || Part->GetStaticMesh()->GetFName() != MeshName) continue;
-				// Odell wears a copy of the very same cap on the street.
-				const auto* Machine = Town(Auto)->FindPoint(ELFInteractKind::Readable, IdOf(Which));
-				if (!Machine || FVector::Dist(Part->GetComponentLocation(), Machine->Location) > 85.) continue;
-				if (bFirst)
-				{
-					bFirst = false;
-					Start = Part->GetComponentQuat();
-					return false;
-				}
-				Auto.Check(Part->IsVisible() == (bTurning && !bEmpty) && !Part->GetComponentQuat().Equals(Start, .00001) == bTurning,
-					TEXT("load and drum disagree with the night"));
-				return true;
-			}
-			Auto.Fail(TEXT("laundry item missing from kit"));
-			return true;
-		}));
-	}
 
 	/** Compare the same window on every visit, including the two ways to leave nine names on the sign. */
 	void BuildPike(FSteps& Out)
@@ -6267,9 +6450,21 @@ bool LFBuildAutoPlayScript(const FString& ScriptName, TArray<FLFAutoStep>& Out)
 		LFAutoPlayScriptsPrivate::BuildSmoke(Out);
 		return true;
 	}
-	if (ScriptName == TEXT("night-talk"))
+	if (ScriptName == TEXT("night-talk") || ScriptName == TEXT("street"))
 	{
-		LFAutoPlayScriptsPrivate::BuildNightTalk(Out);
+		const bool bTour = ScriptName == TEXT("street");
+		if (bTour && FParse::Param(FCommandLine::Get(), TEXT("LFLastWash")))
+		{
+			LFAutoPlayScriptsPrivate::LastWash(Out);
+		}
+		else if (bTour && FParse::Param(FCommandLine::Get(), TEXT("LFCast")))
+		{
+			LFAutoPlayScriptsPrivate::WalkAfterDark(Out);
+		}
+		else
+		{
+			LFAutoPlayScriptsPrivate::BuildNightTalk(Out, bTour);
+		}
 		return true;
 	}
 	if (ScriptName == TEXT("night-kill"))

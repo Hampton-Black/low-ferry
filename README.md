@@ -9,7 +9,7 @@ The setting, the names and every line are original. The design is in [docs/specs
 ## What you need
 
 - A Mac with Unreal Engine 5.9 installed from the Epic launcher (the scripts look in `/Users/Shared/Epic Games/UE_5.9`; set `UE_ROOT` if yours is elsewhere) and Xcode.
-- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry, telegraph office, public well, Pike house and environmental sounds live in `Content/Ferry`. Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal, Hester, Odell and both versions of each family photograph live in `Content/Family`. Missing character art falls back to grey figures. Missing ferry meshes restore the original deck.
+- Haldane, his revolver and the motion data live in `Content/Gunslinger`. The ferry, town, laundromat and environmental sounds live in `Content/Ferry`. Bray, Nat, Teague, Ines, Wick, Tobiah, Jubal, Hester, Odell and both versions of each family photograph live in `Content/Family`. Missing character art falls back to grey figures. Missing ferry meshes restore the original deck.
 
 ## Build and play
 
@@ -19,7 +19,9 @@ Scripts/play.sh
 
 Opens the game in a window. If the game has not been compiled yet, or the source has changed since, it builds first (a few minutes on a fresh clone) and only starts once the build prints `BUILD OK`.
 
-For a quick look at the new ferry use `Scripts/play.sh -LFLanding -Seed=2`. Walk up the gangway and through the saloon doors at dusk. To jump to the fight, use `Scripts/play.sh -LFDeck -Seed=2`. Append `-LFBlockout` for the original deck and lighting or `-nosound` for a quiet run. The [deck playtest](docs/specs/2026-12-28-07-ferry-deck.md) covers shot reactions, performance, comparisons and the [Blender sources](SourceArt/Ferry/README.md).
+For [the street and the last door](docs/specs/2026-12-30-14-the-last-door.md), start a regular night on the lakebed. Walk past the skiff and check the supper window, the ticket booth and the population sign with **E**. The wheelwright, feed store and dry goods shop are open to explore. For a shorter look after dark use `Scripts/play.sh -LFCast -LFOffice -Seed=2`. Enter the supplies closet in the telegraph office to visit the laundromat. In this rehearsal everyone survived and the phone is quiet.
+
+For a quick look at the ferry use `Scripts/play.sh -LFLanding -Seed=2`. Walk up the gangway and through the saloon doors at dusk. To jump to the fight, use `Scripts/play.sh -LFDeck -Seed=2`. Append `-LFBlockout` for the original town, deck and lighting or `-nosound` for a quiet run. The [deck playtest](docs/specs/2026-12-28-07-ferry-deck.md) covers shot reactions, performance, comparisons and the [Blender sources](SourceArt/Ferry/README.md).
 
 For a close look at [Haldane](SourceArt/Haldane/README.md), run `Scripts/play.sh -LFPortrait -LFLanding -Seed=2`. Move the mouse sideways to orbit and up or down to zoom. Press **E** to return to the shoulder camera and start the first night with all five rounds. The updated face is also in regular play.
 
@@ -141,6 +143,8 @@ Lets the game play a whole night by itself, off screen, and saves screenshots an
 
 | Script | The night it plays |
 | - | - |
+| `street -Seed=2` | Walks through all three shops and plays a full night. Checks for visible prototype meshes at arrival, during the fight, in the laundromat and on return. Use `-LFBlockout` for the control. |
+| `street -LFLastWash -Seed=2` | Stages the painted population counts from nine to five and checks all four occupied drums together. |
 | `night-talk` | Learns every secret, kills nobody, trades a round for the other line |
 | `night-kill` | Kills Teague with a bent round, sees him forgotten, buys him back |
 | `night-bounce` | Skips the town, wins on bounces alone, lets the phone ring once, then answers and keeps the rounds |
@@ -175,7 +179,7 @@ A `deck_rehearsal` marks the shortcut. `fight_begin` records settings. `still` i
 
 ## Known limits
 
-- Haldane and all nine named townspeople have an art pass, as do the ferry, the telegraph office, the well and the Pike house. The other line, much of the street and most of the laundromat still use placeholders. Characters move their eyes, blink and raise their brows alongside head turns and body gestures. Dialogue is written. Mouth animation and lip sync are still to come. Vaulting is limited to eligible deck cargo.
+- The three shop interiors are scenery. They have no vendors or new interactions. The figure in the supper window is an anonymous silhouette. Simple collision shapes remain hidden in the dressed town. Characters move their eyes, blink and raise their brows alongside head turns and body gestures. Dialogue is written. Mouth animation and lip sync are still to come. Vaulting is limited to eligible deck cargo.
 - The gangway, deck and saloon have environmental sound. The key clicks while Ines is sending. The well has creaks, drips and running water. The lamp, cap and chair have quiet sounds at the window. The fight has gun, prop and Stillness cues. Dialogue, the phone and the rest of town are still silent. There is no score.
 - The live Operator has not been exercised. Every recorded night used the stand-in or the written lines, and no request has yet been sent to Venice. Treat her as unproven until `Scripts/check_operator.sh` prints `OPERATOR OK` with your key.
 - The input tests stop in the fight. Typing on the phone is proven only by playing.

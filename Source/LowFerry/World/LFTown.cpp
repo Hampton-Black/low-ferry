@@ -381,11 +381,19 @@ namespace LFTownPrivate
 	}
 
 	/** A seat and a back. The sitter would face YawDegrees. */
-	void AddChair(AActor* Owner, const FVector& Feet, double YawDegrees, const FLinearColor& Color)
+	void AddChair(AActor* Owner, const FVector& Feet, double YawDegrees, const FLinearColor& Color, bool bOnlyCollision)
 	{
 		const FRotator Turn(0.0, YawDegrees, 0.0);
-		AddPart(Owner, ELFShape::Box, Feet + FVector(0.0, 0.0, 22.0), FVector(38.0, 38.0, 44.0), Turn, Color, true);
-		AddPart(Owner, ELFShape::Box, Feet + Turn.RotateVector(FVector(-16.5, 0.0, 0.0)) + FVector(0.0, 0.0, 64.0), FVector(5.0, 38.0, 40.0), Turn, Color, true);
+		auto* Seat = AddPart(Owner, ELFShape::Box, Feet + FVector(0.0, 0.0, 22.0), FVector(38.0, 38.0, 44.0), Turn, Color, true);
+		auto* Back = AddPart(Owner, ELFShape::Box, Feet + Turn.RotateVector(FVector(-16.5, 0.0, 0.0)) + FVector(0.0, 0.0, 64.0), FVector(5.0, 38.0, 40.0), Turn, Color, true);
+		if (bOnlyCollision)
+		{
+			for (auto* Panel : {Seat, Back})
+			{
+				Panel->SetHiddenInGame(true);
+				Panel->SetCastShadow(false);
+			}
+		}
 	}
 
 	// ---- Small sums -----------------------------------------------------------------------
@@ -791,7 +799,7 @@ void ALFTown::ApplyLook(ELFLook Look, bool bLampLit)
 	CurrentLook = Look;
 	bLampLitApplied = bLampLit;
 	bLookApplied = true;
-	Ferry.SetNight(Look == ELFLook::Night);
+	Ferry.SetSky(Look == ELFLook::Night, Look == ELFLook::Laundromat);
 
 	if (Sun && SkyLight && Fog)
 	{
@@ -906,6 +914,8 @@ void ALFTown::BuildLanding()
 {
 	using namespace LFTownPrivate;
 
+	bool bDressed = false;
+
 	// --- The ticket hut: the last door. Chained until the fight is over. ---------------------
 	{
 		FLFTownRoom Hut = MakeRoom(-4550.0, -4250.0, 450.0, 750.0, WoodGrey);
@@ -915,45 +925,77 @@ void ALFTown::BuildLanding()
 		const double DoorWidth = 110.0;
 		const double DoorHeight = 220.0;
 
+		HutHinge = AddPivot(this, FVector(DoorX + 0.5 * DoorWidth, Hut.Y0 + 6.0, 0.0), FRotator(0.0, HutShutYaw, 0.0));
+		if (Ferry.IsBuilt()) Street.Build(this, HutHinge, FVector(LaundromatX, LaundromatY, 0));
+		bDressed = Street.IsBuilt();
+
 		// The door faces the street; a ticket window faces the lakebed.
 		AddRoom(this, Hut,
 			{ MakeGap(600.0, 80.0, 100.0, 180.0) },
 			{},
 			{ MakeGap(DoorX, DoorWidth, 0.0, DoorHeight) },
-			{});
+			{}, bDressed);
 		// Nobody goes inside, so it can have a roof.
-		Solid(this, FVector(-4400.0, 600.0, Hut.Height + 6.0), FVector(330.0, 330.0, 12.0), WoodDark);
+		auto* Roof = Solid(this, FVector(-4400.0, 600.0, Hut.Height + 6.0), FVector(330.0, 330.0, 12.0), WoodDark);
 
-		HutHinge = AddPivot(this, FVector(DoorX + 0.5 * DoorWidth, Hut.Y0 + 6.0, 0.0), FRotator(0.0, HutShutYaw, 0.0));
-		AddLeaf(this, HutHinge, DoorWidth, DoorHeight, 6.0, WoodBrown);
+		auto* Leaf = AddLeaf(this, HutHinge, DoorWidth, DoorHeight, 6.0, WoodBrown);
+		if (bDressed)
+		{
+			Proxy(Roof);
+			Proxy(Leaf);
+		}
 
-		HutChain.Add(Deco(this, ELFShape::Box, FVector(DoorX, Hut.Y0 - 4.0, 118.0), FVector(DoorWidth + 34.0, 5.0, 6.0), IronColor));
-		HutChain.Add(Deco(this, ELFShape::Box, FVector(DoorX + 8.0, Hut.Y0 - 4.5, 96.0), FVector(DoorWidth + 34.0, 5.0, 6.0), IronColor));
-		HutChain.Add(Deco(this, ELFShape::Box, FVector(DoorX, Hut.Y0 - 7.0, 107.0), FVector(12.0, 7.0, 15.0), IronColor));
+		if (!bDressed)
+		{
+			HutChain.Add(Deco(this, ELFShape::Box, FVector(DoorX, Hut.Y0 - 4.0, 118.0), FVector(DoorWidth + 34.0, 5.0, 6.0), IronColor));
+			HutChain.Add(Deco(this, ELFShape::Box, FVector(DoorX + 8.0, Hut.Y0 - 4.5, 96.0), FVector(DoorWidth + 34.0, 5.0, 6.0), IronColor));
+			HutChain.Add(Deco(this, ELFShape::Box, FVector(DoorX, Hut.Y0 - 7.0, 107.0), FVector(12.0, 7.0, 15.0), IronColor));
 
-		HutLight = GlowLight(this, FVector(DoorX, Hut.Y0 + 75.0, 150.0), HutLightIntensity, HutLightRadius, HutLightColor);
+			WorldLabel(this, TEXT("TICKETS"), FVector(DoorX, Hut.Y0 - 1.5, 250.0), -90.0, 26.0f, LetterPaint);
+		}
 
-		WorldLabel(this, TEXT("TICKETS"), FVector(DoorX, Hut.Y0 - 1.5, 250.0), -90.0, 26.0f, LetterPaint);
+		HutLight = GlowLight(this, FVector(DoorX, Hut.Y0 + 75.0, 150.0), bDressed ? LFTuning::BoothKey : HutLightIntensity, HutLightRadius, HutLightColor);
 
 		AddPoint(ELFInteractKind::Readable, ReadableId(ELFReadable::TicketHutDoor),
 			FVector(DoorX, Hut.Y0, 120.0), FVector(DoorX, Hut.Y0 - 150.0, 0.0), TEXT("Try the ticket hut door"));
+	}
+
+	if (bDressed)
+	{
+		// The old waterline. Three short runs approximate the taper of the
+		// beached skiff, leaving the gap beside the supper house walkable.
+		const FVector Skiff(-4240,-704,0);
+		const FVector Along = FRotator(0,74,0).Vector();
+		for (const FVector& Run : {FVector(-149,119,105), FVector(-5,169,145), FVector(143,127,79)})
+		{
+			Proxy(Solid(this, Skiff + Along*Run.X + FVector(0,0,34), FVector(Run.Y,Run.Z,68), WoodDark, 74));
+		}
+		IgnoreCamera(Proxy(AddPart(this, ELFShape::Cylinder, FVector(-4134,-391,77),
+			FVector(30,30,154), FRotator::ZeroRotator, WoodBrown, true)));
 	}
 
 	// --- The population sign: faces south, so it is read walking in. ---------------------------
 	{
 		const double SignX = -3600.0;
 		const double SignY = 430.0;
-		Solid(this, FVector(SignX, SignY, 250.0), FVector(10.0, 360.0, 170.0), WoodDark);
-		SignText = WorldLabel(this, TEXT("LOW FERRY"), FVector(SignX - 6.5, SignY, 250.0), 180.0, 60.0f, SignPaint);
+		auto* Board = Solid(this, FVector(SignX, SignY, 250.0), FVector(10.0, 360.0, 170.0), WoodDark);
+		if (bDressed) Proxy(Board);
+		else SignText = WorldLabel(this, TEXT("LOW FERRY"), FVector(SignX - 6.5, SignY, 250.0), 180.0, 60.0f, SignPaint);
 
 		for (const double Side : { -1.0, 1.0 })
 		{
 			const double PostY = SignY + Side * 170.0;
-			IgnoreCamera(Solid(this, FVector(SignX + 12.0, PostY, 172.0), FVector(14.0, 14.0, 344.0), WoodBrown));
+			auto* Post = Solid(this, FVector(SignX + 12.0, PostY, 172.0), FVector(14.0, 14.0, 344.0), WoodBrown);
+			IgnoreCamera(Post);
+			if (bDressed) Proxy(Post);
 
 			// A lantern on an arm from each post, so the board can be read at night.
-			Deco(this, ELFShape::Box, FVector(SignX - 55.0, PostY, 341.0), FVector(130.0, 5.0, 5.0), IronColor);
-			AddPart(this, ELFShape::Sphere, FVector(SignX - 118.0, PostY, 328.0), FVector(16.0, 16.0, 20.0), FRotator::ZeroRotator, LampLitColor, false, false);
+			if (!bDressed)
+			{
+				Deco(this, ELFShape::Box, FVector(SignX - 55.0, PostY, 341.0), FVector(130.0, 5.0, 5.0), IronColor);
+				AddPart(this, ELFShape::Sphere, FVector(SignX - 118.0, PostY, 328.0), FVector(16.0, 16.0, 20.0), FRotator::ZeroRotator, LampLitColor, false, false);
+			}
+
 			GlowLight(this, FVector(SignX - 122.0, PostY, 310.0), SignLanternIntensity, SignLanternRadius, WarmLightColor);
 		}
 
@@ -966,6 +1008,9 @@ void ALFTown::BuildHouses()
 {
 	using namespace LFTownPrivate;
 
+	const bool bStreet = Street.IsBuilt();
+	auto StreetBlock = [&](UStaticMeshComponent* Part) { if (bStreet) Proxy(Part); };
+
 	// --- The empty house: supper laid, nobody home. Its window and its shut door face the street. ---
 	{
 		const FLFTownRoom House = MakeRoom(-3950.0, -3250.0, -1000.0, -450.0, WoodPale);
@@ -977,28 +1022,43 @@ void ALFTown::BuildHouses()
 			{ MakeGap(-700.0, 140.0, 95.0, 205.0) },
 			{},
 			{},
-			{ DoorGap(DoorX), MakeGap(WindowX, 180.0, 85.0, 215.0) });
-		Solid(this, FVector(DoorX, House.Y1 - 0.5 * House.Thick, 115.0), FVector(140.0, 8.0, 230.0), WoodDark);
+			{ DoorGap(DoorX), MakeGap(WindowX, 180.0, 85.0, 215.0) }, bStreet);
+		StreetBlock(Solid(this, FVector(DoorX, House.Y1 - 0.5 * House.Thick, 115.0), FVector(140.0, 8.0, 230.0), WoodDark));
 
 		// The table, set back from the window so someone can stand between them.
 		const FVector Table(WindowX, -650.0, 0.0);
-		Solid(this, Table + FVector(0.0, 0.0, 72.0), FVector(150.0, 90.0, 6.0), WoodBrown);
-		Solid(this, Table + FVector(0.0, 0.0, 34.5), FVector(22.0, 22.0, 69.0), WoodBrown);
-		Deco(this, ELFShape::Cylinder, Table + FVector(-48.0, 14.0, 76.0), FVector(24.0, 24.0, 2.0), PaperColor);
-		Deco(this, ELFShape::Cylinder, Table + FVector(48.0, 14.0, 76.0), FVector(24.0, 24.0, 2.0), PaperColor);
-		Deco(this, ELFShape::Cylinder, Table + FVector(0.0, -22.0, 76.0), FVector(24.0, 24.0, 2.0), PaperColor);
-		Deco(this, ELFShape::Cylinder, Table + FVector(-26.0, -8.0, 79.5), FVector(7.0, 7.0, 9.0), TinColor);
-		Deco(this, ELFShape::Cylinder, Table + FVector(26.0, -8.0, 79.5), FVector(7.0, 7.0, 9.0), TinColor);
-		// The dish under a cloth.
-		Deco(this, ELFShape::Box, Table + FVector(0.0, 12.0, 81.0), FVector(30.0, 22.0, 12.0), ClothColor);
+		StreetBlock(Solid(this, Table + FVector(0.0, 0.0, 72.0), FVector(150.0, 90.0, 6.0), WoodBrown));
+		StreetBlock(Solid(this, Table + FVector(0.0, 0.0, 34.5), FVector(22.0, 22.0, 69.0), WoodBrown));
+		if (!bStreet)
+		{
+			Deco(this, ELFShape::Cylinder, Table + FVector(-48.0, 14.0, 76.0), FVector(24.0, 24.0, 2.0), PaperColor);
+			Deco(this, ELFShape::Cylinder, Table + FVector(48.0, 14.0, 76.0), FVector(24.0, 24.0, 2.0), PaperColor);
+			Deco(this, ELFShape::Cylinder, Table + FVector(0.0, -22.0, 76.0), FVector(24.0, 24.0, 2.0), PaperColor);
+			Deco(this, ELFShape::Cylinder, Table + FVector(-26.0, -8.0, 79.5), FVector(7.0, 7.0, 9.0), TinColor);
+			Deco(this, ELFShape::Cylinder, Table + FVector(26.0, -8.0, 79.5), FVector(7.0, 7.0, 9.0), TinColor);
+			// The dish under a cloth.
+			Deco(this, ELFShape::Box, Table + FVector(0.0, 12.0, 81.0), FVector(30.0, 22.0, 12.0), ClothColor);
+		}
 
-		AddChair(this, Table + FVector(-108.0, 0.0, 0.0), 0.0, WoodBrown);
-		AddChair(this, Table + FVector(0.0, -78.0, 0.0), 90.0, WoodBrown);
+		AddChair(this, Table + FVector(-108.0, 0.0, 0.0), 0.0, WoodBrown, bStreet);
+		AddChair(this, Table + FVector(0.0, -78.0, 0.0), 90.0, WoodBrown, bStreet);
 		// One chair pulled out.
-		AddChair(this, Table + FVector(128.0, 26.0, 0.0), 205.0, WoodBrown);
+		AddChair(this, Table + FVector(128.0, 26.0, 0.0), 205.0, WoodBrown, bStreet);
 
 		// What lights the window.
-		GlowLight(this, Table + FVector(0.0, 0.0, 235.0), HouseLightIntensity, HouseLightRadius, WarmLightColor);
+		if (bStreet)
+		{
+			GlowLight(this, Table + FVector(0,0,185), LFTuning::SupperLamp, LFTuning::SupperReach, WarmLightColor);
+			StreetBlock(Solid(this, FVector(-3600,-725,316), FVector(650,500,14), WoodDark));
+			for (double X : {-3933., -3546., -3267.})
+			{
+				IgnoreCamera(Proxy(Solid(this, FVector(X,-352,123), FVector(15,15,246), WoodBrown)));
+			}
+		}
+		else
+		{
+			GlowLight(this, Table + FVector(0.0, 0.0, 235.0), HouseLightIntensity, HouseLightRadius, WarmLightColor);
+		}
 
 		// Whoever the other line brings home stands between the table and the window, looking down the street.
 		StrangerFeet = FVector(WindowX, InsideY - 45.0, 0.0);
@@ -1077,17 +1137,50 @@ void ALFTown::BuildHouses()
 			FVector(WindowX, House.Y1, 110.0), FVector(WindowX, House.Y1 + 150.0, 0.0), TEXT("Look at the lamp"));
 	}
 
-	// --- Three more buildings with nothing in them, so the street reads as a town. ----------------
+	// --- The three walk-in shops. The original door and window gaps are unchanged. ----------------
 	{
 		const FLFTownRoom Opposite = MakeRoom(-2350.0, -1750.0, -1000.0, -450.0, WoodBrown);
-		AddRoom(this, Opposite, {}, {}, {}, { DoorGap(-2050.0), WindowGap(-2230.0) });
+		AddRoom(this, Opposite, {}, {}, {}, { DoorGap(-2050.0), WindowGap(-2230.0) }, bStreet);
 
 		const FLFTownRoom Store = MakeRoom(450.0, 1150.0, 450.0, 1000.0, WoodPale);
-		AddRoom(this, Store, {}, {}, { DoorGap(800.0), WindowGap(600.0) }, {});
-		Solid(this, FVector(1000.0, 820.0, 50.0), FVector(200.0, 60.0, 100.0), WoodDark);
+		AddRoom(this, Store, {}, {}, { DoorGap(800.0), WindowGap(600.0) }, {}, bStreet);
+		StreetBlock(Solid(this, FVector(1000.0, 820.0, 50.0), FVector(200.0, 60.0, 100.0), WoodDark));
 
 		const FLFTownRoom Shed = MakeRoom(950.0, 1600.0, -1050.0, -450.0, WoodGrey);
-		AddRoom(this, Shed, {}, {}, {}, { DoorGap(1275.0), WindowGap(1090.0) });
+		AddRoom(this, Shed, {}, {}, {}, { DoorGap(1275.0), WindowGap(1090.0) }, bStreet);
+
+		if (bStreet)
+		{
+			auto Stop = [&](FVector At, FVector Size) { Proxy(Solid(this, At, Size, WoodBrown)); };
+			auto Porch = [&](FVector Centre, double Width, double Depth)
+			{
+				Stop(Centre + FVector(0,0,318), FVector(Width-50, Depth-50, 16));
+				const double Front = Centre.Y > 0 ? 344. : -344.;
+				for (double Side : {-1., 1.})
+				{
+					const FVector Post(Centre.X + Side * (Width/2 - 39), Front, 125);
+					IgnoreCamera(Proxy(Solid(this, Post, FVector(15,16,250), WoodBrown)));
+				}
+				LFShapeKit::GuardCamera(this, FVector(Centre.X,Front,250), FVector(Width/2,38,12));
+			};
+			Porch(FVector(-2050,-725,0),600,550);
+			Stop({-2050,-920,44}, {413,78,88});
+			Stop({-1870,-406,54}, {148,67,108});
+			Stop({-1816,-725,58}, {52,339,116});
+			Stop({-2284,-649,94}, {51,165,188});
+			Porch(FVector(800,725,0),700,550);
+			Stop({800,948,117}, {437,49,234});
+			Stop({521,742,35}, {45,393,70});
+			Stop({1075,652,35}, {48,256,70});
+			Stop({948,391,36}, {103,99,72});
+			Stop({1360,488,29}, {224,60,58});
+			Stop({1360,523,91}, {314,12,17});
+			for (double X : {1223.,1497.}) IgnoreCamera(Proxy(Solid(this, FVector(X,523,56), FVector(14,14,119), WoodBrown)));
+			Porch(FVector(1275,-750,0),650,600);
+			Stop({1275,-997,117}, {494,48,234});
+			Stop({1031,-746,46}, {65,272,92});
+			Stop({1544,-750,63}, {37,251,126});
+		}
 	}
 }
 
@@ -1644,6 +1737,12 @@ void ALFTown::BuildLaundromat()
 {
 	using namespace LFTownPrivate;
 
+	const bool bDressed = Street.IsBuilt();
+	auto Stop = [&](FVector Centre, FVector Size, FLinearColor Colour)
+	{
+		auto* Shape = Solid(this, Centre, Size, Colour);
+		if (bDressed) Proxy(Shape);
+	};
 	const double Thick = 20.0;
 	const double North = LaundromatX + LaundromatHalfX;
 	const double South = LaundromatX - LaundromatHalfX;
@@ -1654,15 +1753,18 @@ void ALFTown::BuildLaundromat()
 	FLFTownRoom Room = MakeRoom(South - Thick, North + Thick, West - Thick, East + Thick, LaundromatWallColor);
 	Room.Height = LaundromatHeight;
 	Room.Thick = Thick;
-	AddRoom(this, Room, {}, {}, {}, {});
+	AddRoom(this, Room, {}, {}, {}, {}, bDressed);
 	const FVector Slab(2.0 * (LaundromatHalfX + Thick), 2.0 * (LaundromatHalfY + Thick), 20.0);
-	Solid(this, FVector(LaundromatX, LaundromatY, -10.0), Slab, LaundromatFloorColor);
-	Solid(this, FVector(LaundromatX, LaundromatY, LaundromatHeight + 10.0), Slab, LaundromatWallColor);
+	Stop(FVector(LaundromatX, LaundromatY, -10.0), Slab, LaundromatFloorColor);
+	Stop(FVector(LaundromatX, LaundromatY, LaundromatHeight + 10.0), Slab, LaundromatWallColor);
 
-	// A skin the colour of the lakebed round the outside, so that from the town the room is a
-	// low rock on the east horizon and not a white box. The room's own walls hide it from inside.
-	AddPart(this, ELFShape::Box, FVector(LaundromatX, LaundromatY, 0.5 * LaundromatHeight),
-		FVector(Slab.X + 8.0, Slab.Y + 8.0, LaundromatHeight + 48.0), FRotator::ZeroRotator, LakebedColor, false, false);
+	if (!bDressed)
+	{
+		// A skin the colour of the lakebed round the outside, so that from the town the room is a
+		// low rock on the east horizon and not a white box. The room's own walls hide it from inside.
+		AddPart(this, ELFShape::Box, FVector(LaundromatX, LaundromatY, 0.5 * LaundromatHeight),
+			FVector(Slab.X + 8.0, Slab.Y + 8.0, LaundromatHeight + 48.0), FRotator::ZeroRotator, LakebedColor, false, false);
+	}
 
 	// White tubes on the ceiling, each with its light just under it.
 	for (const double SideX : { -1.0, 1.0 })
@@ -1670,27 +1772,35 @@ void ALFTown::BuildLaundromat()
 		for (const double SideY : { -1.0, 1.0 })
 		{
 			const FVector Tube(LaundromatX + SideX * 225.0, LaundromatY + SideY * 175.0, LaundromatHeight - 3.0);
-			AddPart(this, ELFShape::Box, Tube, FVector(14.0, 130.0, 5.0), FRotator::ZeroRotator, FLinearColor(0.95f, 0.95f, 0.95f), false, false);
+			if (!bDressed) AddPart(this, ELFShape::Box, Tube, FVector(14.0, 130.0, 5.0), FRotator::ZeroRotator, FLinearColor(0.95f, 0.95f, 0.95f), false, false);
 			GlowLight(this, Tube - FVector(0.0, 0.0, 27.0), LaundromatTubeIntensity, LaundromatTubeRadius, LaundromatTubeColor);
 		}
 	}
 
 	// --- Four machines along the north wall, one per man, west to east in ELFMan order. -----------
-	WorldLabel(this, TEXT("COIN-OP"), FVector(North - 1.5, LaundromatY, 215.0), 180.0, 42.0f, FColor(40, 95, 115));
+	if (!bDressed) WorldLabel(this, TEXT("COIN-OP"), FVector(North - 1.5, LaundromatY, 215.0), 180.0, 42.0f, FColor(40, 95, 115));
 	const double MachineFrontX = North - 80.0;
 	for (int32 Index = 0; Index < LFManCount; ++Index)
 	{
 		const double MachineY = LaundromatY - 225.0 + 150.0 * Index;
 		UStaticMeshComponent* Housing = Solid(this, FVector(North - 40.0, MachineY, 55.0), FVector(80.0, 85.0, 110.0), MachineColor);
-		Deco(this, ELFShape::Box, FVector(MachineFrontX - 0.8, MachineY, 100.0), FVector(1.6, 62.0, 9.0), FLinearColor(0.35f, 0.36f, 0.38f));
+		if (!bDressed) Deco(this, ELFShape::Box, FVector(MachineFrontX - 0.8, MachineY, 100.0), FVector(1.6, 62.0, 9.0), FLinearColor(0.35f, 0.36f, 0.38f));
 
 		// The drum's axle points out of the front of the machine, into the room.
 		USceneComponent* Axle = AddPivot(this, FVector(MachineFrontX, MachineY, 66.0), FRotator(90.0, 0.0, 0.0));
 		DrumPivots.Add(Axle);
 		UStaticMeshComponent* Item = nullptr;
+		if (Index == LFIndex(ELFMan::Teague) || Index == LFIndex(ELFMan::Marrow))
+		{
+			Item = Street.FitLoad(Axle, Housing, Index == LFIndex(ELFMan::Marrow));
+		}
 		if (Index == LFIndex(ELFMan::Pike)) Item = PikeHouse.FitDrum(Axle, Housing);
 		if (Index == LFIndex(ELFMan::Reese)) Item = Waterworks.FitDrum(Axle, Housing);
-		if (Item)
+		if (Item && bDressed)
+		{
+			Street.FitControls(Axle);
+		}
+		else if (Item)
 		{
 			// In the recessed machine the paddle turns along the inside wall.
 			AddOnPivot(this, Axle, ELFShape::Box, FVector(20.3, 0, -15.5), FVector(2.5, 4, 30), FLinearColor(.3f,.32f,.35f), false);
@@ -1705,7 +1815,11 @@ void ALFTown::BuildLaundromat()
 		}
 		DrumItems.Add(Item ? Item : AddOnPivot(this, Axle, ELFShape::Box, FVector(-6.0, 9.0, 5.8), FVector(17.0, 12.0, 1.6), ColorForMachineItem(Index), false));
 
-		MachineLabels.Add(WorldLabel(this, FString(), FVector(MachineFrontX - 1.2, MachineY, 20.0), 180.0, 9.0f, FColor(45, 50, 55)));
+		UTextRenderComponent* Label = WorldLabel(this, FString(),
+			FVector(MachineFrontX - (bDressed ? 4.8 : 1.2), MachineY, 20.0),
+			180.0, bDressed ? LFTuning::WasherLabelSize : 9.0f, bDressed ? FColor(22, 70, 74) : FColor(45, 50, 55));
+		if (bDressed && Label) Label->SetCullDistance(LFTuning::LaundryRange);
+		MachineLabels.Add(Label);
 
 		const ELFReadable Machine = static_cast<ELFReadable>(ReadableId(ELFReadable::MachineTeague) + Index);
 		AddPoint(ELFInteractKind::Readable, ReadableId(Machine),
@@ -1713,23 +1827,29 @@ void ALFTown::BuildLaundromat()
 	}
 
 	// --- The payphone, on the wall opposite the machines. -----------------------------------------
-	Solid(this, FVector(South + 9.0, LaundromatY, 140.0), FVector(18.0, 42.0, 62.0), FLinearColor(0.07f, 0.07f, 0.08f));
-	Deco(this, ELFShape::Box, FVector(South + 21.0, LaundromatY - 11.0, 148.0), FVector(6.0, 8.0, 26.0), FLinearColor(0.36f, 0.36f, 0.38f));
-	Deco(this, ELFShape::Box, FVector(South + 19.0, LaundromatY + 8.0, 138.0), FVector(2.0, 16.0, 16.0), FLinearColor(0.60f, 0.60f, 0.60f));
-	AddPoint(ELFInteractKind::Phone, 0, FVector(South + 18.0, LaundromatY, 140.0), FVector(South + 150.0, LaundromatY, 0.0), TEXT("Pick up the phone"));
+	const double PhoneDepth = bDressed ? 40. : 18.;
+	Stop(FVector(South + PhoneDepth * .5, LaundromatY, 140), FVector(PhoneDepth, 42, 62), FLinearColor(.07f,.07f,.08f));
+	if (bDressed) Stop(FVector(South + 14,LaundromatY,80), FVector(28,84,5), WoodDark);
+	if (!bDressed)
+	{
+		Deco(this, ELFShape::Box, FVector(South + 21.0, LaundromatY - 11.0, 148.0), FVector(6.0, 8.0, 26.0), FLinearColor(0.36f, 0.36f, 0.38f));
+		Deco(this, ELFShape::Box, FVector(South + 19.0, LaundromatY + 8.0, 138.0), FVector(2.0, 16.0, 16.0), FLinearColor(0.60f, 0.60f, 0.60f));
+	}
+
+	AddPoint(ELFInteractKind::Phone, 0, FVector(South + PhoneDepth, LaundromatY, 140.0), FVector(South + 150.0, LaundromatY, 0.0), TEXT("Pick up the phone"));
 
 	// --- The way back: the closet door, wood in a white wall. -------------------------------------
-	Solid(this, FVector(LaundromatX, West + 2.5, 105.0), FVector(95.0, 5.0, 210.0), WoodDark);
+	Stop(FVector(LaundromatX, West + 2.5, 105.0), FVector(95.0, 5.0, 210.0), WoodDark);
 	AddPoint(ELFInteractKind::LaundromatExit, 0, FVector(LaundromatX, West + 5.0, 120.0), FVector(LaundromatX, West + 150.0, 0.0), TEXT("Go back through the door"));
 
 	// --- Plastic chairs along the east wall and a folding table. ----------------------------------
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
-		AddChair(this, FVector(LaundromatX - 260.0 + 60.0 * Index, East - 26.0, 0.0), -90.0, ChairColor);
+		AddChair(this, FVector(LaundromatX - 260.0 + 60.0 * Index, East - 26.0, 0.0), -90.0, ChairColor, bDressed);
 	}
-	Solid(this, FVector(LaundromatX + 60.0, LaundromatY + 170.0, 72.0), FVector(70.0, 150.0, 4.0), FLinearColor(0.70f, 0.70f, 0.68f));
-	Solid(this, FVector(LaundromatX + 60.0, LaundromatY + 110.0, 35.0), FVector(60.0, 4.0, 70.0), FLinearColor(0.45f, 0.45f, 0.46f));
-	Solid(this, FVector(LaundromatX + 60.0, LaundromatY + 230.0, 35.0), FVector(60.0, 4.0, 70.0), FLinearColor(0.45f, 0.45f, 0.46f));
+	Stop(FVector(LaundromatX + 60.0, LaundromatY + 170.0, 72.0), FVector(70.0, 150.0, 4.0), FLinearColor(0.70f, 0.70f, 0.68f));
+	Stop(FVector(LaundromatX + 60.0, LaundromatY + 110.0, 35.0), FVector(60.0, 4.0, 70.0), FLinearColor(0.45f, 0.45f, 0.46f));
+	Stop(FVector(LaundromatX + 60.0, LaundromatY + 230.0, 35.0), FVector(60.0, 4.0, 70.0), FLinearColor(0.45f, 0.45f, 0.46f));
 }
 
 // =========================================================================================
@@ -1740,7 +1860,7 @@ void ALFTown::FrameInspection(const FLFInteractPoint* Point)
 {
 	const bool bReading = Point && Point->Kind == ELFInteractKind::Readable;
 	Telegraph.InspectSupplies(bReading && Point->Id == int32(ELFReadable::ClosetDoor));
-	// The narration repeats the label. Keep its large world lettering outside the close shot.
+	// Keep the bottom plate and its lettering out of the inspection close-up.
 	auto Label = [&](ELFMan Man, ELFReadable Machine)
 	{
 		const int32 Index = LFIndex(Man);
@@ -1749,6 +1869,7 @@ void ALFTown::FrameInspection(const FLFInteractPoint* Point)
 			MachineLabels[Index]->SetVisibility(!bReading || Point->Id != int32(Machine));
 		}
 	};
+	if (Street.IsBuilt()) Label(ELFMan::Teague, ELFReadable::MachineTeague);
 	if (Telegraph.IsBuilt()) Label(ELFMan::Marrow, ELFReadable::MachineMarrow);
 	if (Waterworks.IsBuilt()) Label(ELFMan::Reese, ELFReadable::MachineReese);
 	if (PikeHouse.IsBuilt()) Label(ELFMan::Pike, ELFReadable::MachinePike);
@@ -1811,7 +1932,7 @@ void ALFTown::BuildPeople()
 	}
 
 	// Whoever the other line brings home.
-	StrangerFigure = LFFigureKit::Build(this, LFFigureKit::LookForStranger(), true);
+	if (!Street.IsBuilt()) StrangerFigure = LFFigureKit::Build(this, LFFigureKit::LookForStranger(), true);
 	if (StrangerFigure.IsBuilt())
 	{
 		StrangerFigure.SetFeet(StrangerFeet, 125.0);
@@ -1851,6 +1972,7 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 	Telegraph.Refresh(Record);
 	Waterworks.Refresh(Record);
 	PikeHouse.Refresh(Record);
+	Street.Refresh(Record);
 
 	// The Captain's photograph and logbook: one figure and one line fewer while Teague is forgotten.
 	const bool bTeagueRemembered = !Record.IsForgotten(ELFMan::Teague);
@@ -1949,9 +2071,19 @@ void ALFTown::Refresh(const FLFNightRecord& Record)
 
 		if (MachineLabels.IsValidIndex(Index) && MachineLabels[Index])
 		{
-			const ELFReadable Machine = static_cast<ELFReadable>(ReadableId(ELFReadable::MachineTeague) + Index);
-			const TArray<FLFSpeech> Lines = LFStory::Read(Machine, Record);
-			const FString Label = Lines.Num() > 0 ? WrapText(Lines[0].Text, 24) : FString();
+			FString Label;
+			if (Street.IsBuilt())
+			{
+				// Save the contents and the man's name for the inspection.
+				Label = FString::Printf(TEXT("WASHER  %02d\n%s"), Index + 1,
+					bDrumTurns[Index] ? TEXT("IN USE") : TEXT("COMPLETE"));
+			}
+			else
+			{
+				const ELFReadable Machine = static_cast<ELFReadable>(ReadableId(ELFReadable::MachineTeague) + Index);
+				const TArray<FLFSpeech> Lines = LFStory::Read(Machine, Record);
+				Label = Lines.Num() > 0 ? WrapText(Lines[0].Text, 24) : FString();
+			}
 			if (!Label.Equals(MachineLabelShown[Index], ESearchCase::CaseSensitive))
 			{
 				MachineLabels[Index]->SetText(FText::FromString(Label));
@@ -2087,8 +2219,8 @@ FVector ALFTown::GetLaundromatArrivalFeet() const
 
 double ALFTown::GetLaundromatArrivalYaw() const
 {
-	// Facing into the room, with the door behind.
-	return 90.0;
+	// Let the machines and folding table share the first view through the closet.
+	return Street.IsBuilt() ? 32.0 : 90.0;
 }
 
 FVector ALFTown::GetClosetReturnFeet() const

@@ -10,8 +10,9 @@ D = here.parent
 office = os.environ.get("LF_OFFICE") == "1"
 well = os.environ.get("LF_WELL") == "1"
 pike = os.environ.get("LF_PIKE") == "1"
-if sum((office, well, pike)) > 1:
-    raise ValueError("Build the office, well and Pike house in separate Blender sessions")
+street = os.environ.get("LF_STREET") == "1"
+if sum((office, well, pike, street)) > 1:
+    raise ValueError("Build individual sets in separate Blender sessions")
 art = D / "art"
 for target in [art, D / "look"]:
     target.mkdir(exist_ok=True)
@@ -131,7 +132,7 @@ scans = dict(
     Hessian="hessian_230",
     Playa="dry_ground_01",
 )
-if well:
+if well or street:
     scans["Stone"] = "rock_05"
     surface("Fieldstone", "Stone", (1.42, 1.38, 1.34), 0.99, d=137, n=0.78)
     surface("Water", None, (0.63, 0.73, 0.78), 0.12, 0.27, 0.111)
@@ -144,7 +145,7 @@ for k, t in scans.items():
     for ch, what in [("D", "diff"), ("R", "rough"), ("N", "nor_dx")]:
         key = "T_" + k + "_" + ch
         texfiles[key] = str(next((D / "raw").glob(t + "_" + what + "_*.jpg")).relative_to(D))
-for k in ([] if office or well or pike else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
+for k in ([] if office or well or pike or street else ["T_Afterglow", "T_BlueHour", "T_Wear"]):
     texfiles[k] = "art/" + k + ".png"
 Cedar = (0.85, 0.71, 0.57)
 Bone = (0.95, 0.90, 0.73)
@@ -584,7 +585,10 @@ def print_line(body, at, w, h, tint=(.044,.043,.039), face=font, mat="Foolscap",
     bpy.data.curves.remove(curve)
 
 
-if pike:
+if street:
+    for module in ("joinery", "landing", "supper", "skiff", "shops", "washroom", "street_pack"):
+        include(module)
+elif pike:
     for module in ("pike", "mending", "work_cap", "pike_pack"):
         include(module)
 elif well:

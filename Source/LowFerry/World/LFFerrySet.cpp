@@ -205,7 +205,7 @@ void FLFFerrySet::Build(AActor* Owner)
 	// Sky, eroded rim and vented wind pump stay far outside the shootable bounds.
 	Sky = Place(TEXT("Sky"), FVector::ZeroVector, Straight, FVector(10), false);
 	Sunset = Sky->GetMaterial(0);
-	Detail(TEXT("Basin"), FVector::ZeroVector);
+	Basin = Detail(TEXT("Basin"), FVector::ZeroVector);
 	Place(TEXT("Shore"), FVector::ZeroVector);
 	Place(TEXT("Pump"), FVector(1360, -2430, 0));
 	Vanes = Place(TEXT("Vanes"), FVector(1470, -2430, 978));
@@ -257,10 +257,14 @@ bool FLFFerrySet::MatchesBar(const FLFNightRecord& Record) const
 		&& Bourbon && Bourbon->IsVisible() == (Record.IsHere(ELFMan::Teague) && Record.IsReturned(ELFMan::Teague));
 }
 
-void FLFFerrySet::SetNight(bool bNight)
+void FLFFerrySet::SetSky(bool bNight, bool bIndoors)
 {
 	if (IsBuilt())
 	{
+		// The detached room sits on the far side of the lake. The outer ridge
+		// crosses the tile plane, so retire both layers during the door fade.
+		Basin->SetVisibility(!bIndoors);
+		Sky->SetVisibility(!bIndoors);
 		Sky->SetMaterial(0, bNight ? Night.Get() : Sunset.Get());
 	}
 }

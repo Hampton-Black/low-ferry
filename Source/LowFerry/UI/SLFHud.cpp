@@ -1260,7 +1260,9 @@ namespace LFHudPrivate
 							.Font(St.CardLine)
 							.ColorAndOpacity(Faded(OffWhite, 0.92f))
 							.AutoWrapText(true)
-							.LineHeightPercentage(1.3f)
+							// An exact binary fraction keeps adjacent baselines consistent
+							// in Slate on the longer night cards (including Odell's return).
+							.LineHeightPercentage(83.f / 64.f)
 							.Visibility_Lambda([M]() { return M->CardLines.Num() == 0 ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
 							.Text_Lambda([M]() { return FText::FromString(FString::Join(M->CardLines, TEXT("\n"))); })
 						]

@@ -1,4 +1,4 @@
-# Ferry, telegraph office, well and Pike house
+# The ferry, town and laundromat
 
 The game loads the finished packages in `Content/Ferry`. The tools here are for changing the art. You can run Low Ferry without Blender, Python, a download or a generation service.
 
@@ -39,12 +39,22 @@ Open `look/Pike.blend` for [The two lamps](../../docs/specs/2026-12-29-11-the-tw
 
 - `art/pike.json` records 85,214 triangles across 12 meshes. The patched work cap accounts for 2,844. Its placement in Blender shows the stitching. In Unreal the head, handoff and second machine each place an instance. Preserve the local origin when changing the crown or peak.
 - `blender/pike.py`, `mending.py` and `work_cap.py` generate the structure, workroom and cap. The brass, chimney and flame have separate pivots. The flame moves above the wick and the brass turns in Hester’s hand. Keep the shade clear of the inspection camera.
-- `SM_Shore` omits the old siding at this address. Include its new 57,085-triangle mesh when updating a pre-4D project. Collision for the new doorway, sash and furniture belongs to `World/LFTown.cpp`. Run the `pike` rehearsal to check both visits and the `bell` rehearsal for the shot. Use `-LFOtherLine` on the first or `-LFEyes` on the second for the variants.
+- `SM_Shore` omits the old siding at this address. Use the current shore mesh with both the Pike house and street sets. Collision for the new doorway, sash and furniture belongs to `World/LFTown.cpp`. Run the `pike` rehearsal to check both visits and the `bell` rehearsal for the shot. Use `-LFOtherLine` on the first or `-LFEyes` on the second for the variants.
 - The sounds are local CC0 foley and filtered noise. `S_PikeWick` marks the touch on the lamp. `S_PikeBrim` is common to both homecomings. `S_PikeCap` follows the cloth to the table and `S_PikeSeat` marks the seat taking weight. Each file is mono at 48 kHz. To log the contacts, use `LF_AUDIO=1 Scripts/autoplay.sh pike -LFPike -Seed=2 '-LogCmds=LogLowFerry Verbose'`.
+
+## Editing the street and laundromat
+
+Open `look/Street.blend` for [The last door](../../docs/specs/2026-12-30-14-the-last-door.md). Cameras 01–04 cover the booth, sign and supper house. Cameras 05–07 face the three shops. Cameras 08–10 take you through the coin laundry. Camera 11 looks across the stranded skiff. `SM_StudyGround` is a removable shadow catcher for the Blender views. In Unreal the basin supplies the ground.
+
+- `art/street.json` contains 25 mesh exports and 256,002 triangles across all alternatives. Only one of the six population numbers appears at a time. The four drums instance the same dial and paddle. `SM_WellDrum` comes from the well kit. The cap, belt and pail come from their original sets. Only the coat is new here.
+- `blender/landing.py` builds the grille, booth, hinged door, chain, light beyond and sign. For the return, hide `SM_StreetLock`, show `SM_StreetDusk` and swing `SM_StreetLeaf` about its hinge. Swap `SM_StreetPop9` for one of the other numerals. Keep exactly one visible. Change both viewport and render visibility.
+- `supper.py` builds the porch, room and table. Show `SM_StreetWatcher` for the other line. `shops.py` and `skiff.py` share the roadside meshes. `washroom.py` builds the coin laundry, with `washer.py` supplying the shared body. The dial stays level and the paddle and load turn together about the drum axis.
+- Use the current deck build alongside the street. `SM_Shore` now has 41,276 triangles. An older version includes overlapping facades and roofs. The office still uses its original shore trim. The placement, lights and state changes live in `World/LFStreetSet.cpp`. `World/LFTown.cpp` owns collision, interaction points, hinges and axles.
+- The three new material packages are `M_Enamel`, `M_Nickel` and `M_Letterpress`. They use vertex colour and existing maps. The street adds no texture downloads. The two scripts named `landing.py` have different jobs. The file under `blender/` models the booth and sign. The file under `unreal/` imports all five kits.
 
 ## Rebuilding from source
 
-The local `SourceArt/Ferry` kit includes four packed Blender files, the exact original inputs, 90 FBXs, 21 textures and 28 waves. These larger files are ignored by Git. The source scripts, manifests and finished Unreal packages are intended to travel with the project. The normal game build does not run an art build.
+The local `SourceArt/Ferry` kit includes five packed Blender files, the exact original inputs, 115 FBXs, 21 textures and 28 waves. These larger files are ignored by Git. The source scripts, manifests and finished Unreal packages are intended to travel with the project. The normal game build does not run an art build.
 
 Run the following from this directory in a fresh working copy. The first command checks the 53 original inputs and license files without using the network. On a Git-only checkout use `python3 restore_inputs.py --download` first. This fetches missing files from the URLs in `sources.json`, verifies their SHA-256 digests and leaves edited files alone. If a provider changes a file, use the original from the offline kit.
 
@@ -57,11 +67,12 @@ BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
 LF_OFFICE=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 LF_WELL=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 LF_PIKE=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
+LF_STREET=1 "$BLENDER" -b --factory-startup --python-exit-code 1 --python blender/make.py
 ```
 
 With `../Family/art/T_Family.png` beside the deck kit, the Blender scene shows the original selected print. Without that optional input the frame has a plain inset. Unreal uses the two versions imported by the [family kit](../Family/README.md). The glass of bourbon starts hidden. Show `SM_Bourbon` in the Blender Outliner to preview it.
 
-The first `make.py` run builds `look/Low_Ferry.blend` and the deck meshes in `art/`. The second builds `look/Telegraph.blend`, its manifest and the office meshes. The third builds `look/Well.blend`, `art/well.json` and the well meshes. The fourth builds `look/Pike.blend`, `art/pike.json` and the house meshes. Each runs in a new background scene. The modelling scripts share the helpers and seeded random stream in `make.py`. Run them through the entry point. A matching `parts.json` is more useful than comparing FBX files byte for byte because the exporter includes timestamps.
+The first `make.py` run builds `look/Low_Ferry.blend` and the deck meshes in `art/`. The second builds `look/Telegraph.blend`, its manifest and the office meshes. The third builds `look/Well.blend`, `art/well.json` and the well meshes. The fourth builds `look/Pike.blend`, `art/pike.json` and the house meshes. The fifth builds `look/Street.blend`, `art/street.json` and the street meshes. Each runs in a new background scene. The modelling scripts share the helpers and seeded random stream in `make.py`. Run them through the entry point. A matching `parts.json` is more useful than comparing FBX files byte for byte because the exporter includes timestamps.
 
 For sound, use Python 3.12 with the packages in `sound/requirements.txt` in a separate environment. Run `python3 sound/design.py`. It prints the duration and level of each effect, then writes 16-bit PCM to `sound/render/`. Air and Pulse are crossfaded loops. The sound build has no network calls.
 
@@ -75,10 +86,11 @@ UE="/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor-Cmd"
 LF_OFFICE=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 LF_WELL=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 LF_PIKE=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
+LF_STREET=1 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/landing.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 "$UE" "$PWD/Wharf.uproject" -run=pythonscript -script="$PWD/SourceArt/Ferry/unreal/audio.py" -EnablePlugins=PythonScriptPlugin,EditorScriptingUtilities -NullRHI -NoSound -Unattended -NoP4 -NoPythonPipInstall
 ```
 
-Check the bounds and the final `SUCCESS` in `Saved/import.txt` after each mesh import because each run replaces the report. Check `Saved/audio.txt` for `SUCCESS` as well. There should be 166 packages under `Content/Ferry` in the scratch project. The scripts keep existing packages, so use an empty scratch content folder for a fresh build. They import linear colour, preserve normals and tangents, skip automatic collision and bind materials by slot name. Review packages in the scratch project before bringing changes over to Low Ferry.
+Check the bounds and the final `SUCCESS` in `Saved/import.txt` after each mesh import because each run replaces the report. Check `Saved/audio.txt` for `SUCCESS` as well. There should be 194 packages under `Content/Ferry` in the scratch project. The scripts keep existing packages, so use an empty scratch content folder for a fresh build. They import linear colour, preserve normals and tangents, skip automatic collision and bind materials by slot name. Review packages in the scratch project before bringing changes over to Low Ferry.
 
 ## Sources and permissions
 

@@ -8,6 +8,19 @@
  */
 namespace LFTuning
 {
+	// Street lighting and the distance at which interiors leave the view.
+	inline constexpr float StreetInteriorRange = 4800.f;
+	inline constexpr float LaundryRange = 1900.f;
+	inline constexpr float TicketLamp = 920.f;
+	inline constexpr float PorchLamp = 1080.f;
+	inline constexpr float StreetLanternReach = 335.f;
+	inline constexpr float ShopLight = 1900.f;
+	inline constexpr float ShopReach = 438.f;
+	inline constexpr float SupperLamp = 1590.f;
+	inline constexpr float SupperReach = 346.f;
+	inline constexpr float WasherLabelSize = 8.45f;
+	inline constexpr float BoothKey = 1470.f;
+
 	// --- Going still -------------------------------------------------------
 
 	/** How fast the world runs while the player is still (1 = normal). */

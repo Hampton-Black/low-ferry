@@ -225,21 +225,11 @@ for i in range(648):
             tip = o + Z * r * u(0.55, 1.47) + d * r * u(0.5, 1.2)
             v = Z.cross(d) * r * u(0.038, 0.13)
             part.add([o - v, o + v, tip], [(0, 1, 2)], Mt, [mul(shade, 0.3), mul(shade, 0.4), shade])
-# Low timber parapets cap the nearest silhouettes in the view over the stern.
-for x, y, a, b in [
-    (1275, -750, 650, 600),
-    (800, 725, 700, 550),
-    (-600, -750, 700, 600),
-    (-650, 750, 800, 600),
-    (-2050, -725, 600, 550),
-    (-3600, -725, 700, 550),
-]:
-    if x == -600:
-        # The separate Pike room now owns the roof, siding and open sash. Skip
-        # the old 39 boxes and 16 board tints without re-rolling the rest of town.
-        for _ in range(39 * 6 + 16):
-            R.random()
-        continue
+# Only Calder's office still uses the original parapet and street-facing siding.
+# The freestanding houses now have four finished walls. Preserve the seeded
+# variation on the office and the downstream rigging without exporting old shells.
+def office_parapet():
+    x, y, a, b = -650, 750, 800, 600
     box(W, (x, y, 322), (a + 74, b + 92, 13), Dark, 0.73)
     for s in [-1, 1]:
         x1 = x + (a / 2 - 5) * s
@@ -249,15 +239,8 @@ for x, y, a, b in [
                     W if j % 5 != 0 else P,
                     (x1 + 7, y, 10 + j * 20),
                     (4.9, b - 0.3, 19.74),
-                    mul(Oak if x > 0 else Teal, u(0.67, 1)),
+                    mul(Teal, u(0.67, 1)),
                 )
-            # Faint painted advertisement on the blank back of the provisions shed.
-            if x == 1275:
-                letters("DRY GOODS", (x1 + 11, y, 168), 389, 65, (0.835, 0.606, 0.343), 1)
-                for z in (122, 212):
-                    box(W, (x1 + 10, y, z), (2, 402, 4), Cedar)
-            if x == 800:
-                letters("FEED", (x1 + 11, y, 173), 215, 59, (0.676, 0.488, 0.301), 1)
             for q in [-1, 1]:
                 box(W, (x1 + 9, y + q * (b * 0.5 - 31), 154), (9, 15, 309), Dark)
                 box(W, (x1 + 11, y, 151 + 139 * q), (9, b, 14), Oak)
@@ -270,25 +253,11 @@ for x, y, a, b in [
         box(W, (x, y + (b / 2 + 4) * s, 331), (a + 72, 14, 27), Oak)
     box(M, (x - 136, y + 56, 366), (40, 38, 95), 0.67, 0.8)
     box(M, (x - 136, y + 56, 421), (53, 44, 15), 0.84, 0.8)
-    # Only the elevations in the player's sightline off the stern. Leave every door
-    # and window in the remaining rooms open.
     seq = R.getstate()
-    side = -1 if y > 0 else 1
-    front = y + side * (b / 2 + 2.37)
-    door, window, half, bottom, top = {
-        1275: (1275, 1090, 60, 95, 205),
-        800: (800, 600, 60, 95, 205),
-        -650: (-600, -880, 60, 95, 205),
-        -2050: (-2050, -2230, 60, 95, 205),
-        -3600: (-3400, -3720, 90, 85, 215),
-    }[x]
-    tint = {
-        1275: (0.32, 0.46, 0.453),
-        800: (0.77, 0.646, 0.45),
-        -650: (0.55, 0.327, 0.23),
-        -2050: Oak,
-        -3600: (0.656, 0.674, 0.59),
-    }[x]
+    side = -1
+    front = y - (b / 2 + 2.37)
+    door, window, half, bottom, top = -600, -880, 60, 95, 205
+    tint = (0.55, 0.327, 0.23)
     edges = [x - a / 2, window - half, window + half, door - 70, door + 70, x + a / 2]
     for j, (lo, hi) in enumerate(zip(edges, edges[1:])):
         tops = [(0, 320)] if j != 1 and j != 3 else ([(0, bottom), (top, 320)] if j == 1 else [(230, 320)])
@@ -323,11 +292,15 @@ for x, y, a, b in [
     for t in (-1, 1):
         for r in (80, 285):
             box(W, (x + t * (a / 2 - r), front + side * 8, 342), (9, 17, 60), Dark, 0.54)
-    # No alteration to the telegraph office's rear closet or to the south-facing window.
-    if x > 0:
-        for j in range(16):
-            box(W, (x - a / 2 - 1.9, y, 10 + 20 * j), (4, b, 19.72), mul(tint, u(0.66, 1.12)))
     R.setstate(seq)
+
+
+old_shell = 39 * 6 + 16  # per-board UVs and tints
+for _ in range(3 * old_shell + 16):  # includes two old painted signs
+    R.random()
+office_parapet()
+for _ in range(2 * old_shell):
+    R.random()
 finish()
 # An old ranch pump and its tail, cut against the horizon. Well outside the shootable area.
 start("Pump", (1360, -2430, 0), "07   Dry lake")

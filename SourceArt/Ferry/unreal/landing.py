@@ -19,6 +19,8 @@ if os.environ.get("LF_WELL") == "1":
     manifest = "well.json"
 if os.environ.get("LF_PIKE") == "1":
     manifest = "pike.json"
+if os.environ.get("LF_STREET") == "1":
+    manifest = "street.json"
 meta = json.loads((art / manifest).read_text())
 tools = u.AssetToolsHelpers.get_asset_tools()
 lib = u.EditorAssetLibrary

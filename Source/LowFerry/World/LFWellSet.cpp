@@ -169,7 +169,14 @@ UStaticMeshComponent* FLFWellSet::Recess(USceneComponent* Axle, UStaticMeshCompo
 	Drum->SetMaterialByName(TEXT("Foolscap"), Housing->GetMaterial(0));
 	Housing->SetHiddenInGame(true);
 	Housing->SetCastShadow(false);
-	return Place(Payload, Axle, FVector::ZeroVector);
+	UStaticMeshComponent* Item = Place(Payload, Axle, FVector::ZeroVector);
+	// The walls, shell and payload must leave the horizon together.
+	for (auto* Part : {Drum, Item})
+	{
+		Part->SetCullDistance(LFTuning::LaundryRange);
+		Part->SetCastShadow(false);
+	}
+	return Item;
 }
 
 void FLFWellSet::Refresh(const FLFNightRecord& Night)

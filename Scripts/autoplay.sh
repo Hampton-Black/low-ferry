@@ -1,7 +1,10 @@
 #!/bin/bash
 # Lets the game play itself and saves screenshots.
 # Usage: Scripts/autoplay.sh <script> [extra Unreal arguments]
-#   scripts: smoke, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike, cast, portrait, performances
+#   scripts: smoke, street, night-talk, night-kill, night-bounce, night-shot, keys, deck, haldane, animation, ferry, bell, traversal, family, wire, well, pike, cast, portrait, performances
+#   street walks all three shops and a full night, checking the sign, booth, laundry and window. Use -Seed=2.
+#   Add -LFCast -LFOffice to street for the short walk around the folding table and back out.
+#   Add -LFLastWash to street to stage the painted counts from nine to five and inspect all four loads together.
 #   performances compares the two homecomings using the real number keys.
 #   portrait orbits Haldane at the landing and checks the return to normal play.
 #   cast visits all nine speakers after a bloodless fight and checks their dialogue textures.

@@ -428,7 +428,8 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 	const bool bWell = Room && Room->GetWell().IsBuilt();
 	const bool bCloset = bOffice && Point && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::ClosetDoor);
 	const bool bHome = Room && Room->GetPikeHouse().IsBuilt();
-	if (bOffice || bWell || bHome) Room->FrameInspection(Point);
+	const bool bStreet = Room && Room->GetStreet().IsBuilt();
+	if (bOffice || bWell || bHome || bStreet) Room->FrameInspection(Point);
 	if (Point && Room && Room->GetFerry().IsBuilt())
 	{
 		const bool bBray = Point->Kind == ELFInteractKind::Townsperson && Point->Id == int32(ELFTownsperson::Bray);
@@ -495,7 +496,27 @@ void ALFPlayerCharacter::FrameSubject(const FLFInteractPoint* Point)
 			SubjectFrom = SubjectAt + FVector(0, -161, 4);
 			SubjectFov = 49;
 		}
-		else if (Point->Kind == ELFInteractKind::Readable && ((bOffice && Point->Id == int32(ELFReadable::MachineMarrow))
+		else if (bStreet && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::PopulationSign))
+		{
+			SubjectAt = Point->Location + FVector(0,0,90);
+			SubjectFrom = SubjectAt + FVector(-415,-57,-51);
+			SubjectFov = 57;
+		}
+		else if (bStreet && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::TicketHutDoor))
+		{
+			SubjectFrom = Point->Location + FVector(-64,-172,16);
+			SubjectAt = Point->Location + FVector(1,0,-25);
+			SubjectFov = 54;
+		}
+		else if (bStreet && Point->Kind == ELFInteractKind::Readable && Point->Id == int32(ELFReadable::LaidTable))
+		{
+			// Keep the empty and occupied views on the same side of the sash.
+			SubjectFrom = Point->Location + FVector(32,64,15);
+			SubjectAt = Point->Location + FVector(0,-168,-35);
+			SubjectFov = 65;
+		}
+		else if (Point->Kind == ELFInteractKind::Readable && ((bStreet && Point->Id == int32(ELFReadable::MachineTeague))
+			|| (bOffice && Point->Id == int32(ELFReadable::MachineMarrow))
 			|| (bWell && Point->Id == int32(ELFReadable::MachineReese))
 			|| (bHome && Point->Id == int32(ELFReadable::MachinePike))))
 		{
