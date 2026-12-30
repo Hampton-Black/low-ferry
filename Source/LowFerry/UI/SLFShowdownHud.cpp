@@ -125,8 +125,8 @@ int32 SLFShowdownHud::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedG
 	if (Deep > 0.5f)
 	{
 		// Under everything else this paints.
-		Pen.Box(LayerId, FVector2f::ZeroVector, FVector2f(Size.X, Deep), Soot);
-		Pen.Box(LayerId, FVector2f(0.0f, Size.Y - Deep), FVector2f(Size.X, Deep), Soot);
+		Pen.Box(LayerId, FVector2f::ZeroVector, FVector2f(Size.X, Deep), FLinearColor::Black);
+		Pen.Box(LayerId, FVector2f(0.0f, Size.Y - Deep), FVector2f(Size.X, Deep), FLinearColor::Black);
 	}
 
 	// --- Ka-Focus: the glints, the way of a prepared shot and what the aim holds ---

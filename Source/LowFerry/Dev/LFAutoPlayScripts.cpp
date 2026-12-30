@@ -5924,6 +5924,8 @@ namespace LFAutoPlayScriptsPrivate
 			for (int32 I = 0; I < T::ScrapChambers; ++I)
 			{
 				Out.Add(AimDuel(TEXT("point at the sky"), T::ScrapInterval + 0.05, Sky));
+				// A long frame counts for less on the gun's clock than on this script's.
+				Out.Add(Until(TEXT("the gun is ready"), 5.0, [](ULFAutoPlaySubsystem& Auto) { return !Duel(Auto)->GetScrap().IsCooling(); }));
 				Out.Add(Do(TEXT("scrap"), [](ULFAutoPlaySubsystem& Auto) { Duel(Auto)->PressFire(); }));
 			}
 			Out.Add(Do(TEXT("empty"), [](ULFAutoPlaySubsystem& Auto) { CheckEqual(Auto, Duel(Auto)->GetScrap().Loaded, 0, TEXT("scrap left")); }));
@@ -5982,6 +5984,9 @@ namespace LFAutoPlayScriptsPrivate
 		Out.Add(Do(TEXT("focus again"), [Slowed](ULFAutoPlaySubsystem& Auto)
 		{
 			Auto.Check(Slowed(Auto) > 0.95f, TEXT("the world did not come back to speed"));
+			// From his first cover Wick stands behind the chain's glint, and a prepared shot beats a man.
+			// An unknown secret closes the glint, so the aim can hold him wherever he is.
+			Rec(Auto).bSecretKnown[LFIndex(ELFMan::Reese)] = false;
 			Duel(Auto)->SetFocusHeld(true);
 		}));
 		Out.Add(AimDuel(TEXT("find Wick"), 4.0, AtWick, ELFKaShot::Lethal));

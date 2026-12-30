@@ -19,6 +19,8 @@ struct FLFScrapGun
 	int32 Reserve = LFShowdownTuning::ScrapReserve;
 	float Bloom = 0.0f;
 
+	/** Still settling from the last shot. */
+	bool IsCooling() const { return Cooldown > 0.0f; }
 	bool IsReloading() const { return Elapsed >= 0.0f; }
 	/** The one try at the trick has been used on this reload, well or badly. */
 	bool HasTried() const { return bTried; }
