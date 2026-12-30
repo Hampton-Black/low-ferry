@@ -121,11 +121,12 @@ int32 SLFShowdownHud::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedG
 
 	const int32 L = LayerId + 1;
 
-	if (V.Bars > 0.001f)
+	const float Deep = Size.Y * FMath::Max(T::BulletCamBar * V.Bars, T::StandoffBar * V.StandoffBars);
+	if (Deep > 0.5f)
 	{
-		const float Deep = Size.Y * 0.105f * V.Bars;
-		Pen.Box(L, FVector2f::ZeroVector, FVector2f(Size.X, Deep), Soot);
-		Pen.Box(L, FVector2f(0.0f, Size.Y - Deep), FVector2f(Size.X, Deep), Soot);
+		// Under everything else this paints.
+		Pen.Box(LayerId, FVector2f::ZeroVector, FVector2f(Size.X, Deep), Soot);
+		Pen.Box(LayerId, FVector2f(0.0f, Size.Y - Deep), FVector2f(Size.X, Deep), Soot);
 	}
 
 	// --- Ka-Focus: the glints, the way of a prepared shot and what the aim holds ---
@@ -337,7 +338,9 @@ int32 SLFShowdownHud::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedG
 		}
 	}
 
-	if (V.bLegend && Own > 0.01f)
+	// The standoff is a picture: the keys come up once he has drawn.
+	const float Legend = Own * (1.0f - V.StandoffBars);
+	if (V.bLegend && Legend > 0.01f)
 	{
 		static const TCHAR* const Keys[] = {
 			TEXT("Hold right mouse   aim the scrap gun"),
@@ -352,7 +355,7 @@ int32 SLFShowdownHud::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedG
 		float Y = Size.Y - 34.0f - 21.0f * UE_ARRAY_COUNT(Keys);
 		for (const TCHAR* Key : Keys)
 		{
-			Pen.Words(L, Key, Small, FVector2f(34.0f, Y), Faded(Ink, 0.72f * Own));
+			Pen.Words(L, Key, Small, FVector2f(34.0f, Y), Faded(Ink, 0.72f * Legend));
 			Y += 21.0f;
 		}
 	}

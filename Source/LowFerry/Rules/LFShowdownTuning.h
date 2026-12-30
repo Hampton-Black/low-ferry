@@ -44,10 +44,8 @@ namespace LFShowdownTuning
 	inline constexpr float FocusSeconds = 7.0f;
 	inline constexpr float FocusRecovery = 1.4f;
 	inline constexpr float FocusLeastToEnter = 0.6f;
-	/** 0 is grey, 1 is the ordinary colours. Bright highlights keep theirs, so brass still reads. */
+	/** 0 is grey, 1 is the ordinary colours. */
 	inline constexpr float FocusSaturation = 0.32f;
-	/** How blue the shadows and middle tones go. 0 is only grey. */
-	inline constexpr float FocusBlue = 1.0f;
 	inline constexpr float FocusVignette = 0.58f;
 	inline constexpr float FocusFringe = 0.65f;
 
@@ -129,5 +127,8 @@ namespace LFShowdownTuning
 	inline const FVector FocusBoom(150.0, 58.0, 62.0);
 	/** From the middle of Haldane's body: back, right, up. */
 	inline const FVector StandoffEye(-78.0, 60.0, -25.0);
+	/** Each black bar, as a part of the screen's height. */
+	inline constexpr float StandoffBar = 0.16f;
+	inline constexpr float BulletCamBar = 0.105f;
 	inline constexpr float DrawHitstop = 0.3f;
 }

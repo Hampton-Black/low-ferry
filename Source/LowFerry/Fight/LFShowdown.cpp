@@ -144,20 +144,10 @@ void ALFShowdown::BuildLook()
 	Look->Priority = 20.0f;
 	Look->BlendWeight = 0.0f;
 	FPostProcessSettings& Grade = Look->Settings;
-	// Shadows and middle tones lose their colour and go blue. Highlights are left alone, so lamplight
-	// and polished metal stay warm against it.
-	const FVector4 Grey(1.0, 1.0, 1.0, T::FocusSaturation);
-	const double Blue = T::FocusBlue;
-	Grade.bOverride_ColorSaturationShadows = true;
-	Grade.ColorSaturationShadows = Grey;
-	Grade.bOverride_ColorSaturationMidtones = true;
-	Grade.ColorSaturationMidtones = Grey;
-	Grade.bOverride_ColorSaturationHighlights = true;
-	Grade.ColorSaturationHighlights = FVector4(1.0, 1.0, 1.0, 1.15);
-	Grade.bOverride_ColorGainShadows = true;
-	Grade.ColorGainShadows = FVector4(1.0 - 0.52 * Blue, 1.0 - 0.18 * Blue, 1.0 + 0.55 * Blue, 1.0);
-	Grade.bOverride_ColorGainMidtones = true;
-	Grade.ColorGainMidtones = FVector4(1.0 - 0.45 * Blue, 1.0 - 0.10 * Blue, 1.0 + 0.45 * Blue, 1.0);
+	// The design document's three numbers and nothing else: the whole picture loses most of its colour.
+	// The glints are painted on the screen after this, so they stay rose-gold.
+	Grade.bOverride_ColorSaturation = true;
+	Grade.ColorSaturation = FVector4(1.0, 1.0, 1.0, T::FocusSaturation);
 	Grade.bOverride_VignetteIntensity = true;
 	Grade.VignetteIntensity = T::FocusVignette;
 	Grade.bOverride_SceneFringeIntensity = true;
@@ -1145,6 +1135,7 @@ void ALFShowdown::TickScreen(float Real)
 	V.Focus = Local::Smooth(Focus);
 	V.Breath01 = Breath.Left / T::FocusSeconds;
 	V.Bars = Local::Smooth(FollowEase);
+	V.StandoffBars = Local::Smooth(StandoffEase);
 	V.Loaded = Scrap.Loaded;
 	V.Reserve = Scrap.Reserve;
 	V.bReloading = Scrap.IsReloading();

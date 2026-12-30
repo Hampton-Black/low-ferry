@@ -26,6 +26,8 @@ struct FLFShowdownView
 	float Breath01 = 1.0f;
 	/** The black bars of the bullet camera, 0 to 1. */
 	float Bars = 0.0f;
+	/** The thicker ones of the standoff, 0 to 1. They slide away as he draws. */
+	float StandoffBars = 0.0f;
 
 	int32 Loaded = LFShowdownTuning::ScrapChambers;
 	int32 Reserve = 0;
